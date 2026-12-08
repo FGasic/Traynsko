@@ -1460,3 +1460,49 @@ table.accounts a { color: inherit; text-decoration: none; }
 .act-who.master { color: var(--gold); }
 .act-text { color: var(--text-dim); }
 @media (max-width: 640px) { .activity li { grid-template-columns: 1fr; gap: 2px; } }
+
+/* ---------- phase 2: sharing by invitation ---------- */
+.shared-mine { margin-top: 18px; }
+.new-badge { display: inline-block; margin-left: 10px; padding: 2px 8px; border-radius: 2px; vertical-align: 4px;
+  font-family: var(--font-body); font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
+  background: var(--gold-btn); color: var(--gold-ink); -webkit-text-fill-color: var(--gold-ink); filter: none; }
+.world-card.is-new { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold-soft), 0 0 22px rgba(220, 183, 94, 0.18); }
+.key-hint { margin-top: 18px; }
+.share-sheet .gate-body, .copy-sheet .gate-body { gap: 10px; }
+.share-invite { display: flex; flex-direction: column; gap: 4px; }
+.share-row { display: flex; gap: 8px; }
+.share-row .input { flex: 1; min-width: 0; }
+.share-head { padding: 0; margin-top: 6px; }
+.share-head .field-label { margin: 0; }
+.notice.good { background: var(--good-soft); border-color: rgba(143, 196, 108, 0.4); color: #cfe7bd; }
+.member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 4px; }
+.member { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; }
+.member + .member { border-top: 1px solid var(--line); }
+.member.waiting .mb-name { color: var(--text-dim); font-style: italic; }
+.mb-id { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.mb-name { font-weight: 700; color: var(--gold-hi); text-decoration: none; overflow-wrap: anywhere; }
+a.mb-name:hover { text-decoration: underline; }
+.mb-meta { font-size: 13px; color: var(--text-mute); }
+.member .confirm.inline { flex-wrap: wrap; justify-content: flex-end; }
+.member-bar .own-count b { font-size: 15px; }
+.bad-text { color: var(--bad) !important; }
+.copy-chapters { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: min(52vh, 460px); overflow: auto; }
+.copy-chap { border: 1px solid var(--line); border-radius: 4px; background: rgba(4, 10, 22, 0.35); }
+.copy-chap-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; }
+.copy-chap-name { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; background: none; border: 0; padding: 4px 0; color: var(--text); font: inherit; font-weight: 700; text-align: left; cursor: pointer; }
+.copy-chap-name span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy-chap-name[aria-expanded="true"] .icon { transform: rotate(90deg); }
+.copy-lines { list-style: none; margin: 0; padding: 0 10px 8px 22px; display: flex; flex-direction: column; }
+.copy-line { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
+.copy-line-name { font-size: 14.5px; color: var(--text-dim); cursor: pointer; overflow-wrap: anywhere; }
+.keys-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.kb-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .share-row { flex-direction: column; }
+  .member { flex-wrap: wrap; }
+}
+/* confirmations whose sentence matters: it wraps above the buttons instead of being cut */
+.confirm.wrap-confirm { flex-wrap: wrap; width: auto; min-height: 0; margin-top: 8px; }
+.confirm.wrap-confirm > span { flex: 1 1 100%; white-space: normal; overflow: visible; }
+.member .confirm.wrap-confirm { margin-top: 0; justify-content: flex-end; }
+.member .confirm.wrap-confirm > span { flex: 0 1 auto; }

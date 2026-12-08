@@ -19,7 +19,7 @@ import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
-import { playerKey, type AccountStatus, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire } from '../../shared/types';
+import { playerKey, type AccountStatus, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
 import { OWN } from '../../shared/repertoire';
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
@@ -66,7 +66,6 @@ export function App() {
   const [reps, setReps] = useState<Repertoire[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [preselect, setPreselect] = useState<string | null>(lichessReturn && lichessReturn.kind !== 'invalid' && !prefs.session() ? lichessReturn.returnWorld ?? null : null);
   const [masterGate, setMasterGate] = useState(false);
   const [tab, setTab] = useState<Tab>(() => {
     const raw = location.hash.replace('#', '');
@@ -77,8 +76,10 @@ export function App() {
   /** where the signed-in account stands (approval), its own repertoires, and the open one's editing data */
   const [account, setAccount] = useState<{ status: AccountStatus; request: { message: string } | null; repLimit: number } | null>(null);
   const [accBusy, setAccBusy] = useState(false);
-  const [mine, setMine] = useState<{ worlds: OwnWorld[]; limit: number } | null>(null);
+  const [mine, setMine] = useState<{ worlds: OwnWorld[]; shared: SharedWorld[]; limit: number; keysUntil: string | null } | null>(null);
   const [own, setOwn] = useState<OwnEdit | null>(null);
+  /** the open repertoire is shared with the player: whose it is, and whether its lines may be copied */
+  const [share, setShare] = useState<ShareInfo | null>(null);
   const [autoImport, setAutoImport] = useState(false);
   const [gamesKey, setGamesKey] = useState(0);
   const engineRef = useRef<Engine | null>(null);
@@ -260,7 +261,7 @@ export function App() {
     if (busy && view !== 'room') setPending({ run, label }); else run();
   }
 
-  function leaveWorld(message: string | null, reselect?: string) {
+  function leaveWorld(message: string | null) {
     flushPicks();
     setBusy(false);
     prefs.saveSession(null);
@@ -268,7 +269,6 @@ export function App() {
     setReps([]);
     setLoaded(false);
     setNotice(message);
-    setPreselect(reselect ?? null);
     setView('portal');
     try { history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
   }
@@ -283,18 +283,12 @@ export function App() {
       if (session) leaveWorld(null);
       return true;
     }
-    if (e.status === 403 && e.code === 'not_owner') {
+    if (e.status === 403 && (e.code === 'not_owner' || e.code === 'not_member' || e.code === 'access_blocked')) {
+      // no longer shared with this person (left, taken out, or never in): out, and the cover's lists again
       const wid = session?.world.id;
       if (wid) setKnown(prefs.known().filter((k) => k.world.id !== wid));
       leaveWorld(e.message);
       loadMine();
-      return true;
-    }
-    if (e.status === 403 && e.code === 'access_blocked') {
-      // this person was blocked from the open repertoire: out, and off the cover
-      const wid = session?.world.id;
-      if (wid) setKnown(prefs.known().filter((k) => k.world.id !== wid));
-      leaveWorld(e.message);
       return true;
     }
     if (e.status !== 401) return false;
@@ -302,11 +296,15 @@ export function App() {
     if (e.code === 'account_expired' || e.code === 'no_account') { logout(e.message); return true; }
     if (e.code === 'admin_expired') { prefs.saveAdminToken(null); setAdminToken(null); setView(session ? 'world' : 'portal'); toast(e.message, 'bad'); return true; }
     const wid = session?.world.id;
-    if (wid) {
-      if (e.code === 'password_changed') setKnown(prefs.known().map((k) => (k.world.id === wid ? { ...k, stale: true } : k)));
-      else setKnown(prefs.known().filter((k) => k.world.id !== wid));
+    if (wid && e.code === 'password_changed' && user && !session?.asMaster) {
+      // its old key changed: a repertoire is opened by the account now, so open it again without one
+      const name = session!.world.name;
+      api.mine.enter(wid).then((r) => enterWorld(r.token, r.world, user.name, false, [], tab)).catch((err) => { setKnown(prefs.known().filter((k) => k.world.id !== wid)); leaveWorld(err.message ?? `«${name}» ya no está disponible.`); loadMine(); });
+      return true;
     }
-    leaveWorld(e.code === 'password_changed' ? `La clave de «${session?.world.name ?? 'este repertorio'}» cambió. Escribe la nueva para seguir.` : e.message, e.code === 'password_changed' ? wid : undefined);
+    if (wid) setKnown(prefs.known().filter((k) => k.world.id !== wid));
+    leaveWorld(e.code === 'password_changed' ? `La clave de «${session?.world.name ?? 'este repertorio'}» cambió: entra de nuevo desde la Sala.` : e.message);
+    loadMine();
     return true;
   }
 
@@ -315,10 +313,12 @@ export function App() {
     let alive = true;
     setLoaded(false);
     setOwn(null);
+    setShare(null);
     api.content(session.token).then((r) => {
       if (!alive) return;
       setReps(r.reps);
       setOwn(r.own ?? null);
+      setShare(r.share ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       // keep the cover's card up to date (name, emblem, counts)
@@ -330,7 +330,7 @@ export function App() {
     return () => { alive = false; };
   }, [session?.token]);
 
-  function enterWorld(token: string, world: PublicWorld, name: string, asMaster = false, more: KnownWorld[] = []) {
+  function enterWorld(token: string, world: PublicWorld, name: string, asMaster = false, more: KnownWorld[] = [], at: Tab = 'train') {
     const s: WorldSession = { token, world, name, asMaster };
     flushPicks();
     prefs.saveSession(s);
@@ -338,16 +338,8 @@ export function App() {
     setBusy(false);
     setSession(s);
     setNotice(null);
-    setPreselect(null);
-    setTab('train');
+    setTab(at);
     setView('world');
-  }
-
-  /** From the cover or the Biblioteca: a repertoire this device already opened. */
-  function openKnown(k: KnownWorld) {
-    if (session && k.world.id === session.world.id) { setView('world'); return; }
-    if (k.stale) { setNotice(`La clave de «${k.world.name}» cambió. Escribe la nueva para seguir.`); setPreselect(k.world.id); setView('portal'); return; }
-    guard(() => enterWorld(k.token, k.world, k.name, k.asMaster), `Abrir «${k.world.name}»`);
   }
 
   /** The key alone opened one or more repertoires: enter the first, keep the rest on the cover. */
@@ -355,8 +347,9 @@ export function App() {
     const [first, ...rest] = entries;
     guard(() => {
       enterWorld(first.token, first.world, name, false, rest.map((e) => ({ token: e.token, world: e.world, name })));
-      if (rest.length) toast(`Esa clave abre ${entries.length} repertorios: todos quedan en tu portada.`, 'good');
+      if (rest.length) toast(`Esa clave abre ${entries.length} repertorios: todos quedan en «Compartidos conmigo».`, 'good');
     }, `Abrir «${first.world.name}»`);
+    loadMine();
   }
 
   /* ---------- the player's own repertoires ---------- */
@@ -367,6 +360,7 @@ export function App() {
       const r = await api.content(session.token);
       setReps(r.reps);
       setOwn(r.own ?? null);
+      setShare(r.share ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       setSession(s);
@@ -401,12 +395,45 @@ export function App() {
       return false;
     }
   }
-  function openOwn(w: OwnWorld) {
+  /** One of the account's repertoires, or one shared with it: no key. */
+  function openOwn(w: OwnWorld | SharedWorld) {
     if (session && session.world.id === w.id) { setView('world'); return; }
     if (!user) return;
     guard(() => {
-      api.mine.enter(w.id).then((r) => enterWorld(r.token, r.world, user.name)).catch((e) => { if (!handleAuth(e)) toast(e.message, 'bad'); });
+      api.mine.enter(w.id).then((r) => {
+        enterWorld(r.token, r.world, user.name);
+        if ('isNew' in w && w.isNew) loadMine();   // no longer new
+      }).catch((e) => { if (!handleAuth(e)) toast(e.message, 'bad'); });
     }, `Abrir «${w.name}»`);
+  }
+  async function setCopyable(v: boolean): Promise<boolean> {
+    if (!session) return false;
+    try { await api.mine.setCopyable(session.world.id, v); await refreshContent(); toast(v ? 'Quien lo tenga podrá copiarlo.' : 'Ya no se puede copiar.', 'good'); return true; }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); return false; }
+  }
+  /** Lines of the open (shared) repertoire into a new one of the player's own, which then opens. */
+  async function copyShared(name: string, pick: Record<string, string[]>): Promise<boolean> {
+    if (!session || !user) return false;
+    try {
+      const w = await api.mine.copy(session.world.id, name, pick);
+      loadMine();
+      const r = await api.mine.enter(w.id);
+      guard(() => { enterWorld(r.token, r.world, user.name, false, [], 'library'); toast(`«${w.name}» está en tus repertorios.`, 'good'); }, `Abrir «${w.name}»`);
+      return true;
+    } catch (e: any) {
+      if (!handleAuth(e)) toast(e.message, 'bad');
+      return false;
+    }
+  }
+  async function leaveShared() {
+    if (!session) return;
+    const { id, name } = session.world;
+    try {
+      await api.leave(id);
+      forget(id);
+      loadMine();
+      toast(`Saliste de «${name}».`);
+    } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
   async function renameOwn(name: string): Promise<boolean> {
     if (!session) return false;
@@ -530,11 +557,10 @@ export function App() {
   const inWorld = !!session && view !== 'room';
   const portal = (
     <Portal
-      known={known} currentId={session?.world.id ?? null}
-      notice={notice} preselect={preselect} hasMaster={!!adminToken} onMaster={openMaster}
-      onOpen={openKnown} onForget={forget} onBack={session ? () => setView('world') : undefined}
-      onEntered={enteredWithKey}
-      onEnter={(t, w, n) => guard(() => enterWorld(t, w, n), `Abrir «${w.name}»`)}
+      currentId={session?.world.id ?? null}
+      notice={notice} hasMaster={!!adminToken} onMaster={openMaster}
+      onBack={session ? () => setView('world') : undefined}
+      onEntered={enteredWithKey} onKeysRetired={loadMine}
       user={user} signingIn={signingIn} onLogin={login} onLogout={() => logout()}
       account={account} accBusy={accBusy} onSendRequest={sendRequest} onCheckStatus={checkStatus}
       mine={mine} onOpenOwn={openOwn} onCreateOwn={createOwn}
@@ -643,10 +669,8 @@ export function App() {
                   lineOrder={settings.lineOrder} orderAt={settings.orderAt[session.world.id]}
                   onLineOrder={(v) => updateSettings({ lineOrder: v })} onRestartOrder={() => setOrderAt(session.world.id, null)}
                   isMaster={!!session.asMaster} onOpenMaster={openMaster}
-                  known={known} onOpen={openKnown}
-                  onEnter={(t, w, n) => guard(() => enterWorld(t, w, n), `Abrir «${w.name}»`)}
-                  user={user} signingIn={signingIn} onLogin={login}
-                  own={own} onSaveAll={saveOwnAll} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn}
+                  own={own} onSaveAll={saveOwnAll} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn} onSetCopyable={setCopyable}
+                  share={share} room={!!mine && mine.worlds.length < mine.limit} onCopy={copyShared} onLeave={leaveShared} onAuthError={handleAuth}
                   boardTheme={settings.boardTheme} coords={settings.coords}
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
                 />

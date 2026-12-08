@@ -5,9 +5,11 @@ Entrenador de repertorio de ajedrez. Repites una línea de tu repertorio con el 
 ## Entrar y entrenar
 
 - **Solo con cuentas aprobadas.** Quien entra con Lichess por primera vez envía una solicitud (con un mensaje opcional) y espera a que el maestro la apruebe en la Sala. Hasta entonces solo ve el estado de su solicitud. Las cuentas que ya existían antes de las aprobaciones quedan aprobadas.
+- **Solo con Lichess**: sin cuenta no se entra a ningún repertorio (no hay invitados ni catálogo público).
 - **Mis repertorios**: cada cuenta aprobada crea sus propios repertorios (7 por cuenta, ampliable por el maestro a cuentas concretas; hasta 50 líneas cada uno) y entra a ellos sin clave. Ver «Repertorios propios».
-- **Portada** (pulsando el título): solo los repertorios que ya abriste en este dispositivo. Para otro, basta su clave: la clave dice a qué repertorio (o repertorios) da acceso, así que la portada nunca muestra el catálogo.
-- **Biblioteca**: las líneas del repertorio abierto y, debajo, los demás repertorios visibles (se abren con su clave).
+- **Compartidos conmigo**: los repertorios que otra cuenta (o el maestro) le compartió, con «Nuevo» hasta abrirlos. Ver «Compartir».
+- **Portada** (pulsando el título): esas dos listas. Mientras dura la transición, *Usar una clave* abre con una clave antigua su repertorio, que queda en «Compartidos conmigo».
+- **Biblioteca**: las líneas del repertorio abierto (sin catálogo de los demás).
   - Cada jugador elige qué líneas entrena (por línea, por conjunto o por capítulo) y las agrupa en **conjuntos** propios: se crean, renombran, ordenan, pliegan (queda solo el título) y se llenan arrastrando cada línea por su asa (ratón o dedo, con desplazamiento automático) o desde su menú ⋯.
   - **Buscar** por nombre o por jugada, con letras españolas o inglesas y número opcional (`12.Ae3`, `12.Be3`, `2...Cf6`, `Cd7` encuentra `Nbd7`). Sobre el resultado: *Entrenar solo estas*, activar, desactivar o agrupar.
   - El entrenamiento usa solo las líneas activas; el tablero indica cuántas hay cuando no son todas. Las líneas nuevas que suba el maestro entran activas.
@@ -51,14 +53,21 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - Cada cambio guarda el repertorio entero de una vez (`PUT /api/mine/:id`), así que mover una línea o borrar un capítulo nunca queda a medias.
 - El servidor repite todas las comprobaciones: jugadas legales, máximo de 50 líneas, contradicciones y líneas repetidas o contenidas en otra. Solo se comprueban las líneas nuevas o cambiadas, así que un problema antiguo nunca bloquea otra edición. Un cambio hecho a la vez desde otro dispositivo se rechaza y la app se actualiza.
 - Borrar un repertorio lo quita de inmediato; el maestro puede **restaurarlo** durante 30 días.
-- **Sala del maestro**: *Solicitudes* (aprobar o rechazar), *Cuentas* (estado, repertorios propios y su límite, suspender o reactivar), y en cada repertorio su **actividad** (quién cambió qué y cuándo: líneas añadidas, alargadas, recortadas, movidas o borradas, capítulos, dueño, borrado; los últimos 500 cambios) y su **dueño**: el maestro puede dar a un alumno un repertorio que ya existía para que lo edite él (la clave, si tiene, sigue sirviendo a los demás) o devolverlo al maestro. Si una cuenta se borra, sus repertorios pasan al maestro.
+- **Sala del maestro**: *Solicitudes* (aprobar o rechazar; «Invitado por X» si lo invitó un alumno), *Cuentas* (estado, repertorios propios y su límite, suspender o reactivar), y en cada repertorio su **actividad** (quién cambió qué y cuándo: líneas añadidas, alargadas, recortadas, movidas o borradas, capítulos, dueño, invitaciones, quitar, salir, borrado; los últimos 500 cambios) y su **dueño**: el maestro puede dar a un alumno un repertorio que ya existía para que lo edite y lo comparta él (quien ya lo tenía lo conserva) o devolverlo al maestro. Los repertorios nuevos del maestro se crean sin clave. Si una cuenta se borra, sus repertorios pasan al maestro.
+
+## Compartir (como un estudio de Lichess)
+
+- **Compartir** (Biblioteca, junto a *Repertorio*; en la Sala, en cada repertorio): se escriben uno o varios usuarios de Lichess. Quien ya usa Traynsko lo ve al instante en «Compartidos conmigo», sin aceptar nada; quien no ha entrado nunca lo ve en su primera entrada. Un usuario que no existe en Lichess se avisa y queda en la casilla para corregirlo.
+- La invitación de un alumno **no aprueba** la cuenta: el maestro ve en *Solicitudes* «Invitado por X». La del maestro sí la aprueba (al momento o en su primera entrada).
+- La lista muestra quién lo tiene (y si ya lo abrió) y las invitaciones que esperan; **Quitar** deja fuera al instante (sus partidas y récords se conservan) y cancela una invitación pendiente. Hasta 100 personas por repertorio y 50 invitaciones al día por cuenta (el maestro sin límite diario).
+- **Permitir copias** (por repertorio; activado en los de los alumnos, desactivado en los del maestro): quien lo tiene puede **copiar** hasta 50 líneas a un repertorio propio (eligiendo capítulos y líneas) y **exportar PGN**. La copia es independiente del original.
+- Quien lo tiene puede **salir** del repertorio (Biblioteca › *Salir*).
+- **Fin de las claves**: durante 14 días desde el despliegue (`tr:cfg.keysUntil`), una clave antigua sigue abriendo su repertorio, solo con una cuenta aprobada, y deja a esa cuenta invitada. La Sala muestra hasta cuándo, y permite *Alargar 7 días*, *Terminar ya* o reactivarlas. Después, `410 keys_retired`. Quien entró con una clave conserva el acceso.
 
 ## Acceso por persona (Sala del maestro → Usuarios)
 
-- Cada entrada a un repertorio queda registrada por persona: la cuenta de Lichess si la hay, si no el nombre escrito.
-- El maestro ve a todos los usuarios, su perfil (repertorios, partidas, puntos, errores) y puede **bloquear o devolver el acceso a una persona en un repertorio** sin cambiar la clave de nadie. El bloqueo actúa en la siguiente acción y también impide volver a entrar.
-- **Solo con cuenta de Lichess** (por repertorio): sin cuenta no se entra, así que un bloqueo no se puede esquivar escribiendo otro nombre. Recomendado para repertorios de pago.
-- **Visible en la Biblioteca** (por repertorio): los repertorios nuevos son privados; solo los marcados aparecen en la Biblioteca de todos.
+- Cada repertorio registra a cada persona que lo abre (su cuenta de Lichess; las entradas antiguas sin cuenta, con su nombre).
+- El maestro ve a todos los usuarios, su perfil (repertorios, partidas, puntos, errores) y puede **quitar o devolver el acceso a una persona en un repertorio**. Actúa en la siguiente acción y también desaparece de su «Compartidos conmigo».
 
 ## Trayner, el bot humano (por defecto)
 
@@ -80,7 +89,7 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - La sesión de cuenta es un token firmado por el propio servidor (cabecera `X-Traynsko-User`), independiente de la clave de cada repertorio.
 - **Emblemas**: completar una línea sin errores ni ayudas, empezando en la jugada 1, otorga su emblema. Se identifica por color + posición inicial + jugadas (no por el nombre): renombrar conserva el emblema; cambiar una jugada lo deja «a revalidar».
 - **Atlas**: la colección por capítulo, con las líneas no conseguidas ocultas.
-- Se puede seguir entrando sin cuenta (con nombre); en Ajustes, una cuenta puede reclamar las partidas antiguas de un nombre y borrar sus datos.
+- Ya no se entra sin cuenta. En Ajustes, una cuenta puede reclamar las partidas antiguas guardadas con un nombre (de cuando había invitados) y borrar sus datos.
 
 ## Desarrollo
 
@@ -91,15 +100,15 @@ npm test
 npm run typecheck
 ```
 
-Pruebas visuales (con `npm run dev` en marcha; requieren Python con Playwright):
+Pruebas visuales (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha, porque todo se usa con cuenta; requieren Python con Playwright):
 
 ```bash
 cd tests
 python3 qa_board.py  /tmp/qa   # piezas exactas tras cambiar de pestaña, redimensionar y girar
 python3 qa_layout.py /tmp/qa   # móviles, tabletas y escritorio, en vertical y horizontal
 python3 qa_hint.py   /tmp/qa   # la flecha de ayuda desaparece cuando debe
-python3 qa_flow.py   /tmp/qa   # «Comenzar partida», engranaje, color contrario, portada, Biblioteca, claves
-python3 qa_users.py  /tmp/qa   # Usuarios: perfil, bloqueo por persona, repertorios privados
+python3 qa_flow.py   /tmp/qa   # «Comenzar partida», engranaje, color contrario, portada, Biblioteca, claves de transición, salir
+python3 qa_sharing.py /tmp/qa  # compartir: solo Lichess, invitar, «Nuevo», copiar, exportar, quitar, salir, claves, Sala
 python3 qa_library.py /tmp/qa  # Biblioteca: conjuntos, arrastrar (ratón y dedo), búsqueda por jugada, solo estas, otro dispositivo
 python3 qa_order.py  /tmp/qa   # líneas al azar o en orden: engranaje, Biblioteca, saltar, recargar, vuelta completa
 python3 qa_trayner.py /tmp/qa  # Trayner: carga de la red, jugadas humanas, tiempo variable, ajustes antiguos, sin red
@@ -111,7 +120,7 @@ Cuentas y emblemas, con Lichess simulado (el código devuelto se toma como nombr
 
 ```bash
 DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
-python3 tests/e2e_accounts.py /tmp/qa
+python3 tests/e2e_accounts.py /tmp/qa   # escrito para la época de invitados con clave: pendiente de rehacer
 ```
 
 Modo Netero y Campaña, con Lichess simulado:

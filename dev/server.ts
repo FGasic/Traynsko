@@ -11,7 +11,11 @@ const master = process.env.TRAYNSKO_MASTER_HASH ?? hashSecret(process.env.DEV_MA
 const kv = memoryKV();
 // DEV_FAKE_LICHESS=1 skips lichess.org: the "code" returned to the app is taken as the username.
 const fakeLichess = process.env.DEV_FAKE_LICHESS === '1'
-  ? { identify: async (code: string) => ({ id: code.toLowerCase(), username: code }) }
+  ? {
+      identify: async (code: string) => ({ id: code.toLowerCase(), username: code }),
+      // every username exists, except those starting with «nadie»
+      user: async (name: string) => (name.toLowerCase().startsWith('nadie') ? null : { id: name.toLowerCase(), username: name }),
+    }
   : undefined;
 // DEV_AUTO_APPROVE=1: new accounts start approved (for the browser checks that sign in with fake Lichess).
 const app = createApp(async () => kv, master, { lichess: fakeLichess, autoApprove: process.env.DEV_AUTO_APPROVE === '1' });

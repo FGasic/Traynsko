@@ -35,7 +35,7 @@ def other_line(page, wait=1400):
 
 
 def ready_pick(page):
-    return page.locator('.train .ready-pick').inner_text().strip() if page.locator('.train .ready-pick').count() else ''
+    return page.locator('.train .ready-pick:not(.camp-pick)').inner_text().strip() if page.locator('.train .ready-pick:not(.camp-pick)').count() else ''
 
 
 def order_text(page):
@@ -56,7 +56,7 @@ def main():
         enter_with_key(page, key, name='Orden')
 
         # ---------- default: at random, as before ----------
-        expect(page.locator('.train .ready-pick').count() == 0, 'at random with every line in play: no counter on the board')
+        expect(page.locator('.train .ready-pick:not(.camp-pick)').count() == 0, 'at random with every line in play: no counter on the board')
         tab(page, 'Biblioteca')
         seg = page.locator('#lm-order button[aria-checked="true"]')
         expect(seg.inner_text().strip() == 'Al azar', 'Biblioteca: «Al azar» selected by default')

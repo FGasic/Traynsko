@@ -3,7 +3,7 @@ no stray selection between games, the cover, the Biblioteca, leaving a game, key
 Run against the dev server (npm run dev). Exit code 1 on failure."""
 import sys, re
 from playwright.sync_api import sync_playwright
-from qa_util import api, make_world, new_key, new_context, enter_with_key, begin, play, BASE
+from qa_util import api, make_world, new_key, new_context, enter_with_key, sign_in, begin, play, BASE
 
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 LINE = "d2d4 g8f6 c2c4 c7c5 d4d5 b7b5 c4b5 a7a6".split()      # Benko, repertoire = black
@@ -44,14 +44,16 @@ def main():
         page.on('pageerror', lambda e: errs.append(str(e)))
         tap = lambda uci, wait=800: play(page, uci, wait, touch=True)
 
-        # ---------- cover without anything opened: no catalogue, just the key ----------
+        # ---------- cover: only «Entrar con Lichess»; then, during the transition, an old key ----------
         page.goto(BASE); page.wait_for_timeout(800)
         expect(page.locator('.world-card').count() == 0, 'first visit: the cover lists no repertoires')
-        expect(page.locator('#key-pass').count() == 1, 'first visit: the key form is there')
-        page.fill('#key-name', 'Ana'); page.fill('#key-pass', 'no-existe'); page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(500)
+        expect(page.locator('#key-pass').count() == 0 and page.get_by_role('button', name='Entrar con Lichess').count() == 1, 'first visit: only Lichess')
+        sign_in(page, f'Ana{tag}')
+        page.get_by_role('button', name='Usar una clave').click()
+        page.fill('#key-pass', 'no-existe'); page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(500)
         expect('ningún' in (page.locator('.key-form .form-error').inner_text() if page.locator('.key-form .form-error').count() else ''), 'wrong key: clear message')
         page.screenshot(path=f'{SHOTS}/f01-cover-first.png')
-        enter_with_key(page, key_a, name='Ana', goto=False)
+        enter_with_key(page, key_a, name=f'Ana{tag}', goto=False)
 
         # ---------- the board waits ----------
         expect(page.locator('.train .ready-layer').count() == 1, 'opening a repertoire: the board waits for «Comenzar partida»')
@@ -121,49 +123,55 @@ def main():
         expect('partida' in pill(page), 'game against the bot in progress')
         page.locator('.topbar .brand').click(); page.wait_for_timeout(500)
         expect(page.locator('.portal-layer').count() == 1, 'the title opens the cover')
-        expect(page.locator('.portal-layer .world-card').count() == 1 and 'continuar' in page.locator('.portal-layer .world-card').first.inner_text().lower(), 'the cover shows the repertoire already opened')
+        shared = lambda: [x.lower() for x in page.locator('.portal .shared-mine .wc-name').all_inner_texts()]
+        expect(len(shared()) == 1 and 'continuar' in page.locator('.portal .shared-mine .world-card').first.inner_text().lower(), 'the cover shows the repertoire already opened')
         page.screenshot(path=f'{SHOTS}/f05-cover-over-game.png')
         page.locator('.portal-back').click(); page.wait_for_timeout(500)
         expect(page.locator('.portal-layer').count() == 0 and 'partida' in pill(page), 'back from the cover: the game is still there')
 
-        # ---------- Biblioteca: every repertoire; switching asks first ----------
+        # ---------- Biblioteca: only the open repertoire (no catalogue of the others) ----------
         page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(800)
-        names = page.locator('.lib-card .lc-name').all_inner_texts()
-        expect(B in names and A not in names, f'Biblioteca lists the others: {names}')
+        expect(page.locator('.lib-card').count() == 0, 'Biblioteca: no catalogue of other repertoires')
         expect(page.locator('.lib-current .rep').count() == 1, 'Biblioteca shows the chapters of the open repertoire')
+        expect('tu entrenador' in page.locator('.member-bar').inner_text().lower(), 'Biblioteca: whose it is')
         page.screenshot(path=f'{SHOTS}/f06-library.png', full_page=True)
-        page.locator('.lib-card', has_text=B).click(); page.wait_for_timeout(300)
-        page.fill('#gate-pass', key_b); page.locator('.sheet').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(700)
+
+        # ---------- switching from the cover asks first when a game is in progress ----------
+        def key_from_cover(key):
+            page.locator('.topbar .brand').click(); page.wait_for_timeout(500)
+            if page.get_by_role('button', name='Usar una clave').count():
+                page.get_by_role('button', name='Usar una clave').click()
+            page.fill('#key-pass', key); page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(800)
+        key_from_cover(key_b)
         expect(page.locator('.confirm-sheet').count() == 1, 'leaving a game in progress asks first')
         page.screenshot(path=f'{SHOTS}/f07-leave-confirm.png')
         page.locator('.confirm-sheet button', has_text='Volver a la partida').click(); page.wait_for_timeout(500)
+        if page.locator('.portal-back').count(): page.locator('.portal-back').click(); page.wait_for_timeout(400)
         expect(A.lower() in page.locator('.world-badge').inner_text().lower() and 'partida' in pill(page), '«Volver a la partida» keeps the game')
-        page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(800)
-        page.locator('.lib-card', has_text=B).click(); page.wait_for_timeout(300)
-        page.fill('#gate-pass', key_b); page.locator('.sheet').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(700)
+        key_from_cover(key_b)
         page.locator('.confirm-sheet .btn.primary').click(); page.wait_for_timeout(1500)
         expect(B.lower() in page.locator('.world-badge').inner_text().lower(), 'confirmed: the other repertoire is open')
         expect(page.locator('.train .ready-layer').count() == 1, 'and its board waits to start')
         page.locator('.topbar .brand').click(); page.wait_for_timeout(500)
-        cards = [x.lower() for x in page.locator('.portal-layer .wc-name').all_inner_texts()]
-        expect(cards == [B.lower(), A.lower()], f'cover: both, most recent first {cards}')
-        page.locator('.portal-layer .world-card', has_text=A).click(); page.wait_for_timeout(1500)
+        cards = shared()
+        expect(any(B.lower() in c for c in cards) and any(A.lower() in c for c in cards) and len(cards) == 2, f'cover: both in «Compartidos conmigo» {cards}')
+        page.locator('.portal .shared-mine .world-card', has_text=A).click(); page.wait_for_timeout(1500)
         expect(A.lower() in page.locator('.world-badge').inner_text().lower(), 'cover card opens the repertoire directly (no key)')
 
-        # ---------- the key changes: the card asks for the new one ----------
+        # ---------- its old key changes: an account doesn't need it ----------
         t = api('POST', 'admin/login', {'password': 'maestro-dev'})['token']
-        new_a = new_key('benko2')
-        api('PATCH', f"admin/worlds/{wa['id']}", {'password': new_a}, t)
-        page.locator('.tab', has_text='Partidas').click(); page.wait_for_timeout(1500)
-        expect(page.locator('#gate-pass').count() == 1, 'old key rejected: asks for the new one')
-        page.fill('#gate-pass', new_a); page.locator('.sheet').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(1500)
-        expect(A.lower() in page.locator('.world-badge').inner_text().lower(), 'new key: back in')
+        api('PATCH', f"admin/worlds/{wa['id']}", {'password': new_key('benko2')}, t)
+        page.locator('.tab', has_text='Partidas').click(); page.wait_for_timeout(2000)
+        expect(page.locator('#gate-pass').count() == 0 and A.lower() in page.locator('.world-badge').inner_text().lower(), 'key changed: still in, without asking for it')
 
-        # ---------- forget a repertoire on this device ----------
+        # ---------- leave a repertoire ----------
         page.locator('.topbar .brand').click(); page.wait_for_timeout(500)
-        page.locator('.portal-layer li.known', has_text=B).locator('.wc-forget').click()
-        page.locator('.wc-confirm button', has_text='Quitar').click(); page.wait_for_timeout(300)
-        expect([x.lower() for x in page.locator('.portal-layer .wc-name').all_inner_texts()] == [A.lower()], 'forgotten repertoire leaves the cover')
+        page.locator('.portal .shared-mine .world-card', has_text=B).click(); page.wait_for_timeout(1500)
+        page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(800)
+        page.locator('.member-bar').get_by_role('button', name='Salir').click()
+        page.locator('.confirm .btn.danger').click(); page.wait_for_timeout(1200)
+        cards = shared()
+        expect(not any(B.lower() in c for c in cards) and any(A.lower() in c for c in cards), f'left: gone from the cover {cards}')
         if errs: print('page errors', errs[:3]); expect(False, 'no page errors')
         ctx.close()
 
@@ -171,11 +179,12 @@ def main():
         ctx = new_context(b, 1280, 800)
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
-        enter_with_key(page, key_c, name='Luis')
+        enter_with_key(page, key_c, name=f'Luis{tag}')
         toast = page.locator('.toast').first.inner_text() if page.locator('.toast').count() else ''
         expect('2 repertorios' in toast, f'a key that opens two repertoires says so: {toast!r}')
         page.locator('.topbar .brand').click(); page.wait_for_timeout(600)
-        expect(sorted(x.lower() for x in page.locator('.portal-layer .wc-name').all_inner_texts()) == sorted([C1.lower(), C2.lower()]), 'both are on the cover')
+        cards = [x.lower() for x in page.locator('.portal .shared-mine .wc-name').all_inner_texts()]
+        expect(len(cards) == 2 and any(C1.lower() in c for c in cards) and any(C2.lower() in c for c in cards), f'both are on the cover {cards}')
         page.screenshot(path=f'{SHOTS}/f08-cover-desktop.png')
         page.locator('.portal-back').click(); page.wait_for_timeout(300)
         page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(800)

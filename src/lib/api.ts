@@ -1,4 +1,4 @@
-import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire } from '../../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, ShareInfo, SharedWorld } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
@@ -41,8 +41,11 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
   return data as T;
 }
 
+/** The answer to an invitation: who got it now, who gets it at their first sign-in, unknown names, already in; and the list after it. */
+export type InviteResult = MemberList & { added: string[]; waiting: string[]; unknown: string[]; already: string[] };
+
 export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date'>;
-export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean };
+export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean };
 
 const q = (o: Record<string, string | undefined>) => {
   const p = new URLSearchParams();
@@ -58,7 +61,7 @@ export const api = {
   /** Enter with only the key: every active repertoire it opens. */
   enterWithKey: (password: string, name?: string) => call<{ entries: { token: string; world: PublicWorld }[] }>('POST', 'enter', { password, name }).then((r) => r.entries),
   session: (t: string) => call<{ role: string; world?: PublicWorld }>('GET', 'session', undefined, t),
-  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit }>('GET', 'content', undefined, t),
+  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo }>('GET', 'content', undefined, t),
   saveGame: (t: string, player: string, game: NewGame) => call<{ game: GameSummary }>('POST', 'games', { player, game }, t).then((r) => r.game),
   myGames: (t: string, player: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ player }), undefined, t).then((r) => r.games),
   game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
@@ -71,7 +74,8 @@ export const api = {
 
   /** The account's own repertoires. */
   mine: {
-    list: () => call<{ worlds: OwnWorld[]; limit: number }>('GET', 'mine'),
+    /** Own repertoires, those shared with the account, and until when the old keys still work (null: no longer). */
+    list: () => call<{ worlds: OwnWorld[]; shared: SharedWorld[]; limit: number; keysUntil: string | null }>('GET', 'mine'),
     create: (name: string, color: 'w' | 'b') => call<{ world: OwnWorld }>('POST', 'mine', { name, color }).then((r) => r.world),
     rename: (id: string, name: string) => call<{ world: OwnWorld }>('PATCH', 'mine/' + id, { name }).then((r) => r.world),
     remove: (id: string) => call('DELETE', 'mine/' + id),
@@ -81,7 +85,16 @@ export const api = {
     saveAll: (id: string, ver: number, reps: { id: string; name: string; color: 'w' | 'b'; lines: Line[] }[]) =>
       call<{ ver: number; reps: RepMeta[] }>('PUT', 'mine/' + id, { ver, reps }),
     enter: (id: string) => call<{ token: string; world: PublicWorld }>('POST', 'enter', { world: id }),
+    setCopyable: (id: string, copyable: boolean) => call<{ world: OwnWorld }>('PATCH', 'mine/' + id, { copyable }).then((r) => r.world),
+    members: (id: string) => call<MemberList>('GET', `mine/${id}/members`),
+    invite: (id: string, users: string[]) => call<InviteResult>('POST', `mine/${id}/members`, { users }),
+    /** Take someone out (or cancel a waiting invitation). */
+    removeMember: (id: string, user: string) => call<MemberList>('DELETE', `mine/${id}/members/${encodeURIComponent(user)}`),
+    /** A new repertoire of one's own with the chosen lines (`pick`: chapter id → line ids). */
+    copy: (from: string, name: string, pick: Record<string, string[]>) => call<{ world: OwnWorld }>('POST', 'mine/copy', { from, name, pick }).then((r) => r.world),
   },
+  /** Leave a repertoire shared with the account. */
+  leave: (id: string) => call('DELETE', 'shared/' + id),
   /** Leave the account out of every Top 3 (or back in). */
   setHideRank: (hideRank: boolean) => call<{ hideRank: boolean }>('PATCH', 'me', { hideRank }),
   deleteAccount: () => call<{ ok: true; games: number }>('DELETE', 'me'),
@@ -119,6 +132,13 @@ export const api = {
     updateAccount: (t: string, id: string, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }) => call('PATCH', 'admin/accounts/' + id, patch, t),
     setOwner: (t: string, world: string, owner: string | null) => call('POST', `admin/worlds/${world}/owner`, { owner }, t),
     restore: (t: string, world: string) => call('POST', `admin/worlds/${world}/restore`, {}, t),
+    /** Share a repertoire: the master's invitation also approves the account. */
+    members: (t: string, world: string) => call<MemberList>('GET', `admin/worlds/${world}/members`, undefined, t),
+    invite: (t: string, world: string, users: string[]) => call<InviteResult>('POST', `admin/worlds/${world}/members`, { users }, t),
+    removeMember: (t: string, world: string, user: string) => call<MemberList>('DELETE', `admin/worlds/${world}/members/${encodeURIComponent(user)}`, undefined, t),
+    config: (t: string) => call<{ keysUntil: string; keysActive: boolean }>('GET', 'admin/config', undefined, t),
+    /** Until when the old keys open their repertoire (a past date ends them now). */
+    setKeysUntil: (t: string, keysUntil: string) => call<{ keysUntil: string; keysActive: boolean }>('PATCH', 'admin/config', { keysUntil }, t),
     /** What happened in a repertoire, newest first. */
     log: (t: string, world: string) => call<{ events: { at: string; by: string; name: string; text: string }[] }>('GET', `admin/worlds/${world}/log`, undefined, t).then((r) => r.events),
     games: (t: string, world: string, player?: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ world, player }), undefined, t).then((r) => r.games),

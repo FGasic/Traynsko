@@ -8,7 +8,11 @@ import { planImport, problems, walk, OWN, type Entry } from '../shared/repertoir
 import type { Line } from '../shared/types';
 
 const kv = memoryKV();
-const fakeLichess = { identify: async (code: string) => ({ id: code.toLowerCase(), username: code }) };
+const fakeLichess = {
+  identify: async (code: string) => ({ id: code.toLowerCase(), username: code }),
+  // anyone exists on Lichess except names starting with «nadie»
+  user: async (name: string) => (name.toLowerCase().startsWith('nadie') ? null : { id: name.toLowerCase(), username: name }),
+};
 const app = createApp(async () => kv, hashSecret('Maestra-123', 1 << 12), { lichess: fakeLichess });
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -118,10 +122,10 @@ const BENKO = `[Event "Benko"]
   const wt = (r.body as any).token;
   r = await call('GET', '/api/content', {}, wt, ana.token);
   check(r.status === 200 && (r.body as any).own?.ver === 0 && (r.body as any).own.limit === 50 && (r.body as any).own.color === 'b', 'own: the owner gets what editing needs');
-  r = await call('POST', '/api/enter', { world: mine }, undefined, old.token); check(r.status === 403 && (r.body as any).error === 'not_owner', 'own: nobody else enters');
+  r = await call('POST', '/api/enter', { world: mine }, undefined, old.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'own: nobody else enters');
   r = await call('GET', '/api/content', {}, wt, old.token); check(r.status === 403, 'own: the owner\'s token is no use to another account');
-  r = await call('GET', '/api/content', {}, wt); check(r.status === 403, 'own: nor without an account');
-  r = await call('POST', '/api/enter', { password: '' }, undefined, undefined); check(r.status === 400, 'own: no key opens it');
+  r = await call('GET', '/api/content', {}, wt); check(r.status === 401 && (r.body as any).error === 'account_required', 'own: nor without an account');
+  r = await call('POST', '/api/enter', { password: '' }, undefined, ana.token); check(r.status === 400, 'own: no key opens it');
 
   // first import: a new chapter
   const lines = parseLines(BENKO).lines;
@@ -215,9 +219,9 @@ const BENKO = `[Event "Benko"]
   r = await call('POST', '/api/enter', { world: wk }, undefined, old.token); check(r.status === 200, 'owner: enters without the key');
   const ot = (r.body as any).token;
   r = await call('GET', '/api/content', {}, ot, old.token); check((r.body as any).own?.limit === 50, 'owner: can edit');
-  r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, undefined); check(r.status === 400 || r.status === 200, 'owner: the key still works for the others');
+  r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ana.token); check(r.status === 200, 'owner: the key still works for the others');
   r = await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' });
-  check(r.status === 200, 'owner: guests still enter with the key');
+  check(r.status === 401 && (r.body as any).error === 'account_required', 'owner: no guests');
   // problems already there never block an edit of other lines
   const legacy = await kv.get<any>(`tr:rep:${(await kv.get<any>(`tr:w:${wk}`)).reps[0].id}`);
   const bad1 = { id: 'old1', event: '', white: 'Vieja', black: '', uci: uciOf('d4 Nf6 c4 e6') };
@@ -316,6 +320,160 @@ const BENKO = `[Event "Benko"]
     check(describeChanges(ch([base]), ch([{ ...base, uci: base.uci.split(' ').slice(0, 2).join(' ') }])).join() === 'Recortó «Base»', 'describe: a trim');
     check(describeChanges(ch([base]), ch([{ ...base, white: 'Otra' }])).join() === 'Renombró «Base» → «Otra»', 'describe: a rename');
     check(describeChanges(ch([base]), [{ id: 'c', name: 'C', color: 'w', lines: [base] }]).join() === 'Cambió el capítulo «C» a blancas', 'describe: a chapter recoloured');
+  }
+
+
+  /* ---------- phase 2: sharing by invitation ---------- */
+  {
+    const approve = (id: string) => call('PATCH', `/api/admin/accounts/${id}`, { status: 'approved' }, admin);
+    const profe = await login('Profe'); await approve('profe');
+    const alu = await login('Alumno'); await approve('alumno');
+    const nov = await login('Novato');                       // signed in, not approved yet
+    const sid = ((await call('POST', '/api/mine', { name: 'Benko compartida', color: 'b' }, undefined, profe.token)).body as any).world.id;
+    const chapter = ((await call('PUT', `/api/mine/${sid}/reps/new`, { ver: 0, lines: parseLines(BENKO).lines }, undefined, profe.token)).body as any).rep.id;
+    const members = (body: any) => body.members.map((m: any) => m.id).sort().join();
+
+    // invite: an account that signed in, one that never did, one that doesn't exist, the owner, a repeat
+    r = await call('POST', `/api/mine/${sid}/members`, { users: ['Alumno', '@Futuro', 'NadieExiste', 'Profe', 'alumno', 'Novato'] }, undefined, profe.token);
+    let b = r.body as any;
+    check(r.status === 200 && b.added.join() === 'Alumno,Novato' && b.waiting.join() === 'futuro' && b.unknown.join() === 'NadieExiste' && b.already.join() === 'Profe', 'invite: added, waiting, unknown, already in');
+    check(members(b) === 'alumno,novato' && b.pending[0].id === 'futuro' && b.pending.length === 1, 'invite: members and waiting invitations listed');
+    r = await call('GET', `/api/mine/${sid}/members`, {}, undefined, profe.token);
+    check((r.body as any).pending[0].id === 'futuro' && (r.body as any).pending[0].by === 'Profe', 'invite: who invited');
+    r = await call('POST', `/api/mine/${sid}/members`, { users: [] }, undefined, profe.token); check(r.status === 400, 'invite: nobody named');
+    r = await call('POST', `/api/mine/${sid}/members`, { users: ['Ana'] }, undefined, alu.token); check(r.status === 404 || r.status === 403, 'invite: only the owner');
+    // the invited account sees it, marked new, and enters without a key
+    r = await call('GET', '/api/mine', {}, undefined, alu.token);
+    let sh = (r.body as any).shared.find((w: any) => w.id === sid);
+    check(sh?.isNew === true && sh.ownerName === 'Profe' && sh.copyable === true && sh.color === 'b', 'shared: appears, marked new');
+    r = await call('POST', '/api/enter', { world: sid }, undefined, alu.token); check(r.status === 200, 'shared: enters without a key');
+    let at = (r.body as any).token;
+    r = await call('GET', '/api/content', {}, at, alu.token);
+    check(r.status === 200 && !(r.body as any).own && (r.body as any).share?.ownerName === 'Profe' && (r.body as any).reps[0].lines.length === 3, 'shared: content, without editing');
+    r = await call('GET', '/api/mine', {}, undefined, alu.token);
+    check((r.body as any).shared.find((w: any) => w.id === sid)?.isNew === false, 'shared: no longer new once opened');
+    r = await call('PUT', `/api/mine/${sid}/reps/${chapter}`, { ver: 1, lines: [] }, undefined, alu.token); check(r.status === 404 || r.status === 403, 'shared: a member does not edit');
+    // an invitation doesn't approve: the master sees who invited
+    r = await call('GET', '/api/admin/accounts', {}, admin);
+    check((r.body as any).accounts.find((x: any) => x.id === 'novato')?.invitedBy === 'Profe', 'invite: the master sees «Invitado por»');
+    r = await call('POST', '/api/enter', { world: sid }, undefined, nov.token); check(r.status === 403 && (r.body as any).error === 'account_new', 'invite: not approved yet, no entry');
+    // the one who never signed in gets it at the first sign-in
+    const fut = await login('Futuro');
+    check(fut.status === 'new', 'invite: a first sign-in still waits for approval');
+    r = await call('GET', `/api/mine/${sid}/members`, {}, undefined, profe.token);
+    check(members(r.body) === 'alumno,futuro,novato' && (r.body as any).pending.length === 0, 'invite: the waiting invitation became a membership');
+    await approve('futuro');
+    r = await call('GET', '/api/mine', {}, undefined, fut.token);
+    check((r.body as any).shared.some((w: any) => w.id === sid && w.isNew), 'invite: there once approved');
+    // the master's invitation approves the account, now or at the first sign-in
+    const esp = await login('Esperando'); await call('POST', '/api/me/request', {}, undefined, esp.token);
+    r = await call('POST', `/api/admin/worlds/${wk}/members`, { users: ['Esperando', 'Maestrado'] }, admin);
+    check(r.status === 200 && (r.body as any).added.join() === 'Esperando' && (r.body as any).waiting.join() === 'maestrado', 'master invite: added and waiting');
+    r = await call('GET', '/api/me', {}, undefined, esp.token);
+    check((r.body as any).status === 'approved' && !(await kv.smembers('tr:req')).includes('esperando'), 'master invite: approves');
+    check((await login('Maestrado')).status === 'approved', 'master invite: approved at the first sign-in');
+    // cancel a waiting invitation
+    await call('POST', `/api/mine/${sid}/members`, { users: ['Tardio'] }, undefined, profe.token);
+    r = await call('DELETE', `/api/mine/${sid}/members/tardio`, {}, undefined, profe.token);
+    check(r.status === 200 && (r.body as any).pending.length === 0, 'invite: cancelled');
+    const tar = await login('Tardio'); await approve('tardio');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.length === 0, 'invite: a cancelled one gives nothing');
+    // take someone out: out at once, back when invited again
+    r = await call('DELETE', `/api/mine/${sid}/members/profe`, {}, undefined, profe.token); check(r.status === 400, 'remove: not the owner');
+    r = await call('DELETE', `/api/mine/${sid}/members/alumno`, {}, undefined, profe.token);
+    check(r.status === 200 && members(r.body) === 'futuro,novato', 'remove: gone from the list');
+    r = await call('GET', '/api/content', {}, at, alu.token); check(r.status === 403 && (r.body as any).error === 'access_blocked', 'remove: out at once');
+    r = await call('GET', '/api/mine', {}, undefined, alu.token); check(!(r.body as any).shared.some((w: any) => w.id === sid), 'remove: gone from «Compartidos conmigo»');
+    r = await call('DELETE', `/api/mine/${sid}/members/alumno`, {}, undefined, profe.token); check(r.status === 404, 'remove: already out');
+    let ev = ((await call('GET', `/api/admin/worlds/${sid}/log`, {}, admin)).body as any).events;
+    check(ev[0].text === 'Quitó a Alumno' && ev.some((e: any) => e.text.startsWith('Invitó a «Alumno»')), 'log: invitations and removals');
+    r = await call('POST', `/api/mine/${sid}/members`, { users: ['alumno'] }, undefined, profe.token);
+    check((r.body as any).added.join() === 'Alumno', 'remove: invited again');
+    r = await call('GET', '/api/content', {}, at, alu.token); check(r.status === 200, 'remove: back in');
+    // copy: up to 50 lines, only if the owner allows it
+    const ids = (await kv.get<any>(`tr:rep:${chapter}`)).lines.map((l: Line) => l.id);
+    r = await call('POST', '/api/mine/copy', { from: sid, name: 'Mi Benko', pick: { [chapter]: ids.slice(0, 2) } }, undefined, alu.token);
+    b = r.body as any;
+    check(r.status === 200 && b.world.lineCount === 2 && b.world.color === 'b', 'copy: chosen lines into a repertoire of one\'s own');
+    r = await call('GET', '/api/mine', {}, undefined, alu.token);
+    check((r.body as any).worlds.some((w: any) => w.id === b.world.id), 'copy: in «Míos»');
+    r = await call('POST', '/api/mine/copy', { from: sid, name: 'Nada', pick: {} }, undefined, alu.token); check(r.status === 400, 'copy: at least one line');
+    r = await call('POST', '/api/mine/copy', { from: sid, name: 'Ajena', pick: { [chapter]: ids } }, undefined, tar.token); check(r.status === 403, 'copy: only someone it is shared with');
+    r = await call('PATCH', `/api/mine/${sid}`, { copyable: false }, undefined, profe.token); check(r.status === 200 && (r.body as any).world.copyable === false, 'copy: the owner turns it off');
+    r = await call('POST', '/api/mine/copy', { from: sid, name: 'Otra', pick: { [chapter]: ids } }, undefined, alu.token);
+    check(r.status === 403 && (r.body as any).error === 'not_copyable', 'copy: refused when not allowed');
+    r = await call('GET', '/api/content', {}, at, alu.token); check((r.body as any).share?.copyable === false, 'copy: the member sees it is not allowed');
+    // leave
+    r = await call('DELETE', `/api/shared/${sid}`, {}, undefined, alu.token); check(r.status === 200, 'leave: done');
+    r = await call('GET', '/api/content', {}, at, alu.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'leave: out');
+    r = await call('GET', '/api/mine', {}, undefined, alu.token); check(!(r.body as any).shared.some((w: any) => w.id === sid), 'leave: not listed');
+    r = await call('DELETE', `/api/shared/${sid}`, {}, undefined, alu.token); check(r.status === 404, 'leave: already out');
+    r = await call('DELETE', `/api/shared/${sid}`, {}, undefined, profe.token); check(r.status === 404, 'leave: the owner cannot leave');
+    ev = ((await call('GET', `/api/admin/worlds/${sid}/log`, {}, admin)).body as any).events;
+    check(ev[0].text === 'Salió del repertorio' && ev[0].name === 'Alumno', 'log: leaving');
+    // the repertoires entered with a key before appear in «Compartidos conmigo» (filled once)
+    const viejo = await login('Viejo'); await approve('viejo');
+    const vdoc = (await kv.get<any>('tr:u:viejo'))!;
+    await kv.hset(`tr:wm:${wk}`, 'lichess:viejo', { id: 'lichess:viejo', kind: 'account', name: 'Viejo', first: vdoc.createdAt, last: vdoc.createdAt, entered: true });
+    r = await call('GET', '/api/mine', {}, undefined, viejo.token);
+    check((r.body as any).shared.some((w: any) => w.id === wk && w.ownerName === 'tu entrenador'), 'shared: repertoires entered before, from the master');
+    // the master takes someone out: also gone from their list
+    await call('POST', `/api/admin/worlds/${wk}/access`, { member: 'lichess:viejo', blocked: true }, admin);
+    r = await call('GET', '/api/mine', {}, undefined, viejo.token); check(!(r.body as any).shared.some((w: any) => w.id === wk), 'shared: blocked by the master, gone');
+    // at most 100 people per repertoire (the master has no daily limit)
+    const many = Array.from({ length: 150 }, (_, i) => 'gente' + i);
+    let full = 0;
+    for (let i = 0; i < 150; i += 50) {
+      r = await call('POST', `/api/admin/worlds/${sid}/members`, { users: many.slice(i, i + 50) }, admin);
+      if (r.status === 400 && (r.body as any).error === 'too_many_members') full++;
+    }
+    r = await call('GET', `/api/mine/${sid}/members`, {}, undefined, profe.token);
+    check(full >= 1 && (r.body as any).members.length + (r.body as any).pending.length <= OWN.members, 'invite: at most 100 people');
+    // at most 50 invitations a day per account
+    const sid2 = ((await call('POST', '/api/mine', { name: 'Otra', color: 'w' }, undefined, profe.token)).body as any).world.id;
+    r = await call('POST', `/api/mine/${sid2}/members`, { users: Array.from({ length: 50 }, (_, i) => 'diario' + i) }, undefined, profe.token);
+    check(r.status === 429, 'invite: a daily limit per account');
+    // a deleted repertoire takes its waiting invitations with it
+    await call('POST', `/api/mine/${sid2}/members`, {}, undefined, profe.token);
+    await kv.del('tr:rl:invite:u:profe');
+    await call('POST', `/api/mine/${sid2}/members`, { users: ['Pendiente'] }, undefined, profe.token);
+    await call('DELETE', `/api/mine/${sid2}`, {}, undefined, profe.token);
+    await kv.set(`tr:w:${sid2}`, { ...(await kv.get<any>(`tr:w:${sid2}`)), deletedAt: new Date(Date.now() - 31 * 864e5).toISOString() });
+    await call('GET', '/api/admin/overview', {}, admin);
+    check((await kv.hget('tr:inv:pendiente', sid2)) === null, 'invite: purged with its repertoire');
+    const pen = await login('Pendiente'); await approve('pendiente');
+    r = await call('GET', '/api/mine', {}, undefined, pen.token); check(r.status === 200 && (r.body as any).shared.length === 0, 'invite: nothing from a deleted repertoire');
+
+    /* the keys: only with an account, and only until the transition ends */
+    r = await call('GET', '/api/admin/config', {}, admin);
+    const until = (r.body as any).keysUntil;
+    check((r.body as any).keysActive === true && Math.abs(Date.parse(until) - Date.now() - OWN.keysDays * 864e5) < 864e5 * 1.01, 'keys: 14 days of transition');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).keysUntil === until, 'keys: the student sees until when');
+    r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, tar.token);
+    check(r.status === 200, 'keys: an approved account still enters with a key');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.some((w: any) => w.id === wk), 'keys: and keeps it in «Compartidos conmigo»');
+    r = await call('PATCH', '/api/admin/config', { keysUntil: 'mañana' }, admin); check(r.status === 400, 'keys: a date is needed');
+    r = await call('PATCH', '/api/admin/config', { keysUntil: new Date(Date.now() - 1000).toISOString() }, admin);
+    check(r.status === 200 && (r.body as any).keysActive === false, 'keys: the master ends them now');
+    r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, pen.token);
+    check(r.status === 410 && (r.body as any).error === 'keys_retired', 'keys: retired');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).keysUntil === null, 'keys: no date once retired');
+    r = await call('POST', '/api/enter', { world: wk }, undefined, tar.token); check(r.status === 200, 'keys: who entered with one stays in, without it');
+    r = await call('PATCH', '/api/admin/config', { keysUntil: until }, admin); check((r.body as any).keysActive === true, 'keys: the master can extend them');
+    r = await call('GET', '/api/admin/overview', {}, admin);
+    check((r.body as any).worlds.find((w: any) => w.id === sid)?.copyable === false, 'overview: copyable');
+
+    /* the master creates a repertoire without a key and shares it */
+    r = await call('POST', '/api/admin/worlds', { name: 'Sin clave', emblem: 'rook', hue: 30 }, admin);
+    const nk = (r.body as any).world?.id;
+    check(r.status === 200 && (await call('GET', '/api/admin/overview', {}, admin)).body && true, 'master: a repertoire without a key');
+    r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'master: not shared yet');
+    await call('POST', `/api/admin/worlds/${nk}/members`, { users: ['tardio'] }, admin);
+    r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 200, 'master: shared, in');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.find((w: any) => w.id === nk)?.ownerName === 'tu entrenador', 'master: shown as from the coach');
+    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, admin); check((r.body as any).members[0]?.id === 'tardio', 'master: sees who has it');
+    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, undefined, tar.token); check(r.status === 401, 'master: only the master');
+    r = await call('DELETE', `/api/admin/worlds/${nk}/members/tardio`, {}, admin); check(r.status === 200 && (r.body as any).members.length === 0, 'master: takes someone out');
   }
 
   console.log(`own repertoires: ${ok} ok, ${bad} failed`);

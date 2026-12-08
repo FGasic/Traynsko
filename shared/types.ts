@@ -50,10 +50,14 @@ export type AccountStatus = 'new' | 'pending' | 'approved' | 'rejected' | 'suspe
 /** One of the player's own repertoires, as listed in «Mis repertorios». */
 export interface OwnWorld extends PublicWorld {
   color: 'w' | 'b';
+  /** people it is shared with may copy lines from it */
+  copyable: boolean;
 }
 
 /** What the owner needs to edit the open repertoire (sent with its content, only to its owner). */
 export interface OwnEdit {
+  /** members may copy it and export its PGN */
+  copyable: boolean;
   /** content version: an edit based on an older one is refused (changed on another device) */
   ver: number;
   /** colour for a first chapter */
@@ -70,6 +74,8 @@ export interface AccountInfo {
   createdAt: string;
   lastSeen: string;
   request?: { message: string; at: string };
+  /** who invited it, when it was not the master */
+  invitedBy?: string;
   /** repertoires the account owns now, and how many it may own */
   owned: number;
   limit: number;
@@ -85,6 +91,9 @@ export interface AdminWorld extends PublicWorld {
   keyless: boolean;
   /** deleted by its owner: the master can restore it until it is purged */
   deletedAt: string | null;
+  copyable: boolean;
+  /** invited accounts that have never entered Traynsko */
+  invites: { id: string; at: string; by: string }[];
   active: boolean;
   /** shown in everyone's Biblioteca (personal repertoires are not) */
   listed: boolean;
@@ -106,6 +115,34 @@ export interface Member {
   last: string;
   blocked?: boolean;
   blockedAt?: string;
+  /** invited by (name), and when */
+  invitedBy?: string;
+  invitedAt?: string;
+  /** false until they first open it (shown as «Nuevo») */
+  entered?: boolean;
+}
+
+/** A repertoire someone shared with the player, as listed in «Compartidos conmigo». */
+export interface SharedWorld extends PublicWorld {
+  color: 'w' | 'b';
+  ownerName: string;
+  /** not opened yet */
+  isNew: boolean;
+  copyable: boolean;
+}
+
+/** What a member (not the owner) of the open repertoire needs. */
+export interface ShareInfo {
+  ownerName: string;
+  /** the owner lets members copy it (and export its PGN) */
+  copyable: boolean;
+}
+
+/** The people a repertoire is shared with, as its owner (or the master) sees them. */
+export interface MemberList {
+  members: { id: string; name: string; last: string; entered: boolean; invitedBy?: string }[];
+  /** invited accounts that have never entered Traynsko: it appears to them at their first sign-in */
+  pending: { id: string; at: string; by: string }[];
 }
 
 export interface GameRecord {

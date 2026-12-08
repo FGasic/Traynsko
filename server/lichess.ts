@@ -6,6 +6,8 @@ import { LICHESS_CLIENT_ID } from '../shared/atlas';
 export interface LichessIdentity { id: string; username: string }
 export interface LichessClient {
   identify(code: string, verifier: string, redirectUri: string): Promise<LichessIdentity>;
+  /** A public Lichess account by its username, or null when there is none (to invite someone who never signed in). */
+  user?(name: string): Promise<LichessIdentity | null>;
 }
 
 export class LichessError extends Error {}
@@ -37,6 +39,14 @@ export function lichessClient(base = 'https://lichess.org', fetchImpl: typeof fe
         // the token was only needed to learn the username: revoke it (best effort)
         await fetchImpl(`${base}/api/token`, { method: 'DELETE', headers: auth }).catch(() => {});
       }
+    },
+    async user(name) {
+      const r = await fetchImpl(`${base}/api/user/${encodeURIComponent(name)}`, { headers: { Accept: 'application/json' } });
+      if (r.status === 404) return null;
+      const acc = (await r.json().catch(() => null)) as { id?: string; username?: string; disabled?: boolean; closed?: boolean } | null;
+      if (!r.ok || !acc?.id || !acc.username) throw new LichessError(`user ${r.status}`);
+      if (acc.disabled || acc.closed) return null;
+      return { id: String(acc.id).toLowerCase(), username: String(acc.username) };
     },
   };
 }

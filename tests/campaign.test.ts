@@ -105,7 +105,8 @@ const S = (o: Partial<Streak>): Streak => ({ cur: 0, best: 0, last: '', truces: 
   await call('PATCH', '/api/admin/accounts/camp', { status: 'approved' }, admin);   // new accounts wait for the master
   const t1 = ((await call('POST', '/api/enter', { password: 'benko-camp' }, undefined, ut)).body as any).entries[0].token;
   const t2 = ((await call('POST', '/api/enter', { password: 'benko-camp2' }, undefined, ut)).body as any).entries[0].token;
-  const guest = ((await call('POST', '/api/enter', { password: 'benko-camp', name: 'Invitado' })).body as any).entries[0].token;
+  check((await call('POST', '/api/enter', { password: 'benko-camp', name: 'Invitado' })).status === 401, 'campaign: no guests');
+  const guest = t1;   // a repertoire token with no account behind it
   const day = new Date().toISOString().slice(0, 10);
 
   let res = await call('GET', '/api/campaign', {}, guest);

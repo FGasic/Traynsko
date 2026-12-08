@@ -4,7 +4,7 @@ Run against `npm run dev`:  python3 tests/qa_viewer.py [outdir]
 """
 import json, subprocess, sys, os
 from playwright.sync_api import sync_playwright
-from qa_util import BASE, api, make_world, new_key, new_context, enter_with_key
+from qa_util import BASE, api, account, make_world, new_key, new_context, enter_with_key
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/qa_viewer'
 os.makedirs(OUT, exist_ok=True)
@@ -22,15 +22,16 @@ console.log(JSON.stringify(out));
 
 key = new_key('viewer')
 make_world('Viewer QA', key, [('Sistema Londres', 'b', [('l1', 'd2d4 d7d5 c1f4 g8f6')])])
-tok = api('POST', 'enter', {'password': key, 'name': 'QA'})['entries'][0]['token']
-content = api('GET', 'content', token=tok)
+me = account('QA')
+tok = api('POST', 'enter', {'password': key}, user=me)['entries'][0]['token']
+content = api('GET', 'content', token=tok, user=me)
 rep = content['reps'][0]
 api('POST', 'games', {'player': 'QA', 'game': {
     'repId': rep['id'], 'repName': rep['name'], 'lineId': 'l1', 'lineEvent': 'Sistema Londres',
     'lineWhite': '4.Cd3+5.e3', 'lineBlack': '6.Ac4 con un nombre de variante bastante largo', 'userColor': 'b',
     'botId': 'tormenta', 'botName': 'Tormenta', 'botElo': 2300,
     'result': '0-1', 'termination': 'Abandono', 'timeControl': '600+5',
-    'sans': SANS, 'clocks': [600000 - i * 3000 for i in range(len(SANS))], 'linePlies': 8, 'lineErrors': 0}}, token=tok)
+    'sans': SANS, 'clocks': [600000 - i * 3000 for i in range(len(SANS))], 'linePlies': 8, 'lineErrors': 0}}, token=tok, user=me)
 
 SIZES = [(360, 640), (360, 740), (384, 760), (393, 760), (412, 756), (412, 860), (430, 860), (320, 568),
          (768, 1024), (820, 1180), (740, 360), (915, 412), (1280, 800), (1440, 900), (1920, 1080)]
