@@ -1506,3 +1506,6 @@ a.mb-name:hover { text-decoration: underline; }
 .confirm.wrap-confirm > span { flex: 1 1 100%; white-space: normal; overflow: visible; }
 .member .confirm.wrap-confirm { margin-top: 0; justify-content: flex-end; }
 .member .confirm.wrap-confirm > span { flex: 0 1 auto; }
+
+/* a sheet with a board fades in without scaling: a transform mid-measurement would size the board 2% small */
+.sheet:has(.cg-wrap) { animation-name: fade; }
