@@ -194,6 +194,7 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
       )}
 
       <OwnerPanel world={world} onSet={(owner, ok) => guard(() => api.admin.setOwner(token, world.id, owner), ok)} />
+      <ActivityPanel token={token} world={world} onAuthFail={onAuthFail} />
 
       {/* Access */}
       <section class="panel">
@@ -742,5 +743,36 @@ function AccountsList({ list, onSet }: { list: AccountInfo[]; onSet: SetAccount 
         </div>
       )}
     </>
+  );
+}
+
+/* ---------------- what happened in a repertoire ---------------- */
+
+function ActivityPanel({ token, world, onAuthFail }: { token: string; world: AdminWorld; onAuthFail(e: unknown): boolean }) {
+  const [events, setEvents] = useState<{ at: string; by: string; name: string; text: string }[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const load = () => { setErr(null); api.admin.log(token, world.id).then(setEvents).catch((e) => { if (!onAuthFail(e)) setErr(e.message); }); };
+  useEffect(load, [world.id, world.lineCount, world.owner, world.deletedAt, world.name]);
+  const when = (iso: string) => new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const shown = events ? (all ? events : events.slice(0, 12)) : [];
+  return (
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="section-title">Actividad</h2>
+        <button type="button" class="btn ghost small" onClick={load}><Icon name="refresh" size={14} />Actualizar</button>
+      </div>
+      {err && <p class="notice bad">{err}</p>}
+      {!events && !err && <div class="loading"><div class="spinner" />Cargando…</div>}
+      {events && events.length === 0 && <p class="help">Todavía no hay cambios registrados.</p>}
+      {shown.length > 0 && (
+        <ol class="activity">
+          {shown.map((e) => (
+            <li><span class="act-when">{when(e.at)}</span><span class={`act-who ${e.by === 'master' ? 'master' : ''}`}>{e.name}</span><span class="act-text">{e.text}</span></li>
+          ))}
+        </ol>
+      )}
+      {events && events.length > 12 && <button type="button" class="link" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todo (${events.length})`}</button>}
+    </section>
   );
 }

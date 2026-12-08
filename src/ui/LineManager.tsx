@@ -37,11 +37,15 @@ interface Props {
   orderAt: string | undefined;
   onLineOrder(v: 'random' | 'ordered'): void;
   onRestartOrder(): void;
-  /** the owner of the repertoire can also rename, trim or delete a line from its ⋯ menu */
-  onEditLine?(action: 'rename' | 'trim' | 'delete', view: LineView): void;
+  /** the owner of the repertoire can also edit a line from its ⋯ menu */
+  onEditLine?(action: LineEditAction, view: LineView): void;
+  /** there is another chapter to move a line to */
+  canMove?: boolean;
 }
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine }: Props) {
+type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
+
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove }: Props) {
   const index = useMemo(() => buildIndex(reps), [reps]);
   const repIds = useMemo(() => reps.map((r) => r.id), [reps]);
   const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps]);
@@ -235,6 +239,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
           title={lineTitle(menu.view.line, menu.view.index)}
           eyebrow={onEditLine ? 'Línea' : 'Mover línea'}
           edit={onEditLine ? (a) => { const v = menu.view; setMenu(null); onEditLine(a, v); } : undefined}
+          canMove={canMove}
           current={picks.sets.find((s) => s.lines.includes(menu.view.key))?.id ?? null}
           sets={setsFor(menu.view.rep.id)}
           onPick={(id) => { onChange(moveLines(picks, [menu.view.key], id)); setMenu(null); toast(id ? `Línea movida a «${picks.sets.find((s) => s.id === id)!.name}».` : 'Línea fuera de su conjunto.'); }}
@@ -342,10 +347,10 @@ function Sheet({ label, onClose, children }: { label: string; onClose(): void; c
   );
 }
 
-function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onCreate, onClose, edit }: {
+function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onCreate, onClose, edit, canMove }: {
   eyebrow: string; title: string; current: string | null | undefined; sets: LineSet[]; suggestion?: string;
   onPick(id: string | null): void; onCreate(name: string): void; onClose(): void;
-  edit?(action: 'rename' | 'trim' | 'delete'): void;
+  edit?(action: LineEditAction): void; canMove?: boolean;
 }) {
   return (
     <Sheet label={eyebrow} onClose={onClose}>
@@ -354,8 +359,11 @@ function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onC
         <h2 class="lm-sheet-title">{title}</h2>
         {edit && (
           <div class="row-actions lm-edit">
-            <button type="button" class="btn ghost small" onClick={() => edit('rename')}><Icon name="edit" size={16} />Renombrar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('extend')}><Icon name="next" size={16} />Alargar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('branch')}><Icon name="plus" size={16} />Nueva línea desde aquí</button>
             <button type="button" class="btn ghost small" onClick={() => edit('trim')}><Icon name="x" size={16} />Recortar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('rename')}><Icon name="edit" size={16} />Renombrar</button>
+            {canMove && <button type="button" class="btn ghost small" onClick={() => edit('move')}><Icon name="library" size={16} />Mover a otro capítulo</button>}
             <button type="button" class="btn ghost small danger-text" onClick={() => edit('delete')}><Icon name="trash" size={16} />Borrar</button>
           </div>
         )}

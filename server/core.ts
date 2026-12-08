@@ -1,7 +1,7 @@
 import type { KV } from './kv';
 import { decrypt, deriveKeys, encrypt, newId, normPassword, readToken, sameText, signToken, verifySecret } from './crypto';
 import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta } from '../shared/types';
-import { OWN, lineText, problems, type Entry } from '../shared/repertoire';
+import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { lichessClient, type LichessClient } from './lichess';
@@ -106,7 +106,67 @@ const K = {
   requests: 'tr:req',
   /** the repertoires an account owns */
   owned: (userId: string) => `tr:uw:${userId}`,
+  /** what happened in a repertoire, newest first (the master reads it) */
+  log: (worldId: string) => `tr:wl:${worldId}`,
 };
+
+interface LogEvent { at: string; by: string; name: string; text: string }
+interface Chapter { id: string; name: string; color: 'w' | 'b'; lines: Line[] }
+const MASTER = { id: 'master', name: 'Maestro' };
+const LOG_MAX = 500;
+
+/** «A», «B», «C» y 4 más */
+function names(list: string[], max = 3): string {
+  const shown = list.slice(0, max).map((n) => `«${n}»`).join(', ');
+  return list.length > max ? `${shown} y ${list.length - max} más` : shown;
+}
+const lines_ = (n: number) => (n === 1 ? '1 línea' : `${n} líneas`);
+const colorWord = (c: 'w' | 'b') => (c === 'w' ? 'blancas' : 'negras');
+
+/** What changed between two versions of a repertoire, in a few short sentences for the activity log. */
+export function describeChanges(prev: Chapter[], next: Chapter[]): string[] {
+  const out: string[] = [];
+  const prevById = new Map(prev.map((c) => [c.id, c]));
+  const nextById = new Map(next.map((c) => [c.id, c]));
+  for (const c of next) if (!prevById.has(c.id)) out.push(`Creó el capítulo «${c.name}»`);
+  for (const c of prev) if (!nextById.has(c.id)) out.push(`Borró el capítulo «${c.name}» (${lines_(c.lines.length)})`);
+  for (const c of next) {
+    const p = prevById.get(c.id);
+    if (p && p.name !== c.name) out.push(`Renombró el capítulo «${p.name}» → «${c.name}»`);
+    if (p && p.color !== c.color) out.push(`Cambió el capítulo «${c.name}» a ${colorWord(c.color)}`);
+  }
+  const keptOrder = (cs: Chapter[], other: Map<string, Chapter>) => cs.filter((c) => other.has(c.id)).map((c) => c.id).join();
+  if (keptOrder(prev, nextById) !== keptOrder(next, prevById)) out.push('Reordenó los capítulos');
+  // lines, by id (lines of a deleted chapter are already told)
+  type At = { chapter: Chapter; line: Line };
+  const index = (cs: Chapter[]) => new Map(cs.flatMap((c) => c.lines.map((l) => [l.id, { chapter: c, line: l }] as [string, At])));
+  const before = index(prev), after = index(next);
+  const added = [...after.values()].filter((x) => !before.has(x.line.id));
+  const removed = [...before.values()].filter((x) => !after.has(x.line.id) && nextById.has(x.chapter.id));
+  // an added line that contains a removed one of the same chapter is that line, made longer
+  const longer: string[] = [];
+  for (const a of [...added]) {
+    const r = removed.find((x) => x.chapter.id === a.chapter.id && containedIn(x.line, a.line));
+    if (r) { longer.push(lineTitleOf(r.line)); added.splice(added.indexOf(a), 1); removed.splice(removed.indexOf(r), 1); }
+  }
+  const trimmed: string[] = [], grown: string[] = [], changedMoves: string[] = [], renamed: string[] = [], moved: string[] = [];
+  for (const [id, a] of after) {
+    const b = before.get(id);
+    if (!b) continue;
+    const ta = lineText(a.line), tb = lineText(b.line);
+    if (ta !== tb) (containedIn(a.line, b.line) ? trimmed : containedIn(b.line, a.line) ? grown : changedMoves).push(lineTitleOf(a.line));
+    if (a.line.white !== b.line.white || a.line.black !== b.line.black) renamed.push(`${lineTitleOf(b.line)}» → «${lineTitleOf(a.line)}`);
+    if (a.chapter.id !== b.chapter.id) moved.push(`${lineTitleOf(a.line)}» a «${a.chapter.name}`);
+  }
+  if (added.length) out.push(`Añadió ${lines_(added.length)}: ${names(added.map((x) => lineTitleOf(x.line)))}`);
+  if (longer.length || grown.length) out.push(`Alargó ${names([...longer, ...grown])}`);
+  if (trimmed.length) out.push(`Recortó ${names(trimmed)}`);
+  if (changedMoves.length) out.push(`Cambió las jugadas de ${names(changedMoves)}`);
+  if (renamed.length) out.push(`Renombró ${names(renamed, 2)}`);
+  if (moved.length) out.push(`Movió ${names(moved, 2)}`);
+  if (removed.length) out.push(`Borró ${removed.length === 1 ? 'la línea' : `${removed.length} líneas:`} ${names(removed.map((x) => lineTitleOf(x.line)))}`);
+  return out;
+}
 
 const EMBLEMS: Emblem[] = ['knight', 'rook', 'bishop', 'queen', 'king', 'pawn'];
 const UCI_LINE = /^[a-h][1-8][a-h][1-8][qrbn]?( [a-h][1-8][a-h][1-8][qrbn]?)*$/;
@@ -304,6 +364,46 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     });
   }
 
+  async function logEvents(kv: KV, worldId: string, by: { id: string; name: string }, texts: string[]) {
+    if (!texts.length) return;
+    const at = new Date().toISOString();
+    const doc = (await kv.get<{ events: LogEvent[] }>(K.log(worldId))) ?? { events: [] };
+    // newest first: one change's sentences read upwards in the order they happened
+    doc.events = [...texts.map((text) => ({ at, by: by.id, name: by.name, text: text.slice(0, 300) })).reverse(), ...doc.events].slice(0, LOG_MAX);
+    await kv.set(K.log(worldId), doc);
+  }
+
+  /**
+   * A repertoire's chapters as they should be (new, renamed, recoloured, reordered, deleted; lines added,
+   * edited, moved or deleted). Only new or changed lines are checked, so problems already there never
+   * block an edit. Saves the content, bumps the version and tells the activity log.
+   */
+  async function saveChapters(kv: KV, w: WorldDoc, next: Chapter[], by: { id: string; name: string }): Promise<WorldDoc> {
+    const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
+    const prev: Chapter[] = w.reps.map((r, i) => ({ id: r.id, name: r.name, color: r.color, lines: docs[i]?.lines ?? [] }));
+    if (next.length > Math.max(OWN.chapters, prev.length)) fail(400, 'too_many_chapters', `Un repertorio tiene como máximo ${OWN.chapters} capítulos.`);
+    const entries = (cs: Chapter[]): Entry[] => cs.flatMap((c) => c.lines.map((l) => ({ id: `${c.id}:${l.id}`, line: l, color: c.color })));
+    const before = entries(prev), after = entries(next);
+    if (after.length > OWN.lines && after.length > before.length) fail(400, 'too_many_lines', `Un repertorio tiene como máximo ${OWN.lines} líneas.`);
+    const old = new Map(before.map((e) => [e.id, e]));
+    const changed = new Set(after.filter((e) => { const o = old.get(e.id); return !o || o.color !== e.color || lineText(o.line) !== lineText(e.line); }).map((e) => e.id));
+    const issues = changed.size ? problems(after).filter((p) => p.ids.some((id) => changed.has(id))) : [];
+    if (issues.length) fail(400, 'invalid_lines', issues[0].message);
+    const prevById = new Map(prev.map((c) => [c.id, c]));
+    for (const c of next) {
+      const p = prevById.get(c.id);
+      if (!p || JSON.stringify(p.lines) !== JSON.stringify(c.lines)) await kv.set(K.rep(c.id), { lines: c.lines });
+    }
+    const keep = new Set(next.map((c) => c.id));
+    const gone = prev.filter((c) => !keep.has(c.id));
+    if (gone.length) await kv.del(...gone.map((c) => K.rep(c.id)));
+    w.reps = next.map((c) => ({ id: c.id, name: c.name, color: c.color, lineCount: c.lines.length }));
+    w.ver = (w.ver ?? 0) + 1;
+    await kv.set(K.world(w.id), w);
+    await logEvents(kv, w.id, by, describeChanges(prev, next));
+    return w;
+  }
+
   /** Delete a repertoire and everything in it for good. */
   async function purgeWorld(kv: KV, w: WorldDoc) {
     const gameIds = await kv.zrevrange(K.worldGames(w.id), 0, -1);
@@ -311,7 +411,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const accounts = Object.keys(await kv.hgetall<Member>(K.members(w.id))).filter((id) => id.startsWith(ACCOUNT_PREFIX));
     if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
     await kv.del(K.neteroTop(w.id));
-    await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id));
+    await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id), K.log(w.id));
     if (w.owner) await kv.srem(K.owned(w.owner), w.id);
     const ids = (await kv.get<string[]>(K.worlds)) ?? [];
     await kv.set(K.worlds, ids.filter((x) => x !== w.id));
@@ -857,12 +957,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const ids = (await kv.get<string[]>(K.worlds)) ?? [];
         await kv.set(K.worlds, [...ids, w.id]);
         await kv.sadd(K.owned(u.id), w.id);
+        await logEvents(kv, w.id, u, [`Creó el repertorio «${w.name}» (${colorWord(w.color!)})`]);
         return { status: 200, body: { world: ownView(w) } };
       }
       if (b && !c && M === 'PATCH') {
         const w = await ownWorld(kv, u, b);
+        const before = w.name;
         if (req.body?.name !== undefined) w.name = str(req.body.name, OWN.name, 'el nombre');
         await kv.set(K.world(w.id), w);
+        if (w.name !== before) await logEvents(kv, w.id, u, [`Renombró el repertorio: «${before}» → «${w.name}»`]);
         return { status: 200, body: { world: ownView(w) } };
       }
       if (b && !c && M === 'DELETE') {
@@ -871,7 +974,30 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         w.deletedAt = new Date().toISOString();
         await kv.set(K.world(w.id), w);
         await kv.srem(K.owned(u.id), w.id);
+        await logEvents(kv, w.id, u, ['Borró el repertorio']);
         return { status: 200, body: { ok: true } };
+      }
+      if (b && !c && M === 'PUT') {
+        // every chapter as it should be, in order: chapters added ('new…'), renamed, recoloured, moved or
+        // deleted, and lines added, edited, moved between chapters or deleted, all at once
+        await limit(kv, 'mine-save', req.ip, 600, 3600);
+        const w = await ownWorld(kv, u, b);
+        if (typeof req.body?.ver !== 'number') fail(400, 'invalid', 'Falta la versión del repertorio.');
+        if (req.body.ver !== (w.ver ?? 0)) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
+        const raw = req.body?.reps;
+        if (!Array.isArray(raw)) fail(400, 'invalid', 'Capítulos no válidos.');
+        const seen = new Set<string>();
+        const next: Chapter[] = (raw as any[]).map((r) => {
+          const id = str(r?.id, 40, 'el capítulo');
+          const existing = w.reps.some((x) => x.id === id);
+          if (!existing && !id.startsWith('new')) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
+          if (existing && seen.has(id)) fail(400, 'invalid', 'Capítulo repetido.');
+          seen.add(id);
+          const color = r?.color === 'w' || r?.color === 'b' ? r.color as 'w' | 'b' : fail(400, 'invalid', 'Color de capítulo no válido.');
+          return { id: existing ? id : newId(), name: str(r?.name, 80, 'el nombre del capítulo'), color: color as 'w' | 'b', lines: cleanLines(r?.lines) };
+        });
+        await saveChapters(kv, w, next, u);
+        return { status: 200, body: { ver: w.ver, reps: w.reps } };
       }
       if (b && c === 'reps' && d && !parts[4] && M === 'PUT') {
         // the whole chapter as it should be: lines added, renamed, trimmed or deleted
@@ -880,32 +1006,21 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         if (typeof req.body?.ver !== 'number') fail(400, 'invalid', 'Falta la versión del repertorio.');
         if (req.body.ver !== (w.ver ?? 0)) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
         const lines = cleanLines(req.body?.lines);
-        let rep: RepMeta;
+        const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
+        const next: Chapter[] = w.reps.map((r, i) => ({ id: r.id, name: r.name, color: r.color, lines: docs[i]?.lines ?? [] }));
+        let id = d;
         if (d === 'new') {
           if (w.reps.length) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
           if (!lines.length) fail(400, 'invalid', 'El capítulo no tiene líneas.');
-          rep = { id: newId(), name: str(req.body?.name ?? 'Principal', 80, 'el nombre del capítulo'), color: w.color ?? 'w', lineCount: 0 };
+          id = newId();
+          next.push({ id, name: str(req.body?.name ?? 'Principal', 80, 'el nombre del capítulo'), color: w.color ?? 'w', lines });
         } else {
-          const found = w.reps.find((r) => r.id === d);
-          if (!found) fail(404, 'rep_not_found', 'Ese capítulo ya no existe.');
-          rep = found!;
+          const ch = next.find((r) => r.id === d);
+          if (!ch) fail(404, 'rep_not_found', 'Ese capítulo ya no existe.');
+          ch!.lines = lines;
         }
-        const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
-        const before: Entry[] = w.reps.flatMap((r, i) => (docs[i]?.lines ?? []).map((l) => ({ id: `${r.id}:${l.id}`, line: l, color: r.color })));
-        const mine = (e: Entry) => e.id.startsWith(rep.id + ':');
-        const after: Entry[] = [...before.filter((e) => !mine(e)), ...lines.map((l) => ({ id: `${rep.id}:${l.id}`, line: l, color: rep.color }))];
-        if (after.length > OWN.lines && after.length > before.length) fail(400, 'too_many_lines', `Un repertorio tiene como máximo ${OWN.lines} líneas.`);
-        // only new or changed lines are checked: problems already there never block an edit
-        const old = new Map(before.filter(mine).map((e) => [e.id, e.line]));
-        const changed = new Set(after.filter(mine).filter((e) => { const o = old.get(e.id); return !o || lineText(o) !== lineText(e.line); }).map((e) => e.id));
-        const issues = changed.size ? problems(after).filter((p) => p.ids.some((id) => changed.has(id))) : [];
-        if (issues.length) fail(400, 'invalid_lines', issues[0].message);
-        if (d === 'new') w.reps.push(rep);
-        rep.lineCount = lines.length;
-        await kv.set(K.rep(rep.id), { lines });
-        w.ver = (w.ver ?? 0) + 1;
-        await kv.set(K.world(w.id), w);
-        return { status: 200, body: { rep, ver: w.ver } };
+        await saveChapters(kv, w, next, u);
+        return { status: 200, body: { rep: w.reps.find((r) => r.id === id), ver: w.ver } };
       }
       fail(404, 'not_found', 'Ruta desconocida.');
     }
@@ -1012,7 +1127,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           if (!w.deletedAt) await kv.sadd(K.owned(next), w.id);
         } else delete w.owner;
         await kv.set(K.world(w.id), w);
+        const who = next ? (await kv.get<UserDoc>(K.user(next)))?.name ?? next : null;
+        await logEvents(kv, w.id, MASTER, [who ? `Se lo asignó a ${who}` : 'Lo devolvió al maestro']);
         return { status: 200, body: { ok: true } };
+      }
+
+      if (b === 'worlds' && c && d === 'log' && M === 'GET') {
+        await loadWorld(kv, c);
+        const doc = await kv.get<{ events: LogEvent[] }>(K.log(c));
+        return { status: 200, body: { events: doc?.events ?? [] } };
       }
 
       if (b === 'worlds' && c && d === 'restore' && M === 'POST') {
@@ -1021,6 +1144,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           delete w.deletedAt;
           await kv.set(K.world(w.id), w);
           if (w.owner) await kv.sadd(K.owned(w.owner), w.id);
+          await logEvents(kv, w.id, MASTER, ['Lo restauró']);
         }
         return { status: 200, body: { ok: true } };
       }
@@ -1097,6 +1221,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         w.reps.push(meta);
         w.ver = (w.ver ?? 0) + 1;
         await kv.set(K.world(w.id), w);
+        await logEvents(kv, w.id, MASTER, [`Subió el capítulo «${meta.name}» (${lines_(lines.length)})`]);
         return { status: 200, body: { rep: meta } };
       }
 
@@ -1107,10 +1232,16 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         if (M === 'DELETE') {
           w.reps = w.reps.filter((r) => r.id !== rep!.id);
           await kv.del(K.rep(rep!.id));
+          await logEvents(kv, w.id, MASTER, [`Eliminó el capítulo «${rep!.name}»`]);
         } else {
           const p = req.body ?? {};
+          const was = { name: rep!.name, color: rep!.color };
           if (p.name !== undefined) rep!.name = str(p.name, 80, 'el nombre');
           if (p.color === 'w' || p.color === 'b') rep!.color = p.color;
+          await logEvents(kv, w.id, MASTER, [
+            ...(rep!.name !== was.name ? [`Renombró el capítulo «${was.name}» → «${rep!.name}»`] : []),
+            ...(rep!.color !== was.color ? [`Cambió el capítulo «${rep!.name}» a ${colorWord(rep!.color)}`] : []),
+          ]);
         }
         w.ver = (w.ver ?? 0) + 1;
         await kv.set(K.world(w.id), w);
