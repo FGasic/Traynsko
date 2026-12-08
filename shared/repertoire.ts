@@ -17,6 +17,8 @@ export const OWN = {
   repertoires: 7,
   /** the most the master can allow one account */
   maxRepertoires: 50,
+  /** chapters in a repertoire someone builds */
+  chapters: 10,
   name: 60,
   message: 140,
   /** a deleted repertoire can be restored by the master for this long */
@@ -37,7 +39,7 @@ export interface Ply {
 }
 
 /** Position identity for transpositions: the en-passant square only counts when a capture there is possible. */
-function posKey(c: Chess): string {
+export function posKey(c: Chess): string {
   const [place, turn, castle, ep] = c.fen().split(' ');
   const usable = ep !== '-' && c.moves({ verbose: true }).some((m) => m.flags.includes('e'));
   return `${place} ${turn} ${castle} ${usable ? ep : '-'}`;

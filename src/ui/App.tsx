@@ -21,6 +21,7 @@ import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
 import { playerKey, type AccountStatus, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire } from '../../shared/types';
 import { OWN } from '../../shared/repertoire';
+import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 
 type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'bots' | 'settings';
@@ -373,11 +374,10 @@ export function App() {
       if (list.some((k) => k.world.id === r.world.id)) setKnown(list.map((k) => (k.world.id === r.world.id ? { ...k, world: r.world } : k)));
     } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
-  async function saveOwn(changes: { rep: string; lines: Line[] }[]): Promise<boolean> {
+  async function saveOwnAll(next: ChapterDraft[]): Promise<boolean> {
     if (!session || !own) return false;
-    let ver = own.ver;
     try {
-      for (const c of changes) ver = (await api.mine.saveChapter(session.world.id, c.rep, ver, c.lines)).ver;
+      await api.mine.saveAll(session.world.id, own.ver, next);
       await refreshContent();
       loadMine();
       return true;
@@ -524,7 +524,8 @@ export function App() {
     if (adminToken) guard(() => setView('room'), 'Abrir la Sala del maestro'); else setMasterGate(true);
   }
 
-  const reps0 = reps;
+  // empty chapters (being built) stay out of training; the Biblioteca shows them all
+  const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
   // With a repertoire open, the cover is drawn over it: the game below keeps its place and its clock.
   const inWorld = !!session && view !== 'room';
   const portal = (
@@ -638,14 +639,15 @@ export function App() {
             {tab === 'library' && (
               <div class="screen page">
                 <LibraryScreen
-                  world={session.world} reps={reps0} loaded={loaded} picks={picks} onPicks={changePicks} toast={toast}
+                  world={session.world} reps={reps} loaded={loaded} picks={picks} onPicks={changePicks} toast={toast}
                   lineOrder={settings.lineOrder} orderAt={settings.orderAt[session.world.id]}
                   onLineOrder={(v) => updateSettings({ lineOrder: v })} onRestartOrder={() => setOrderAt(session.world.id, null)}
                   isMaster={!!session.asMaster} onOpenMaster={openMaster}
                   known={known} onOpen={openKnown}
                   onEnter={(t, w, n) => guard(() => enterWorld(t, w, n), `Abrir «${w.name}»`)}
                   user={user} signingIn={signingIn} onLogin={login}
-                  own={own} onSaveOwn={saveOwn} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn}
+                  own={own} onSaveAll={saveOwnAll} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn}
+                  boardTheme={settings.boardTheme} coords={settings.coords}
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
                 />
               </div>

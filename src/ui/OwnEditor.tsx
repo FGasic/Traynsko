@@ -1,21 +1,32 @@
 /**
- * Repertoires people build themselves: asking for access, «Mis repertorios», importing a PGN with a preview,
- * and the owner's edits of a line (rename, trim, delete). Every save is checked again by the server.
+ * Repertoires people build themselves: asking for access, «Mis repertorios», adding lines (on the board or from
+ * a PGN, with a preview), chapters, and the owner's edits of a line (rename, trim, extend, branch, move, delete).
+ * Every save sends the whole repertoire, and the server checks it again.
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Chess, SQUARES } from 'chess.js';
+import type { Api } from 'chessground/api';
+import type { Key } from 'chessground/types';
 import type { AccountStatus, Line, OwnEdit, OwnWorld, Repertoire } from '../../shared/types';
-import { OWN, lineTitleOf, planImport, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
+import { OWN, START_FEN, lineTitleOf, moveLabel, planImport, posKey, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
 import { parseLines, type TreeReport } from '../lib/pgn';
+import { linesToPgn } from '../lib/pgnOut';
 import { lineSub, lineTitle } from '../lib/picks';
+import { Board } from './Board';
 import { Emblem } from './Emblem';
 import { Icon, PieceDot, Segmented } from './parts';
 
 export type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
-/** Save chapters as they should be, in this order ('new' for a first chapter). False when it failed (already reported). */
-export type SaveChapters = (changes: { rep: string; lines: Line[] }[]) => Promise<boolean>;
+/** A chapter as it should be saved (`id` starting with 'new' for a new one). */
+export interface ChapterDraft { id: string; name: string; color: 'w' | 'b'; lines: Line[] }
+/** Save every chapter as it should be, in order. False when it failed (already reported). */
+export type SaveAll = (next: ChapterDraft[]) => Promise<boolean>;
 
 /** Every line of the repertoire, as the shared checks want them. */
 export const entriesOf = (reps: Repertoire[]): Entry[] => reps.flatMap((r) => r.lines.map((l) => ({ id: `${r.id}:${l.id}`, line: l, color: r.color })));
+export const draftsOf = (reps: Repertoire[]): ChapterDraft[] => reps.map((r) => ({ id: r.id, name: r.name, color: r.color, lines: [...r.lines] }));
+/** The repertoire with one chapter's lines replaced. */
+export const withLines = (reps: Repertoire[], repId: string, lines: Line[]): ChapterDraft[] => draftsOf(reps).map((c) => (c.id === repId ? { ...c, lines } : c));
 const lineId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -150,47 +161,75 @@ export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onC
 
 /* ---------------- the owner's tools in the Biblioteca ---------------- */
 
-export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSave, onRename, onDelete, toast }: {
+export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSaveAll, onRename, onDelete, toast, boardTheme, coords }: {
   worldName: string; reps: Repertoire[]; own: OwnEdit; autoImport: boolean; onAutoImportDone(): void;
-  onSave: SaveChapters; onRename(name: string): Promise<boolean>; onDelete(): Promise<void>; toast: Toast;
+  onSaveAll: SaveAll; onRename(name: string): Promise<boolean>; onDelete(): Promise<void>; toast: Toast;
+  boardTheme: string; coords: boolean;
 }) {
-  const [importing, setImporting] = useState(false);
-  const [menu, setMenu] = useState(false);
-  useEffect(() => { if (autoImport) { setImporting(true); onAutoImportDone(); } }, [autoImport]);
   const total = reps.reduce((n, r) => n + r.lines.length, 0);
+  const [adding, setAdding] = useState<'board' | 'pgn' | null>(null);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => { if (autoImport) { setAdding('pgn'); onAutoImportDone(); } }, [autoImport]);
   return (
     <>
       <div class="own-bar">
         <span class="own-count" title="Líneas de este repertorio"><b>{total}</b>/{own.limit} líneas</span>
         <span class="own-actions">
-          <button type="button" class="btn primary small" onClick={() => setImporting(true)}><Icon name="upload" size={16} />Añadir líneas</button>
+          <button type="button" class="btn primary small" onClick={() => setAdding(total ? 'board' : 'pgn')}><Icon name="plus" size={16} />Añadir líneas</button>
           <button type="button" class="btn ghost small" onClick={() => setMenu(true)}><Icon name="edit" size={16} />Repertorio</button>
         </span>
       </div>
       {total === 0 && (
         <div class="own-empty">
           <p>Tu repertorio aún no tiene líneas.</p>
-          <p class="help">Súbelas desde un PGN: cada partida y cada variante es una línea. Antes de guardar verás cuáles entran.</p>
+          <p class="help">Súbelas desde un PGN (cada partida y cada variante es una línea) o juégalas en el tablero. Antes de guardar verás cuáles entran.</p>
         </div>
       )}
-      {importing && <ImportSheet reps={reps} own={own} onClose={() => setImporting(false)} onSave={async (changes, n) => {
-        const ok = await onSave(changes);
-        if (ok) { setImporting(false); toast(`${plural(n, 'línea añadida', 'líneas añadidas')}.`, 'good'); }
-        return ok;
-      }} />}
-      {menu && <RepertoireSheet name={worldName} onClose={() => setMenu(false)} onRename={async (n) => { if (await onRename(n)) setMenu(false); }} onDelete={onDelete} />}
+      {adding && (
+        <AddLinesSheet tab={adding} onTab={setAdding} reps={reps} own={own} onClose={() => setAdding(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
+      )}
+      {menu && (
+        <RepertoireSheet name={worldName} reps={reps} own={own} onClose={() => setMenu(false)} onSaveAll={onSaveAll} toast={toast}
+          onRename={async (n) => { if (await onRename(n)) setMenu(false); }} onDelete={onDelete} />
+      )}
     </>
   );
 }
 
-function RepertoireSheet({ name, onClose, onRename, onDelete }: { name: string; onClose(): void; onRename(n: string): void; onDelete(): Promise<void> }) {
+/* ---------------- the repertoire: name, chapters, export, delete ---------------- */
+
+function RepertoireSheet({ name, reps, own, onClose, onRename, onDelete, onSaveAll, toast }: {
+  name: string; reps: Repertoire[]; own: OwnEdit; onClose(): void; onRename(n: string): void; onDelete(): Promise<void>; onSaveAll: SaveAll; toast: Toast;
+}) {
   const [v, setV] = useState(name);
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [dropping, setDropping] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newColor, setNewColor] = useState<'w' | 'b'>(own.color);
   useEscape(onClose);
+  const total = reps.reduce((n, r) => n + r.lines.length, 0);
+
+  async function apply(next: ChapterDraft[], ok: string) {
+    setBusy(true);
+    const done = await onSaveAll(next);
+    setBusy(false);
+    if (done) toast(ok, 'good');
+    return done;
+  }
+  const drafts = () => draftsOf(reps);
+  const shift = (i: number, d: -1 | 1) => { const n = drafts(); [n[i], n[i + d]] = [n[i + d], n[i]]; apply(n, 'Capítulos reordenados.'); };
+  function exportPgn() {
+    const blob = new Blob([linesToPgn(reps)], { type: 'application/x-chess-pgn' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'Repertorio'}.pgn`;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="sheet lm-sheet" role="dialog" aria-label={`Repertorio ${name}`}>
+      <div class="sheet lm-sheet wide" role="dialog" aria-label={`Repertorio ${name}`}>
         <div class="gate-body">
           <span class="eyebrow">Repertorio</span>
           <h2 class="lm-sheet-title">{name}</h2>
@@ -198,6 +237,67 @@ function RepertoireSheet({ name, onClose, onRename, onDelete }: { name: string; 
             <input class="input small" value={v} maxLength={OWN.name} aria-label="Nombre del repertorio" onInput={(e) => setV((e.target as HTMLInputElement).value)} />
             <button type="submit" class="btn primary small" disabled={!v.trim() || v.trim() === name}>Renombrar</button>
           </form>
+
+          <span class="field-label">Capítulos</span>
+          {reps.length === 0 && <p class="help">Aún no hay capítulos: el primero se crea al añadir líneas.</p>}
+          <ul class="chap-list">
+            {reps.map((r, i) => (
+              <li class="chap">
+                <div class="chap-row">
+                  <PieceDot color={r.color} />
+                  {renaming?.id === r.id ? (
+                    <form class="lm-form chap-rename" onSubmit={(e) => {
+                      e.preventDefault();
+                      const n = renaming.name.trim();
+                      if (n && n !== r.name) apply(drafts().map((c) => (c.id === r.id ? { ...c, name: n } : c)), 'Capítulo renombrado.').then((ok) => ok && setRenaming(null));
+                    }}>
+                      <input class="input small" value={renaming.name} maxLength={80} autoFocus aria-label="Nombre del capítulo" onInput={(e) => setRenaming({ id: r.id, name: (e.target as HTMLInputElement).value })} />
+                      <button type="submit" class="btn primary small" disabled={busy}>Guardar</button>
+                      <button type="button" class="btn ghost small" onClick={() => setRenaming(null)}>Cancelar</button>
+                    </form>
+                  ) : (
+                    <span class="chap-id"><span class="chap-name">{r.name}</span><span class="chap-meta">{r.color === 'w' ? 'Blancas' : 'Negras'} · {plural(r.lines.length, 'línea', 'líneas')}</span></span>
+                  )}
+                  {renaming?.id !== r.id && (
+                    <span class="chap-actions">
+                      <button type="button" class="icon-btn small" aria-label={`Subir ${r.name}`} disabled={busy || i === 0} onClick={() => shift(i, -1)}>▲</button>
+                      <button type="button" class="icon-btn small" aria-label={`Bajar ${r.name}`} disabled={busy || i === reps.length - 1} onClick={() => shift(i, 1)}>▼</button>
+                      <button type="button" class="icon-btn small" aria-label={`Renombrar ${r.name}`} disabled={busy} onClick={() => setRenaming({ id: r.id, name: r.name })}><Icon name="edit" size={14} /></button>
+                      <button type="button" class="btn ghost small" disabled={busy} title="Cambia qué jugadas son tuyas en este capítulo"
+                        onClick={() => apply(drafts().map((c) => (c.id === r.id ? { ...c, color: c.color === 'w' ? 'b' : 'w' } : c)), `«${r.name}» pasa a ${r.color === 'w' ? 'negras' : 'blancas'}.`)}>
+                        A {r.color === 'w' ? 'negras' : 'blancas'}
+                      </button>
+                      <button type="button" class="icon-btn small" aria-label={`Borrar ${r.name}`} disabled={busy} onClick={() => setDropping(r.id)}><Icon name="trash" size={14} /></button>
+                    </span>
+                  )}
+                </div>
+                {dropping === r.id && (
+                  <div class="confirm">
+                    <span>¿Borrar «{r.name}»{r.lines.length ? ` y sus ${plural(r.lines.length, 'línea', 'líneas')}` : ''}?</span>
+                    <button type="button" class="btn danger small" disabled={busy} onClick={() => apply(drafts().filter((c) => c.id !== r.id), `Capítulo «${r.name}» borrado.`).then(() => setDropping(null))}>Borrar</button>
+                    <button type="button" class="btn ghost small" onClick={() => setDropping(null)}>No</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          {reps.length < OWN.chapters ? (
+            <form class="chap-new" onSubmit={(e) => {
+              e.preventDefault();
+              const n = newName.trim();
+              if (n) apply([...drafts(), { id: 'new', name: n, color: newColor, lines: [] }], `Capítulo «${n}» creado.`).then((ok) => ok && setNewName(''));
+            }}>
+              <input class="input small" value={newName} maxLength={80} placeholder="Nuevo capítulo" aria-label="Nombre del nuevo capítulo" onInput={(e) => setNewName((e.target as HTMLInputElement).value)} />
+              <Segmented id="chap-color" value={newColor} options={[{ value: 'w', label: 'Blancas' }, { value: 'b', label: 'Negras' }]} onChange={(c) => setNewColor(c as 'w' | 'b')} />
+              <button type="submit" class="btn primary small" disabled={busy || !newName.trim()}>Crear</button>
+            </form>
+          ) : <p class="help">Máximo {OWN.chapters} capítulos.</p>}
+
+          <div class="row-actions sheet-sep">
+            <button type="button" class="btn ghost small" disabled={!total} onClick={exportPgn}><Icon name="download" size={16} />Exportar PGN</button>
+            <span class="hint-text">Una partida por línea: se puede volver a importar tal cual.</span>
+          </div>
+
           {confirm ? (
             <div class="confirm">
               <span>¿Borrar «{name}»? Tu entrenador puede recuperarlo durante {OWN.keepDeletedDays} días.</span>
@@ -214,14 +314,48 @@ function RepertoireSheet({ name, onClose, onRename, onDelete }: { name: string; 
   );
 }
 
-/* ---------------- importing a PGN ---------------- */
+/* ---------------- adding lines: on the board, or from a PGN ---------------- */
+
+function AddLinesSheet({ tab, onTab, reps, own, onClose, onSaveAll, toast, boardTheme, coords }: {
+  tab: 'board' | 'pgn'; onTab(t: 'board' | 'pgn'): void; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
+  boardTheme: string; coords: boolean;
+}) {
+  useEscape(onClose);
+  return (
+    <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div class={`sheet gate ${tab === 'board' ? 'xwide' : 'wide'} import-sheet`} role="dialog" aria-label="Añadir líneas">
+        <div class="gate-head add-head">
+          <Icon name="plus" size={28} />
+          <div><span class="eyebrow">Añadir líneas</span><h2>{tab === 'board' ? 'En el tablero' : 'Desde un PGN'}</h2></div>
+          <Segmented id="add-tab" value={tab} options={[{ value: 'board', label: 'Tablero' }, { value: 'pgn', label: 'PGN' }]} onChange={(v) => onTab(v as 'board' | 'pgn')} />
+        </div>
+        {tab === 'board'
+          ? <LineBuilder reps={reps} own={own} mode={{ kind: 'new' }} onSaveAll={onSaveAll} toast={toast} onDone={onClose} boardTheme={boardTheme} coords={coords} />
+          : <PgnImport reps={reps} own={own} onClose={onClose} onSave={async (next, n) => {
+            const ok = await onSaveAll(next);
+            if (ok) { onClose(); toast(`${plural(n, 'línea añadida', 'líneas añadidas')}.`, 'good'); }
+            return ok;
+          }} />}
+      </div>
+    </div>
+  );
+}
 
 const STATE_LABEL: Record<ImportItem['state'], string> = {
   new: 'Nueva', extends: 'Alarga una línea', exists: 'Ya está', conflict: 'Contradicción', no_own: 'Sin jugadas tuyas', illegal: 'No válida',
 };
 
-function ImportSheet({ reps, own, onClose, onSave }: {
-  reps: Repertoire[]; own: OwnEdit; onClose(): void; onSave(changes: { rep: string; lines: Line[] }[], added: number): Promise<boolean>;
+/** Saved lines taken out (by entry id `rep:line`) and new lines put into a chapter ('new' when there is none yet). */
+function applyPlan(reps: Repertoire[], own: OwnEdit, target: string, gone: Set<string>, fresh: Line[]): ChapterDraft[] {
+  const next = draftsOf(reps).map((c) => ({ ...c, lines: c.lines.filter((l) => !gone.has(`${c.id}:${l.id}`)) }));
+  const t = next.find((c) => c.id === target);
+  if (t) t.lines.push(...fresh);
+  else next.push({ id: 'new', name: 'Principal', color: own.color, lines: fresh });
+  return next;
+}
+
+function PgnImport({ reps, own, onClose, onSave }: {
+  reps: Repertoire[]; own: OwnEdit; onClose(): void; onSave(next: ChapterDraft[], added: number): Promise<boolean>;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
@@ -233,7 +367,6 @@ function ImportSheet({ reps, own, onClose, onSave }: {
   const [prefer, setPrefer] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
-  useEscape(onClose);
 
   function analyse(src: string) {
     const r = parseLines(src);
@@ -264,92 +397,296 @@ function ImportSheet({ reps, own, onClose, onSave }: {
     const chosen = plan.items.filter((x) => x.on);
     const gone = new Set([...plan.drop, ...chosen.flatMap((x) => x.replaces)]);
     const fresh = chosen.map((x) => ({ ...x.line, id: lineId() }));
-    const changes: { rep: string; lines: Line[] }[] = [];
-    for (const r of reps) {
-      const kept = r.lines.filter((l) => !gone.has(`${r.id}:${l.id}`));
-      if (r.id === target) continue;
-      if (kept.length !== r.lines.length) changes.push({ rep: r.id, lines: kept });
-    }
-    const t = reps.find((r) => r.id === target);
-    changes.push({ rep: t ? t.id : 'new', lines: [...(t ? t.lines.filter((l) => !gone.has(`${t.id}:${l.id}`)) : []), ...fresh] });
     setBusy(true);
-    await onSave(changes, fresh.length);
+    await onSave(applyPlan(reps, own, target, gone, fresh), fresh.length);
     setBusy(false);
   }
 
   return (
-    <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class={`sheet gate wide import-sheet ${drag ? 'drag' : ''}`} role="dialog" aria-label="Añadir líneas"
-        onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
-        onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer?.files?.[0]; if (f) readFile(f); }}>
-        <div class="gate-head"><Icon name="upload" size={28} /><div><span class="eyebrow">Añadir líneas</span><h2>{report ? 'Vista previa' : 'Desde un PGN'}</h2></div></div>
-        {!report ? (
-          <div class="gate-body">
-            <div class="row-actions">
-              <button type="button" class="btn primary small" onClick={() => file.current?.click()}><Icon name="upload" size={16} />Subir PGN</button>
-              <span class="hint-text">o arrástralo aquí, o pega el texto:</span>
-              <input ref={file} type="file" accept=".pgn,.txt,application/x-chess-pgn,application/vnd.chess-pgn,text/plain" hidden
-                onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
-            </div>
-            <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={'[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …'} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
-            <p class="help">Cada partida y cada variante es una línea. Los comentarios se ignoran.</p>
-            {err && <p class="form-error" role="alert">{err}</p>}
+    <>
+      {!report ? (
+        <div class={`gate-body ${drag ? 'drag' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+          onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer?.files?.[0]; if (f) readFile(f); }}>
+          <div class="row-actions">
+            <button type="button" class="btn primary small" onClick={() => file.current?.click()}><Icon name="upload" size={16} />Subir PGN</button>
+            <span class="hint-text">o arrástralo aquí, o pega el texto:</span>
+            <input ref={file} type="file" accept=".pgn,.txt,application/x-chess-pgn,application/vnd.chess-pgn,text/plain" hidden
+              onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
           </div>
-        ) : (
-          <div class="gate-body imp-body">
-            {reps.length > 1 && (
-              <label class="mini-field">Capítulo
-                <select class="input small" value={target} onChange={(e) => { setTarget((e.target as HTMLSelectElement).value); setOn(new Set()); setOff(new Set()); setPrefer([]); }}>
-                  {reps.map((r) => <option value={r.id}>{r.name} · {r.color === 'w' ? 'blancas' : 'negras'}</option>)}
-                </select>
-              </label>
-            )}
-            <p class="imp-summary"><b>{plural(plan!.adding, 'línea se añade', 'líneas se añaden')}</b> · el repertorio queda con {plan!.total}/{own.limit}</p>
-            {report.errors.length > 0 && (
-              <ul class="notes">{report.errors.slice(0, 3).map((e) => <li class="bad">«{e.name}»: {e.reason}. No se importa.</li>)}</ul>
-            )}
-            {plan!.drop.length > 0 && (
-              <p class="notice gold">Para usar las líneas que elegiste se borrarán {plural(plan!.drop.length, 'línea guardada', 'líneas guardadas')}: {plan!.drop.map((id) => `«${titleOf(id)}»`).join(', ')}.</p>
-            )}
-            {over > 0 && <p class="notice bad">Pasa de {own.limit} líneas: desmarca {plural(over, 'línea', 'líneas')}.</p>}
-            <ol class="imp-list">
-              {plan!.items.map((it, i) => {
-                const selectable = it.state === 'new' || it.state === 'extends';
-                const moves = Math.ceil(it.line.uci.split(' ').length / 2);
-                const sub = lineSub(it.line);
-                return (
-                  <li class={`imp-item st-${it.state} ${it.on ? 'on' : ''}`}>
-                    {selectable
-                      ? <input type="checkbox" class="imp-check" checked={it.on} aria-label={`Añadir ${lineTitle(it.line, i)}`} onChange={() => toggle(i, it.on)} />
-                      : <span class="imp-check-off" aria-hidden="true" />}
-                    <span class="imp-text">
-                      <span class="imp-title">{lineTitle(it.line, i)}{sub && <span class="lm-sub">{sub}</span>}</span>
-                      <span class="imp-meta"><em class={`imp-state st-${it.state}`}>{STATE_LABEL[it.state]}</em>{moves} jug.{it.state === 'extends' && it.replaces.length > 0 && <> · sustituye a «{titleOf(it.replaces[0])}»</>}</span>
-                      {it.note && it.state !== 'extends' && <span class="imp-note">{it.note}</span>}
-                    </span>
-                    {it.state === 'conflict' && <button type="button" class="btn ghost small" onClick={() => pick(i)}>Elegir esta</button>}
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        )}
-        <div class="sheet-foot">
-          {!report
-            ? <><button type="button" class="btn ghost" onClick={onClose}>Cancelar</button><button type="button" class="btn primary" disabled={!text.trim()} onClick={() => analyse(text)}>Analizar</button></>
-            : <><button type="button" class="btn ghost" onClick={() => setReport(null)}>Volver</button><button type="button" class="btn primary" disabled={busy || !plan || plan.adding === 0 || over > 0} onClick={save}>{busy ? 'Guardando…' : plan!.adding ? `Añadir ${plural(plan!.adding, 'línea', 'líneas')}` : 'Nada que añadir'}</button></>}
+          <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={'[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …'} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
+          <p class="help">Cada partida y cada variante es una línea. Los comentarios se ignoran.</p>
+          {err && <p class="form-error" role="alert">{err}</p>}
         </div>
+      ) : (
+        <div class="gate-body imp-body">
+          {reps.length > 1 && (
+            <label class="mini-field">Capítulo
+              <select class="input small" value={target} onChange={(e) => { setTarget((e.target as HTMLSelectElement).value); setOn(new Set()); setOff(new Set()); setPrefer([]); }}>
+                {reps.map((r) => <option value={r.id}>{r.name} · {r.color === 'w' ? 'blancas' : 'negras'}</option>)}
+              </select>
+            </label>
+          )}
+          <p class="imp-summary"><b>{plural(plan!.adding, 'línea se añade', 'líneas se añaden')}</b> · el repertorio queda con {plan!.total}/{own.limit}</p>
+          {report.errors.length > 0 && (
+            <ul class="notes">{report.errors.slice(0, 3).map((e) => <li class="bad">«{e.name}»: {e.reason}. No se importa.</li>)}</ul>
+          )}
+          {plan!.drop.length > 0 && (
+            <p class="notice gold">Para usar las líneas que elegiste se borrarán {plural(plan!.drop.length, 'línea guardada', 'líneas guardadas')}: {plan!.drop.map((id) => `«${titleOf(id)}»`).join(', ')}.</p>
+          )}
+          {over > 0 && <p class="notice bad">Pasa de {own.limit} líneas: desmarca {plural(over, 'línea', 'líneas')}.</p>}
+          <ol class="imp-list">
+            {plan!.items.map((it, i) => {
+              const selectable = it.state === 'new' || it.state === 'extends';
+              const moves = Math.ceil(it.line.uci.split(' ').length / 2);
+              const sub = lineSub(it.line);
+              return (
+                <li class={`imp-item st-${it.state} ${it.on ? 'on' : ''}`}>
+                  {selectable
+                    ? <input type="checkbox" class="imp-check" checked={it.on} aria-label={`Añadir ${lineTitle(it.line, i)}`} onChange={() => toggle(i, it.on)} />
+                    : <span class="imp-check-off" aria-hidden="true" />}
+                  <span class="imp-text">
+                    <span class="imp-title">{lineTitle(it.line, i)}{sub && <span class="lm-sub">{sub}</span>}</span>
+                    <span class="imp-meta"><em class={`imp-state st-${it.state}`}>{STATE_LABEL[it.state]}</em>{moves} jug.{it.state === 'extends' && it.replaces.length > 0 && <> · sustituye a «{titleOf(it.replaces[0])}»</>}</span>
+                    {it.note && it.state !== 'extends' && <span class="imp-note">{it.note}</span>}
+                  </span>
+                  {it.state === 'conflict' && <button type="button" class="btn ghost small" onClick={() => pick(i)}>Elegir esta</button>}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      <div class="sheet-foot">
+        {!report
+          ? <><button type="button" class="btn ghost" onClick={onClose}>Cancelar</button><button type="button" class="btn primary" disabled={!text.trim()} onClick={() => analyse(text)}>Analizar</button></>
+          : <><button type="button" class="btn ghost" onClick={() => setReport(null)}>Volver</button><button type="button" class="btn primary" disabled={busy || !plan || plan.adding === 0 || over > 0} onClick={save}>{busy ? 'Guardando…' : plan!.adding ? `Añadir ${plural(plan!.adding, 'línea', 'líneas')}` : 'Nada que añadir'}</button></>}
+      </div>
+    </>
+  );
+}
+
+/* ---------------- building a line on the board ---------------- */
+
+export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch'; rep: Repertoire; line: Line };
+
+function destsOf(chess: Chess): Map<Key, Key[]> {
+  const dests = new Map<Key, Key[]>();
+  for (const s of SQUARES) {
+    const ms = chess.moves({ square: s, verbose: true });
+    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
+  }
+  return dests;
+}
+const side = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
+
+/**
+ * Plays a line move by move (both sides). Arrows show where the repertoire already goes from the position
+ * (green: your moves, blue: the opponent's), so a new line branches off what is there. Tapping a move in the
+ * list goes back to it. The line is checked like an import: new, extending a line (which it replaces),
+ * already there, a contradiction, or still without a move of yours.
+ */
+export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTheme, coords }: {
+  reps: Repertoire[]; own: OwnEdit; mode: BuildMode; onSaveAll: SaveAll; toast: Toast; onDone(): void; boardTheme: string; coords: boolean;
+}) {
+  const base = mode.kind === 'new' ? null : mode;
+  const startFen = base?.line.fen || START_FEN;
+  const [moves, setMoves] = useState<string[]>(() => (base ? base.line.uci.split(' ').filter(Boolean) : []));
+  const [target, setTarget] = useState(base?.rep.id ?? reps[0]?.id ?? 'new');
+  const [name, setName] = useState<string | null>(null);   // null: the suggested one
+  const [busy, setBusy] = useState(false);
+  const cg = useRef<Api | null>(null);
+  const movesRef = useRef(moves);
+  movesRef.current = moves;
+
+  const color = reps.find((r) => r.id === target)?.color ?? own.color;
+  const saved = useMemo(() => entriesOf(reps), [reps]);
+  /** for each position, the moves the repertoire plays from it and the lines that play them */
+  const known = useMemo(() => {
+    const m = new Map<string, Map<string, { san: string; titles: string[] }>>();
+    for (const e of saved) {
+      for (const p of walk(e.line) ?? []) {
+        let at = m.get(p.key);
+        if (!at) m.set(p.key, (at = new Map()));
+        const x = at.get(p.uci) ?? { san: p.san, titles: [] };
+        x.titles.push(lineTitleOf(e.line));
+        at.set(p.uci, x);
+      }
+    }
+    return m;
+  }, [saved]);
+  const { chess, plies } = useMemo(() => {
+    const c = new Chess(startFen);
+    const pl: { uci: string; label: string; san: string; turn: 'w' | 'b' }[] = [];
+    for (const u of moves) {
+      const no = c.moveNumber(), turn = c.turn();
+      const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      pl.push({ uci: u, san: m.san, turn, label: moveLabel(no, turn, m.san) });
+    }
+    return { chess: c, plies: pl };
+  }, [moves]);
+  const here = known.get(posKey(chess));
+  const hereMoves = here ? [...here.entries()] : [];
+
+  // the saved line this one shares most moves with: its name is the suggestion
+  const suggestion = useMemo(() => {
+    if (mode.kind === 'extend') return { white: base!.line.white, black: base!.line.black };
+    let best: { line: Line; n: number } | null = null;
+    for (const e of saved) {
+      if ((e.line.fen || '') !== (base?.line.fen || '')) continue;
+      const a = e.line.uci.split(' ');
+      let n = 0;
+      while (n < a.length && n < moves.length && a[n] === moves[n]) n++;
+      if (n > 0 && (!best || n > best.n)) best = { line: e.line, n };
+    }
+    if (!best) return { white: 'Línea nueva', black: '' };
+    if (best.n >= moves.length || best.n === best.line.uci.split(' ').length) return { white: best.line.white, black: best.line.black };
+    const sub = [...best.line.black.split(' · ').filter((x) => x && x !== '?'), plies[best.n].label].slice(-3).join(' · ');
+    return { white: best.line.white && best.line.white !== '?' ? best.line.white : lineTitleOf(best.line), black: sub };
+  }, [saved, moves, mode.kind]);
+
+  const candidate: Line = { id: 'cand', event: '', white: (name ?? suggestion.white).trim() || 'Línea nueva', black: suggestion.black, ...(base?.line.fen ? { fen: base.line.fen } : {}), uci: moves.join(' ') };
+  const plan = useMemo(() => (moves.length ? planImport(saved, [candidate], color, own.limit) : null), [saved, moves.join(' '), color, own.limit]);
+  const item = plan?.items[0];
+  const titleOf = (id: string) => { const e = saved.find((x) => x.id === id); return e ? lineTitleOf(e.line) : ''; };
+  const canSave = !!item && (item.state === 'new' || item.state === 'extends') && plan!.total <= own.limit;
+
+  // the board follows the moves
+  useEffect(() => {
+    const api = cg.current;
+    if (!api) return;
+    const last = plies[plies.length - 1];
+    const turn = side(chess.turn());
+    api.set({
+      fen: chess.fen(), orientation: side(color), turnColor: turn,
+      lastMove: last ? [last.uci.slice(0, 2) as Key, last.uci.slice(2, 4) as Key] : undefined,
+      check: chess.inCheck() ? turn : false,
+      movable: { free: false, color: turn, dests: destsOf(chess), showDests: true },
+    });
+    api.setAutoShapes(hereMoves.map(([u]) => ({ orig: u.slice(0, 2) as Key, dest: u.slice(2, 4) as Key, brush: chess.turn() === color ? 'green' : 'paleBlue' })));
+  }, [moves, color, known]);
+
+  function play(from: string, to: string) {
+    const c = new Chess(startFen);
+    for (const u of movesRef.current) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    const m = c.moves({ verbose: true }).find((x) => x.from === from && x.to === to);
+    if (!m) return;
+    setMoves([...movesRef.current, m.from + m.to + (m.promotion ? 'q' : '')]);
+  }
+
+  async function save() {
+    if (!canSave || busy) return;
+    const it = item!;
+    const line: Line = { ...candidate, id: lineId() };
+    // an extension takes the place of the line it extends; anything else goes at the end of the chapter
+    const firstReplaced = it.replaces[0];
+    const into = firstReplaced ? firstReplaced.slice(0, firstReplaced.indexOf(':')) : target;
+    const next = draftsOf(reps).map((c) => {
+      const lines: Line[] = [];
+      for (const l of c.lines) {
+        if (!it.replaces.includes(`${c.id}:${l.id}`)) lines.push(l);
+        else if (`${c.id}:${l.id}` === firstReplaced) lines.push(line);
+      }
+      return { ...c, lines };
+    });
+    if (!firstReplaced) {
+      const t = next.find((c) => c.id === into);
+      if (t) t.lines.push(line); else next.push({ id: 'new', name: 'Principal', color: own.color, lines: [line] });
+    }
+    setBusy(true);
+    const ok = await onSaveAll(next);
+    setBusy(false);
+    if (!ok) return;
+    toast(it.state === 'extends' ? `«${titleOf(firstReplaced)}» alargada.` : `Línea «${lineTitleOf(line)}» guardada.`, 'good');
+    setName(null);
+    if (mode.kind !== 'new') onDone();
+  }
+
+  const status = !moves.length
+    ? { cls: '', text: hereMoves.length ? 'Juega la primera jugada, o toca una de las que ya tienes.' : 'Juega la primera jugada.' }
+    : item!.state === 'new' ? { cls: 'good', text: 'Línea nueva.' }
+    : item!.state === 'extends' ? { cls: 'gold', text: `Alarga «${titleOf(item!.replaces[0])}»: la sustituye.` }
+    : item!.state === 'no_own' ? { cls: '', text: 'Aún no tiene ninguna jugada tuya.' }
+    : item!.state === 'exists' ? { cls: '', text: item!.note ?? 'Ya está en tu repertorio.' }
+    : { cls: 'bad', text: item!.note ?? '' };
+
+  return (
+    <>
+      <div class="gate-body builder">
+        <div class="builder-board">
+          <Board theme={boardTheme} coords={coords} onReady={(api) => { cg.current = api; setMoves((m) => [...m]); }}
+            config={{ movable: { free: false, events: { after: (o, d) => play(o, d) } }, premovable: { enabled: false } }} />
+        </div>
+        <div class="builder-side">
+          {mode.kind === 'branch' && <p class="help">Toca la jugada desde la que quieres seguir distinto y juega la nueva continuación. La línea original se conserva.</p>}
+          {mode.kind === 'extend' && <p class="help">Sigue jugando desde el final de la línea. Al guardar, la línea alargada sustituye a la original.</p>}
+          {mode.kind === 'new' && reps.length > 1 && (
+            <label class="mini-field">Capítulo
+              <select class="input small" value={target} onChange={(e) => setTarget((e.target as HTMLSelectElement).value)}>
+                {reps.map((r) => <option value={r.id}>{r.name} · {r.color === 'w' ? 'blancas' : 'negras'}</option>)}
+              </select>
+            </label>
+          )}
+          <p class="builder-moves" aria-label="Jugadas de la línea">
+            <button type="button" class={`trim-move ${moves.length === 0 ? 'last' : ''}`} onClick={() => setMoves([])}>Inicio</button>
+            {plies.map((p, i) => (
+              <button type="button" class={`trim-move ${i === plies.length - 1 ? 'last' : ''}`} title="Volver a esta jugada" onClick={() => setMoves(moves.slice(0, i + 1))}>
+                {p.turn === 'w' || i === 0 ? p.label : p.san}
+              </button>
+            ))}
+          </p>
+          {hereMoves.length > 0 && (
+            <div class="builder-known">
+              <span class="field-label">{chess.turn() === color ? 'Tu repertorio juega aquí' : 'Respuestas que ya tienes'}</span>
+              <span class="known-moves">
+                {hereMoves.map(([u, x]) => (
+                  <button type="button" class={`known-move ${chess.turn() === color ? 'own' : ''}`} title={x.titles.slice(0, 4).join('\n')} onClick={() => play(u.slice(0, 2), u.slice(2, 4))}>
+                    {moveLabel(chess.moveNumber(), chess.turn(), x.san)}<small>{x.titles.length}</small>
+                  </button>
+                ))}
+              </span>
+            </div>
+          )}
+          <p class={`builder-status ${status.cls}`} role="status">{status.text}</p>
+          <label class="field-label" for="bl-name">Nombre</label>
+          <input id="bl-name" class="input small" value={name ?? suggestion.white} maxLength={120} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          {suggestion.black && <span class="hint-text">{suggestion.black}</span>}
+          {plan && plan.total > own.limit && <p class="form-error">El repertorio pasaría de {own.limit} líneas.</p>}
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <span class="row-actions">
+          <button type="button" class="btn ghost" onClick={onDone}>{mode.kind === 'new' ? 'Cerrar' : 'Cancelar'}</button>
+          <button type="button" class="btn ghost" disabled={!moves.length} onClick={() => setMoves(moves.slice(0, -1))}>Deshacer</button>
+        </span>
+        <button type="button" class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Guardando…' : item?.state === 'extends' ? 'Guardar (sustituye)' : 'Guardar línea'}</button>
+      </div>
+    </>
+  );
+}
+
+/** The board for one line, from its ⋯ menu: extend it, or branch off it. */
+export function LineBoardSheet({ mode, reps, own, onClose, onSaveAll, toast, boardTheme, coords }: {
+  mode: Extract<BuildMode, { kind: 'extend' | 'branch' }>; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
+  boardTheme: string; coords: boolean;
+}) {
+  useEscape(onClose);
+  return (
+    <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="sheet gate xwide import-sheet" role="dialog" aria-label={mode.kind === 'extend' ? 'Alargar línea' : 'Nueva línea desde aquí'}>
+        <div class="gate-head"><Icon name={mode.kind === 'extend' ? 'next' : 'plus'} size={26} /><div><span class="eyebrow">{mode.kind === 'extend' ? 'Alargar línea' : 'Nueva línea desde aquí'}</span><h2>{lineTitleOf(mode.line)}</h2></div></div>
+        <LineBuilder reps={reps} own={own} mode={mode} onSaveAll={onSaveAll} toast={toast} onDone={onClose} boardTheme={boardTheme} coords={coords} />
       </div>
     </div>
   );
 }
 
-/* ---------------- one line: rename, trim, delete ---------------- */
+/* ---------------- one line: rename, trim, move, delete ---------------- */
 
-export type LineAction = 'rename' | 'trim' | 'delete';
+export type LineAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineEditSheet({ action, rep, line, reps, onClose, onSave, onDeleted }: {
-  action: LineAction; rep: Repertoire; line: Line; reps: Repertoire[]; onClose(): void; onSave: SaveChapters;
+export function LineEditSheet({ action, rep, line, reps, onClose, onSaveAll, onDeleted }: {
+  action: 'rename' | 'trim' | 'delete' | 'move'; rep: Repertoire; line: Line; reps: Repertoire[]; onClose(): void; onSaveAll: SaveAll;
   onDeleted(rep: Repertoire, before: Line[], title: string): void;
 }) {
   const index = rep.lines.findIndex((l) => l.id === line.id);
@@ -368,22 +705,28 @@ export function LineEditSheet({ action, rep, line, reps, onClose, onSave, onDele
     return problems(entries).find((p) => p.ids.includes(`${rep.id}:${line.id}`))?.message ?? null;
   }, [action, cut, reps]);
 
-  async function run(lines: Line[]) {
+  async function run(next: ChapterDraft[]) {
     setBusy(true);
-    const ok = await onSave([{ rep: rep.id, lines }]);
+    const ok = await onSaveAll(next);
     setBusy(false);
     if (ok) onClose();
     return ok;
   }
+  function moveTo(to: Repertoire) {
+    const taken = new Set(to.lines.map((l) => l.id));
+    const moved = taken.has(line.id) ? { ...line, id: lineId() } : line;
+    run(draftsOf(reps).map((c) => (c.id === rep.id ? { ...c, lines: c.lines.filter((l) => l.id !== line.id) } : c.id === to.id ? { ...c, lines: [...c.lines, moved] } : c)));
+  }
+  const label = { rename: 'Renombrar línea', trim: 'Recortar línea', delete: 'Borrar línea', move: 'Mover a otro capítulo' }[action];
 
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class={`sheet lm-sheet ${action === 'trim' ? 'wide' : ''}`} role="dialog" aria-label={`Editar ${title}`}>
+      <div class={`sheet lm-sheet ${action === 'trim' ? 'wide' : ''}`} role="dialog" aria-label={`${label}: ${title}`}>
         <div class="gate-body">
-          <span class="eyebrow">{action === 'rename' ? 'Renombrar línea' : action === 'trim' ? 'Recortar línea' : 'Borrar línea'}</span>
+          <span class="eyebrow">{label}</span>
           <h2 class="lm-sheet-title">{title}</h2>
           {action === 'rename' && (
-            <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (name.trim()) run(replaced({ ...line, white: name.trim() })); }}>
+            <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (name.trim()) run(withLines(reps, rep.id, replaced({ ...line, white: name.trim() }))); }}>
               <input class="input small" value={name} maxLength={120} aria-label="Nuevo nombre" autoFocus onInput={(e) => setName((e.target as HTMLInputElement).value)} />
               <button type="submit" class="btn primary small" disabled={!name.trim() || name.trim() === title || busy}>Guardar</button>
             </form>
@@ -398,18 +741,27 @@ export function LineEditSheet({ action, rep, line, reps, onClose, onSave, onDele
               </p>
               {trimIssue && <p class="form-error" role="alert">{trimIssue}</p>}
               <div class="row-actions">
-                <button type="button" class="btn primary small" disabled={busy || cut === plies.length - 1 || !!trimIssue} onClick={() => run(replaced(trimmed))}>
+                <button type="button" class="btn primary small" disabled={busy || cut === plies.length - 1 || !!trimIssue} onClick={() => run(withLines(reps, rep.id, replaced(trimmed)))}>
                   {cut === plies.length - 1 ? 'Elige dónde cortar' : `Recortar tras ${plies[cut].label}`}
                 </button>
               </div>
             </>
+          )}
+          {action === 'move' && (
+            <div class="lm-targets" role="list">
+              {reps.filter((r) => r.id !== rep.id).map((r) => (
+                <button type="button" role="listitem" class="lm-target" disabled={busy} onClick={() => moveTo(r)}>
+                  <span><PieceDot color={r.color} /> {r.name}</span><span class="lm-count">{r.color !== rep.color ? `${r.color === 'w' ? 'blancas' : 'negras'}: cambian tus jugadas` : plural(r.lines.length, 'línea', 'líneas')}</span>
+                </button>
+              ))}
+            </div>
           )}
           {action === 'delete' && (
             <div class="confirm">
               <span>Sus partidas y su emblema se conservan.</span>
               <button type="button" class="btn danger small" disabled={busy} onClick={async () => {
                 const before = rep.lines;
-                if (await run(rep.lines.filter((x) => x.id !== line.id))) onDeleted(rep, before, lineTitleOf(line));
+                if (await run(withLines(reps, rep.id, rep.lines.filter((x) => x.id !== line.id)))) onDeleted(rep, before, lineTitleOf(line));
               }}>Borrar</button>
             </div>
           )}

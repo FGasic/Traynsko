@@ -1,6 +1,6 @@
 // Own repertoires: approval of accounts, «Mis repertorios», editing with checks, the master's controls.
 import { Chess } from 'chess.js';
-import { createApp } from '../server/core';
+import { createApp, describeChanges } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { parseLines, parseRepertoire } from '../src/lib/pgn';
@@ -235,6 +235,88 @@ const BENKO = `[Event "Benko"]
   r = await call('GET', '/api/admin/overview', {}, admin);
   const kept = (r.body as any).worlds.find((w: any) => w.id === keep);
   check(!!kept && kept.owner === null, 'account deleted: its repertoires stay, with the master');
+
+  /* ---------- 1b: chapters, moving lines, the activity log ---------- */
+  {
+    const cl = await login('Capitulos');
+    await call('PATCH', '/api/admin/accounts/capitulos', { status: 'approved' }, admin);
+    const id = ((await call('POST', '/api/mine', { name: 'Negras', color: 'b' }, undefined, cl.token)).body as any).world.id;
+    const put = (ver: number, reps: any[]) => call('PUT', `/api/mine/${id}`, { ver, reps }, undefined, cl.token);
+    const benko = parseLines(BENKO).lines;
+    const dutch = [L('d1', 'Holandesa', 'd4 f5 c4 Nf6'), L('d2', 'Holandesa · 2...e6', 'd4 f5 c4 e6')];
+    r = await put(0, [{ id: 'new1', name: 'Benko', color: 'b', lines: benko }, { id: 'new2', name: 'Holandesa', color: 'w', lines: dutch }]);
+    check(r.status === 200 && (r.body as any).ver === 1 && (r.body as any).reps.length === 2 && !(r.body as any).reps[0].id.startsWith('new'), 'chapters: two at once, with real ids');
+    let reps = (r.body as any).reps as { id: string; name: string; color: 'w' | 'b' }[];
+    const [cb, cd] = reps.map((x) => x.id);
+    r = await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin);
+    let ev = (r.body as any).events as { text: string; name: string }[];
+    check(ev.some((e) => e.text === 'Creó el capítulo «Benko»') && ev.some((e) => e.text.startsWith('Añadió 5 líneas')) && ev.some((e) => e.text.startsWith('Creó el repertorio «Negras»')) && ev[0].name === 'Capitulos', 'log: creation and additions, with who');
+    // the Dutch as black would contradict the Benko (1...f5 against 1...Nf6), across chapters
+    r = await put(1, [{ id: cb, name: 'Benko', color: 'b', lines: benko }, { id: cd, name: 'Holandesa', color: 'b', lines: dutch }]);
+    check(r.status === 400 && (r.body as any).message.includes('1...f5') && (r.body as any).message.includes('1...Nf6'), 'chapters: a contradiction between chapters is refused');
+    // white it stays: renamed, and first
+    r = await put(1, [{ id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] }, { id: cb, name: 'Benko', color: 'b', lines: benko }]);
+    check(r.status === 200 && (r.body as any).reps[0].name === 'Contra la Holandesa' && (r.body as any).reps[0].color === 'w', 'chapters: rename, recolour, reorder');
+    r = await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin);
+    ev = (r.body as any).events;
+    check(['Renombró el capítulo «Holandesa» → «Contra la Holandesa»', 'Reordenó los capítulos'].every((t) => ev.some((e) => e.text === t)) && ev.some((e) => e.text.startsWith('Borró la línea «Holandesa · 2...e6»')), 'log: chapter changes and a deleted line');
+    // move a line between chapters of the same colour; a new chapter
+    const moved = benko[2];
+    r = await put(2, [
+      { id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] },
+      { id: cb, name: 'Benko', color: 'b', lines: benko.slice(0, 2) },
+      { id: 'new', name: 'Benko 4.Nf3', color: 'b', lines: [moved] },
+    ]);
+    check(r.status === 200 && (r.body as any).reps.length === 3 && (r.body as any).reps[2].lineCount === 1, 'chapters: a line moved to a new chapter');
+    reps = (r.body as any).reps;
+    ev = ((await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin)).body as any).events;
+    check(ev.some((e: any) => e.text === 'Creó el capítulo «Benko 4.Nf3»') && ev.some((e: any) => e.text === 'Movió «Benko · Aceptada · 4.Nf3» a «Benko 4.Nf3»'), 'log: a line taken to a new chapter');
+    // moving it back to an existing chapter is told as a move
+    r = await put(3, [
+      { id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] },
+      { id: cb, name: 'Benko', color: 'b', lines: benko.slice(0, 2) },
+      { id: reps[2].id, name: 'Benko 4.Nf3', color: 'b', lines: [] },
+    ]);
+    check(r.status === 200, 'chapters: a chapter may be empty');
+    r = await put(4, [
+      { id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] },
+      { id: cb, name: 'Benko', color: 'b', lines: benko.slice(0, 2) },
+      { id: reps[2].id, name: 'Benko 4.Nf3', color: 'b', lines: [moved] },
+    ]);
+    ev = ((await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin)).body as any).events;
+    check(r.status === 200 && ev[0].text.startsWith('Añadió 1 línea'), 'log: a line added to a chapter');
+    r = await put(5, [
+      { id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] },
+      { id: cb, name: 'Benko', color: 'b', lines: [...benko.slice(0, 2), moved] },
+      { id: reps[2].id, name: 'Benko 4.Nf3', color: 'b', lines: [] },
+    ]);
+    ev = ((await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin)).body as any).events;
+    check(r.status === 200 && ev[0].text.startsWith('Movió «Benko · Aceptada · 4.Nf3» a «Benko»'), 'log: a move between chapters');
+    // delete a chapter
+    r = await put(6, [{ id: cd, name: 'Contra la Holandesa', color: 'w', lines: [L('d1', 'Holandesa', 'd4 f5 c4 Nf6')] }, { id: cb, name: 'Benko', color: 'b', lines: [...benko.slice(0, 2), moved] }]);
+    ev = ((await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin)).body as any).events;
+    check(r.status === 200 && ev[0].text === 'Borró el capítulo «Benko 4.Nf3» (0 líneas)' && (await kv.get(`tr:rep:${reps[2].id}`)) === null, 'chapters: deleted, with its content');
+    // refused: stale version, unknown chapter, too many chapters, a colour that leaves a line without your moves
+    r = await put(6, []); check(r.status === 409, 'chapters: stale version');
+    r = await put(7, [{ id: 'nope', name: 'X', color: 'b', lines: [] }]); check(r.status === 409, 'chapters: unknown chapter');
+    r = await put(7, Array.from({ length: 11 }, (_, i) => ({ id: 'new' + i, name: 'C' + i, color: 'b', lines: [] }))); check(r.status === 400 && (r.body as any).error === 'too_many_chapters', 'chapters: at most 10');
+    r = await put(7, [{ id: cd, name: 'Contra la Holandesa', color: 'b', lines: [L('d1', 'Holandesa', 'd4')] }, { id: cb, name: 'Benko', color: 'b', lines: [...benko.slice(0, 2), moved] }]);
+    check(r.status === 400 && (r.body as any).message.includes('ninguna jugada'), 'chapters: recolouring re-checks the lines');
+    r = await put(7, [{ id: cd, name: 'Contra la Holandesa', color: 'w', lines: [] }]); check(r.status === 200, 'chapters: deleting every line and chapter but one');
+    r = await call('PUT', `/api/mine/${id}`, { ver: 8, reps: [] }, undefined, old.token); check(r.status === 401 || r.status === 404, 'chapters: only the owner');
+    // master's actions are logged too
+    await call('POST', `/api/admin/worlds/${id}/owner`, { owner: null }, admin);
+    ev = ((await call('GET', '/api/admin/worlds/' + id + '/log', {}, admin)).body as any).events;
+    check(ev[0].text === 'Lo devolvió al maestro' && ev[0].name === 'Maestro', 'log: the master\'s changes');
+    r = await call('GET', '/api/admin/worlds/' + id + '/log', {}, undefined, cl.token); check(r.status === 401, 'log: only the master reads it');
+    // describeChanges on its own: an extension and a trim
+    const ch = (lines: Line[]) => [{ id: 'c', name: 'C', color: 'b' as const, lines }];
+    const base = L('x', 'Base', 'd4 Nf6 c4 c5');
+    check(describeChanges(ch([base]), ch([L('y', 'Base', 'd4 Nf6 c4 c5 d5 b5')])).join() === 'Alargó «Base»', 'describe: an import that extends a line');
+    check(describeChanges(ch([base]), ch([{ ...base, uci: base.uci.split(' ').slice(0, 2).join(' ') }])).join() === 'Recortó «Base»', 'describe: a trim');
+    check(describeChanges(ch([base]), ch([{ ...base, white: 'Otra' }])).join() === 'Renombró «Base» → «Otra»', 'describe: a rename');
+    check(describeChanges(ch([base]), [{ id: 'c', name: 'C', color: 'w', lines: [base] }]).join() === 'Cambió el capítulo «C» a blancas', 'describe: a chapter recoloured');
+  }
 
   console.log(`own repertoires: ${ok} ok, ${bad} failed`);
   process.exit(bad ? 1 : 0);

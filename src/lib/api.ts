@@ -77,6 +77,9 @@ export const api = {
     remove: (id: string) => call('DELETE', 'mine/' + id),
     /** One chapter as it should be (`rep` = 'new' for the first one). Refused with `stale` if `ver` is not the latest. */
     saveChapter: (id: string, rep: string, ver: number, lines: Line[]) => call<{ rep: RepMeta; ver: number }>('PUT', `mine/${id}/reps/${rep}`, { ver, lines }),
+    /** Every chapter as it should be, in order (new chapters with an id starting with 'new'). */
+    saveAll: (id: string, ver: number, reps: { id: string; name: string; color: 'w' | 'b'; lines: Line[] }[]) =>
+      call<{ ver: number; reps: RepMeta[] }>('PUT', 'mine/' + id, { ver, reps }),
     enter: (id: string) => call<{ token: string; world: PublicWorld }>('POST', 'enter', { world: id }),
   },
   /** Leave the account out of every Top 3 (or back in). */
@@ -116,6 +119,8 @@ export const api = {
     updateAccount: (t: string, id: string, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }) => call('PATCH', 'admin/accounts/' + id, patch, t),
     setOwner: (t: string, world: string, owner: string | null) => call('POST', `admin/worlds/${world}/owner`, { owner }, t),
     restore: (t: string, world: string) => call('POST', `admin/worlds/${world}/restore`, {}, t),
+    /** What happened in a repertoire, newest first. */
+    log: (t: string, world: string) => call<{ events: { at: string; by: string; name: string; text: string }[] }>('GET', `admin/worlds/${world}/log`, undefined, t).then((r) => r.events),
     games: (t: string, world: string, player?: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ world, player }), undefined, t).then((r) => r.games),
     game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
     deleteGame: (t: string, id: string) => call('DELETE', 'games/' + id, undefined, t),
