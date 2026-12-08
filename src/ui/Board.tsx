@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { Chessground } from 'chessground';
 import type { Api } from 'chessground/api';
+import { renderResized, updateBounds } from 'chessground/render';
+import { renderResized as renderAutoPiecesResized } from 'chessground/autoPieces';
 import type { Config } from 'chessground/config';
 
 interface Props {
@@ -16,17 +18,47 @@ interface Props {
  * Chessground board with a self-healing layout guard.
  * Chessground caches the board's size to place pieces; if the size changes while it isn't looking
  * (hidden screen, zoom, window snapping, late font load), pieces drift off their squares.
- * We compare the cached size with the real one and re-render whenever they disagree.
+ * We compare the cached size with the real one and fix it whenever they disagree: first by resizing in place (no
+ * flicker), and only if pieces are still off by rebuilding the board.
+ * A container that opens with a scale animation (a sheet) must not be measured mid-animation: chessground reads
+ * getBoundingClientRect, which includes transforms, so the board would come out 2% small and then jump. We wait.
  */
+
+/** Running animations on the board's containers (they distort its measured size until they end). */
+function containerAnimations(node: Element): Animation[] {
+  if (typeof document.getAnimations !== 'function') return [];
+  return document.getAnimations().filter((a) => {
+    const t = (a.effect as KeyframeEffect | null)?.target;
+    return a.playState === 'running' && t instanceof Element && t !== node && t.contains(node);
+  });
+}
 export function Board({ theme, coords, onReady, config, flash, active = true }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const api = useRef<Api | null>(null);
   const shell = useRef<HTMLDivElement>(null);
 
+  const waiting = useRef(false);
+  /** size the board to its container and put every piece and square back, without rebuilding it (no flicker) */
+  const resizeInPlace = (a: Api) => {
+    const st: any = a.state;
+    updateBounds(st);
+    renderResized(st);
+    if (st.dom.elements.autoPieces) renderAutoPiecesResized(st);
+    st.dom.redrawNow(false);
+  };
   const heal = (force = false) => {
     if ((window as any).__traynskoNoHeal) return;
     const a = api.current, wrap = el.current;
     if (!a || !wrap) return;
+    const moving = containerAnimations(wrap);
+    if (moving.length) {
+      // measure once the container has settled
+      if (!waiting.current) {
+        waiting.current = true;
+        Promise.all(moving.map((m) => m.finished.catch(() => null))).then(() => { waiting.current = false; requestAnimationFrame(() => heal(true)); });
+      }
+      return;
+    }
     const w = wrap.getBoundingClientRect();
     if (w.width < 16 || w.height < 16) return;                    // not laid out: nothing to fix yet
     const st: any = a.state;
@@ -36,23 +68,29 @@ export function Board({ theme, coords, onReady, config, flash, active = true }: 
     const real = board.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     const expected = Math.floor((w.width * dpr) / 8) * 8 / dpr;
-    let cached = real.width;
-    try { cached = st.dom.bounds().width; } catch { /* ignore */ }
-    let off = Math.abs(real.width - expected) > 0.75 || Math.abs(cached - real.width) > 0.5 || Math.abs(real.height - real.width) > 0.75;
-    if (!off) {
-      // every piece must sit exactly on its square
-      const white = st.orientation === 'white';
-      const unit = real.width / 8;
-      for (const p of board.querySelectorAll('piece')) {
-        const pe = p as any;
-        if (!pe.cgKey || pe.cgAnimating || p.classList.contains('ghost') || p.classList.contains('fading')) continue;
-        const f = pe.cgKey.charCodeAt(0) - 97, r = pe.cgKey.charCodeAt(1) - 49;
-        const ex = (white ? f : 7 - f) * unit, ey = (white ? 7 - r : r) * unit;
-        const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec((p as HTMLElement).style.transform);
-        if (!m || Math.abs(Number(m[1]) - ex) > 1 || Math.abs(Number(m[2]) - ey) > 1) { off = true; break; }
-      }
+    let cached: DOMRectReadOnly | null = null;
+    try { cached = st.dom.bounds(); } catch { /* ignore */ }
+    const stale = !!cached && (Math.abs(cached.width - real.width) > 0.5 || Math.abs(cached.left - real.left) > 0.5 || Math.abs(cached.top - real.top) > 0.5);
+    const off = Math.abs(real.width - expected) > 0.75 || Math.abs(real.height - real.width) > 0.75 || stale || piecesOff(a, board);
+    if (!force && !off) return;
+    resizeInPlace(a);
+    if (piecesOff(a, board)) a.redrawAll();   // last resort
+  };
+  /** some piece not exactly on its square */
+  const piecesOff = (a: Api, board: HTMLElement) => {
+    const st: any = a.state;
+    const real = board.getBoundingClientRect();
+    const white = st.orientation === 'white';
+    const unit = real.width / 8;
+    for (const p of board.querySelectorAll('piece')) {
+      const pe = p as any;
+      if (!pe.cgKey || pe.cgAnimating || p.classList.contains('ghost') || p.classList.contains('fading')) continue;
+      const f = pe.cgKey.charCodeAt(0) - 97, r = pe.cgKey.charCodeAt(1) - 49;
+      const ex = (white ? f : 7 - f) * unit, ey = (white ? 7 - r : r) * unit;
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec((p as HTMLElement).style.transform);
+      if (!m || Math.abs(Number(m[1]) - ex) > 1 || Math.abs(Number(m[2]) - ey) > 1) return true;
     }
-    if (force || off) a.redrawAll();
+    return false;
   };
 
   useEffect(() => {
@@ -68,6 +106,8 @@ export function Board({ theme, coords, onReady, config, flash, active = true }: 
       ...config,
     });
     onReady(api.current);
+    // opened inside an animated container: once it settles, size the board for real
+    if (containerAnimations(el.current).length) heal();
 
     const soon = () => requestAnimationFrame(() => heal());
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(soon) : null;

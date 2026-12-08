@@ -15,6 +15,7 @@ import { lineSub, lineTitle } from '../lib/picks';
 import { Board } from './Board';
 import { Emblem } from './Emblem';
 import { Icon, PieceDot, Segmented } from './parts';
+import { MoveGuide } from './MoveGuide';
 
 export type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
 /** A chapter as it should be saved (`id` starting with 'new' for a new one). */
@@ -380,6 +381,8 @@ function PgnImport({ reps, own, onClose, onSave }: {
   }
   const readFile = async (f: File) => { const t = await f.text(); setText(t); analyse(t); };
 
+  // a chapter that no longer exists (or the first one, created by the first line saved here): the first chapter
+  useEffect(() => { if (!reps.some((r) => r.id === target) && reps[0]) setTarget(reps[0].id); }, [reps]);
   const color = reps.find((r) => r.id === target)?.color ?? own.color;
   const saved = useMemo(() => entriesOf(reps), [reps]);
   const plan = useMemo(() => (report ? planImport(saved, report.lines, color, own.limit, { on, off, prefer }) : null), [report, saved, color, own.limit, on, off, prefer]);
@@ -499,10 +502,14 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   const [target, setTarget] = useState(base?.rep.id ?? reps[0]?.id ?? 'new');
   const [name, setName] = useState<string | null>(null);   // null: the suggested one
   const [busy, setBusy] = useState(false);
+  /** after «Guardar y siguiente»: the line just saved, until the next move */
+  const [justSaved, setJustSaved] = useState<string | null>(null);
   const cg = useRef<Api | null>(null);
   const movesRef = useRef(moves);
   movesRef.current = moves;
 
+  // a chapter that no longer exists (or the first one, created by the first line saved here): the first chapter
+  useEffect(() => { if (!reps.some((r) => r.id === target) && reps[0]) setTarget(reps[0].id); }, [reps]);
   const color = reps.find((r) => r.id === target)?.color ?? own.color;
   const saved = useMemo(() => entriesOf(reps), [reps]);
   /** for each position, the moves the repertoire plays from it and the lines that play them */
@@ -531,6 +538,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   }, [moves]);
   const here = known.get(posKey(chess));
   const hereMoves = here ? [...here.entries()] : [];
+  const covered = useMemo(() => new Map(hereMoves.map(([u, x]) => [u, x.titles.length])), [here]);
 
   // the saved line this one shares most moves with: its name is the suggestion
   const suggestion = useMemo(() => {
@@ -575,16 +583,20 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
     for (const u of movesRef.current) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
     const m = c.moves({ verbose: true }).find((x) => x.from === from && x.to === to);
     if (!m) return;
+    setJustSaved(null);
     setMoves([...movesRef.current, m.from + m.to + (m.promotion ? 'q' : '')]);
   }
+  const goTo = (n: number) => { setJustSaved(null); setMoves(movesRef.current.slice(0, n)); };
 
-  async function save() {
+  /** next: back to just before the opponent's last move, to cover another of their replies */
+  async function save(andNext = false) {
     if (!canSave || busy) return;
     const it = item!;
     const line: Line = { ...candidate, id: lineId() };
     // an extension takes the place of the line it extends; anything else goes at the end of the chapter
     const firstReplaced = it.replaces[0];
-    const into = firstReplaced ? firstReplaced.slice(0, firstReplaced.indexOf(':')) : target;
+    // the chosen chapter; in a repertoire that was empty when the board opened, the one the first line created
+    const into = firstReplaced ? firstReplaced.slice(0, firstReplaced.indexOf(':')) : reps.some((r) => r.id === target) ? target : reps[0]?.id ?? 'new';
     const next = draftsOf(reps).map((c) => {
       const lines: Line[] = [];
       for (const l of c.lines) {
@@ -603,10 +615,16 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
     if (!ok) return;
     toast(it.state === 'extends' ? `«${titleOf(firstReplaced)}» alargada.` : `Línea «${lineTitleOf(line)}» guardada.`, 'good');
     setName(null);
-    if (mode.kind !== 'new') onDone();
+    if (mode.kind !== 'new' || !andNext) { onDone(); return; }
+    let back = 0;
+    plies.forEach((p, i) => { if (p.turn !== color) back = i; });
+    setJustSaved(lineTitleOf(line));
+    setMoves(moves.slice(0, back));
   }
 
-  const status = !moves.length
+  const status = justSaved
+    ? { cls: 'good', text: `«${justSaved}» guardada. Sigue desde aquí con otra respuesta del rival, o toca cualquier jugada de arriba para seguir desde ella.` }
+    : !moves.length
     ? { cls: '', text: hereMoves.length ? 'Juega la primera jugada, o toca una de las que ya tienes.' : 'Juega la primera jugada.' }
     : item!.state === 'new' ? { cls: 'good', text: 'Línea nueva.' }
     : item!.state === 'extends' ? { cls: 'gold', text: `Alarga «${titleOf(item!.replaces[0])}»: la sustituye.` }
@@ -632,25 +650,14 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
             </label>
           )}
           <p class="builder-moves" aria-label="Jugadas de la línea">
-            <button type="button" class={`trim-move ${moves.length === 0 ? 'last' : ''}`} onClick={() => setMoves([])}>Inicio</button>
+            <button type="button" class={`trim-move ${moves.length === 0 ? 'last' : ''}`} onClick={() => goTo(0)}>Inicio</button>
             {plies.map((p, i) => (
-              <button type="button" class={`trim-move ${i === plies.length - 1 ? 'last' : ''}`} title="Volver a esta jugada" onClick={() => setMoves(moves.slice(0, i + 1))}>
+              <button type="button" class={`trim-move ${i === plies.length - 1 ? 'last' : ''}`} title="Volver a esta jugada" onClick={() => goTo(i + 1)}>
                 {p.turn === 'w' || i === 0 ? p.label : p.san}
               </button>
             ))}
           </p>
-          {hereMoves.length > 0 && (
-            <div class="builder-known">
-              <span class="field-label">{chess.turn() === color ? 'Tu repertorio juega aquí' : 'Respuestas que ya tienes'}</span>
-              <span class="known-moves">
-                {hereMoves.map(([u, x]) => (
-                  <button type="button" class={`known-move ${chess.turn() === color ? 'own' : ''}`} title={x.titles.slice(0, 4).join('\n')} onClick={() => play(u.slice(0, 2), u.slice(2, 4))}>
-                    {moveLabel(chess.moveNumber(), chess.turn(), x.san)}<small>{x.titles.length}</small>
-                  </button>
-                ))}
-              </span>
-            </div>
-          )}
+          <MoveGuide fen={chess.fen()} after={plies.length ? plies[plies.length - 1].label : undefined} color={color} covered={covered} onPlay={(u) => play(u.slice(0, 2), u.slice(2, 4))} />
           <p class={`builder-status ${status.cls}`} role="status">{status.text}</p>
           <label class="field-label" for="bl-name">Nombre</label>
           <input id="bl-name" class="input small" value={name ?? suggestion.white} maxLength={120} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
@@ -661,9 +668,17 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
       <div class="sheet-foot">
         <span class="row-actions">
           <button type="button" class="btn ghost" onClick={onDone}>{mode.kind === 'new' ? 'Cerrar' : 'Cancelar'}</button>
-          <button type="button" class="btn ghost" disabled={!moves.length} onClick={() => setMoves(moves.slice(0, -1))}>Deshacer</button>
+          <button type="button" class="btn ghost" disabled={!moves.length} onClick={() => goTo(moves.length - 1)}>Deshacer</button>
         </span>
-        <button type="button" class="btn primary" disabled={!canSave || busy} onClick={save}>{busy ? 'Guardando…' : item?.state === 'extends' ? 'Guardar (sustituye)' : 'Guardar línea'}</button>
+        {mode.kind === 'new' ? (
+          <span class="row-actions">
+            <button type="button" class="btn ghost" disabled={!canSave || busy} onClick={() => save(false)}>Guardar y cerrar</button>
+            <button type="button" class="btn primary" disabled={!canSave || busy} onClick={() => save(true)}
+              title="Guarda la línea y vuelve a la última jugada del rival para preparar otra respuesta">{busy ? 'Guardando…' : item?.state === 'extends' ? 'Guardar (sustituye) y siguiente' : 'Guardar y siguiente'}</button>
+          </span>
+        ) : (
+          <button type="button" class="btn primary" disabled={!canSave || busy} onClick={() => save()}>{busy ? 'Guardando…' : item?.state === 'extends' ? 'Guardar (sustituye)' : 'Guardar línea'}</button>
+        )}
       </div>
     </>
   );

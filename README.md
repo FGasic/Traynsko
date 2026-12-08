@@ -48,6 +48,8 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - **Nuevo repertorio**: nombre y color. Después, **Añadir líneas** (Biblioteca) desde un PGN subido, arrastrado o pegado: cada partida y **cada variante** es una línea, con nombre automático («Benko · Aceptada · 5.e3»).
 - **Vista previa** antes de guardar: cada línea aparece como *Nueva*, *Alarga una línea* (sustituye a la guardada que es su comienzo), *Ya está*, *Sin jugadas tuyas* o *Contradicción*. Hay contradicción cuando en una misma posición (también por transposición) y con tu color al turno dos líneas juegan distinto: se explica con las jugadas y se resuelve con *Elegir esta* (las líneas que la contradicen se dejan fuera o se borran, avisando antes).
 - **En el tablero** (*Añadir líneas › Tablero*): se juegan las jugadas de ambos bandos; unas flechas y unos botones muestran lo que el repertorio ya juega en esa posición (verde: tus jugadas; azul: respuestas del rival), y tocar una jugada de la lista vuelve a ella para ramificar. La línea se comprueba como una importación (nueva, alarga otra y la sustituye, ya está, contradicción) y se le sugiere nombre a partir de la línea de la que sale.
+- **Guía de jugadas** (junto al tablero de *Añadir líneas*, al estilo de Chessbook): en cada posición, las jugadas que se juegan, con el nombre de la apertura (lista abierta de Lichess), su porcentaje en partidas de **maestros** (o de jugadores de Lichess 1800+ en blitz, rápidas y clásicas cuando los maestros tienen pocas partidas), la **evaluación** de Stockfish en el dispositivo y la barra de **resultados**. Tocar una fila juega la jugada. Cuando le toca al rival, sus respuestas salen por frecuencia y las que aún no cubres se marcan «sin cubrir», con el porcentaje cubierto. Los datos vienen del explorador de Lichess a través del servidor (`POST /api/explorer`), con el token de la propia cuenta del jugador, y se guardan en caché para todos (`tr:ex:*`, 30 días los maestros y 7 Lichess). Sin token (cuentas que entraron antes de esto) se ofrece *Conectar con Lichess* una vez, y mientras tanto la guía muestra las mejores jugadas de Stockfish.
+- **Guardar y siguiente**: guarda la línea y vuelve justo antes de la última jugada del rival, para preparar otra respuesta.
 - **Menú ⋯ de cada línea** (solo el dueño): alargar o *nueva línea desde aquí* (en el tablero), recortar (se toca la última jugada que se conserva), renombrar, mover a otro capítulo o borrar, con *Deshacer* unos segundos. Renombrar conserva emblema y récords; cambiar jugadas hace de ella una línea nueva.
 - **Repertorio** (botón junto a *Añadir líneas*): renombrar, capítulos (hasta 10: crear, renombrar, ordenar, cambiar de color, borrar con sus líneas), **exportar PGN** (una partida por línea, se vuelve a importar tal cual) y borrar el repertorio. Los capítulos vacíos no aparecen al entrenar.
 - Cada cambio guarda el repertorio entero de una vez (`PUT /api/mine/:id`), así que mover una línea o borrar un capítulo nunca queda a medias.
@@ -85,7 +87,7 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 
 ## Cuentas y Atlas
 
-- **Entrar con Lichess** (OAuth2 + PKCE, sin registrar la app ni claves extra). El navegador obtiene el código; el servidor lo canjea, lee el nombre de usuario y revoca el token de inmediato. No se piden permisos: Traynsko solo conoce el nombre de usuario.
+- **Entrar con Lichess** (OAuth2 + PKCE, sin registrar la app ni claves extra). El navegador obtiene el código; el servidor lo canjea y lee el nombre de usuario. No se piden permisos, así que el token no da acceso a nada privado: el servidor no lo guarda; vuelve al dispositivo, que solo lo usa para el explorador de aperturas de Lichess (que exige cuenta desde 2026) y lo revoca al cerrar sesión.
 - La sesión de cuenta es un token firmado por el propio servidor (cabecera `X-Traynsko-User`), independiente de la clave de cada repertorio.
 - **Emblemas**: completar una línea sin errores ni ayudas, empezando en la jugada 1, otorga su emblema. Se identifica por color + posición inicial + jugadas (no por el nombre): renombrar conserva el emblema; cambiar una jugada lo deja «a revalidar».
 - **Atlas**: la colección por capítulo, con las líneas no conseguidas ocultas.
@@ -119,7 +121,7 @@ python3 qa_maia_ref.py         # la red en el navegador frente a la referencia e
 Cuentas y emblemas, con Lichess simulado (el código devuelto se toma como nombre de usuario; `DEV_AUTO_APPROVE=1` aprueba las cuentas nuevas sin pasar por la Sala):
 
 ```bash
-DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
+DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev   # también simula el explorador (DEV_FAKE_EXPLORER=busy|token para sus errores)
 python3 tests/e2e_accounts.py /tmp/qa   # escrito para la época de invitados con clave: pendiente de rehacer
 ```
 

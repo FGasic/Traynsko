@@ -14,6 +14,7 @@ import { Icon, type IconName } from './parts';
 import { api, ApiError, setPlayerName, setUserToken, type NeteroResult, type NewGame } from '../lib/api';
 import { prefs, type KnownWorld, type Settings, type UserSession, type WorldSession } from '../lib/prefs';
 import { startLichessLogin, takeLichessReturn } from '../lib/lichess';
+import { LichessLinkContext, type LichessLink } from './MoveGuide';
 import type { Medal } from '../../shared/atlas';
 import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
@@ -128,6 +129,8 @@ export function App() {
   }
 
   function logout(message = 'Sesión de Lichess cerrada en este dispositivo.') {
+    const lt = user?.lichess?.token;
+    if (lt) api.revokeLichess(lt).catch(() => {});
     setUser(null);
     if (session) setGamesKey((k) => k + 1);
     toast(message);
@@ -138,9 +141,11 @@ export function App() {
     if (!r) return;
     if (r.kind === 'invalid') { toast('No se pudo completar el acceso con Lichess. Vuelve a intentarlo.', 'bad'); return; }
     if (r.kind === 'cancelled') { toast('Acceso con Lichess cancelado.'); return; }
-    api.lichessLogin(r.code, r.verifier, r.redirectUri).then(({ token, user: u, status }) => {
+    api.lichessLogin(r.code, r.verifier, r.redirectUri).then(({ token, user: u, status, lichess }) => {
       setAccount({ status, request: null, repLimit: OWN.repertoires });
-      setUser({ token, id: u.id, name: u.name });
+      const prevLichess = prefs.user()?.lichess?.token;
+      if (prevLichess && prevLichess !== lichess?.token) api.revokeLichess(prevLichess).catch(() => {});
+      setUser({ token, id: u.id, name: u.name, lichess });
       setGamesKey((k) => k + 1);
       toast(status === 'approved' ? `Has entrado como ${u.name}.` : `Hola, ${u.name}.`, 'good');
     }).catch((e) => toast(e.message, 'bad')).finally(() => setSigningIn(false));
@@ -567,7 +572,14 @@ export function App() {
     />
   );
 
+  const lichessLink: LichessLink = {
+    token: user?.lichess?.token ?? null,
+    signingIn,
+    connect: () => login(session?.world.id),
+    drop: () => { if (user?.lichess) setUser({ ...user, lichess: null }); },
+  };
   return (
+    <LichessLinkContext.Provider value={lichessLink}>
     <div class={`app view-${inWorld ? 'world' : view}`}>
       {view === 'portal' && !session && portal}
       {view === 'portal' && session && <div class="portal-layer">{portal}</div>}
@@ -750,5 +762,6 @@ export function App() {
         {toasts.map((t) => <div class={`toast ${t.kind}`}>{t.text}</div>)}
       </div>
     </div>
+    </LichessLinkContext.Provider>
   );
 }

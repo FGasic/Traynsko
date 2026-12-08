@@ -67,7 +67,11 @@ export const api = {
   game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
   deleteMyGame: (t: string, id: string, player: string) => call('DELETE', 'games/' + id + q({ player }), undefined, t),
 
-  lichessLogin: (code: string, verifier: string, redirectUri: string) => call<{ token: string; user: UserInfo; status: AccountStatus }>('POST', 'auth/lichess', { code, verifier, redirectUri }),
+  /** `lichess`: the scope-less Lichess token, kept on this device for the opening explorer */
+  lichessLogin: (code: string, verifier: string, redirectUri: string) => call<{ token: string; user: UserInfo; status: AccountStatus; lichess: { token: string; until: string | null } | null }>('POST', 'auth/lichess', { code, verifier, redirectUri }),
+  revokeLichess: (token: string) => call('POST', 'auth/lichess/revoke', { token }),
+  /** What masters and Lichess players play in a position (with the player's Lichess token; cached by the server). */
+  explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
