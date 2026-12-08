@@ -93,7 +93,7 @@ def main():
         page.on('pageerror', lambda e: errs.append(str(e)))
         page.on('console', lambda m: m.type == 'error' and errs.append(m.text))
         enter_with_key(page, key, name='Marta')
-        expect(page.locator('.ready-pick').count() == 0, 'every line in play: no line count on the board')
+        expect(page.locator('.ready-pick:not(.camp-pick)').count() == 0, 'every line in play: no line count on the board')
         page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(600)
         expect(page.locator('.lib-current .rep').count() == 2, 'both chapters listed')
         expect(f'{total} de {total}' in summary(page).replace('\n', ' '), f'summary: all in play ({summary(page)})')
@@ -145,7 +145,7 @@ def main():
 
         # the training uses them
         page.locator('.tab', has_text='Entrenar').click(); page.wait_for_timeout(700)
-        rp = page.locator('.ready-pick')
+        rp = page.locator('.ready-pick:not(.camp-pick)')
         expect(rp.count() == 1 and (f'{hits} de {total}' in rp.inner_text() or '1 línea elegida' in rp.inner_text()), f'the board says how many lines are chosen: {rp.inner_text() if rp.count() else None}')
         seen = set()
         for _ in range(6):

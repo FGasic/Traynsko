@@ -9,6 +9,7 @@ import { Emblem, EMBLEMS, HUES } from './Emblem';
 import { GameList, fmtPts } from './GameList';
 import { GameViewer } from './GameViewer';
 import { Icon, PieceDot, Segmented, Toggle } from './parts';
+import { ShareSheet } from './Sharing';
 
 type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
 
@@ -31,13 +32,15 @@ export function AdminRoom(p: Props) {
   const [person, setPerson] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);   // person whose games to show when opening a repertoire from a profile
   const [creating, setCreating] = useState(false);
+  const [keys, setKeys] = useState<{ keysUntil: string; keysActive: boolean } | null>(null);
 
   const load = async () => {
     setErr(null);
     try {
-      const [w, a] = await Promise.all([api.admin.overview(p.token), api.admin.accounts(p.token)]);
+      const [w, a, c] = await Promise.all([api.admin.overview(p.token), api.admin.accounts(p.token), api.admin.config(p.token)]);
       setWorlds(w);
       setAccounts(a);
+      setKeys(c);
     }
     catch (e: any) { if (!p.onAuthFail(e)) setErr(e.message); }
   };
@@ -95,12 +98,13 @@ export function AdminRoom(p: Props) {
               <div>
                 <span class="eyebrow">Tus repertorios</span>
                 <h1>Repertorios</h1>
-                <p class="lede">Crea un repertorio, dale una clave y entrégala. Para dejar fuera a una persona no hace falta cambiar la clave: bloquéala en Usuarios.</p>
+                <p class="lede">Crea un repertorio y compártelo con tus alumnos por su usuario de Lichess, como un estudio. Lo que creen ellos también aparece aquí.</p>
               </div>
               <button type="button" class="btn primary" onClick={() => setCreating(true)}>+ Nuevo repertorio</button>
             </header>
+            {keys && <KeysBanner keys={keys} onSet={(iso, ok) => guard(() => api.admin.setKeysUntil(p.token, iso), ok)} />}
             {worlds.length === 0 && (
-              <div class="empty"><h2>Todavía no hay repertorios</h2><p>Crea el primero: por ejemplo «Benko» o «Mesa 1», con la clave que darás a tus alumnos.</p></div>
+              <div class="empty"><h2>Todavía no hay repertorios</h2><p>Crea el primero, por ejemplo «Benko», y compártelo con tus alumnos.</p></div>
             )}
             <ul class="admin-worlds">
               {worlds.map((w, i) => (
@@ -108,10 +112,10 @@ export function AdminRoom(p: Props) {
                   <button type="button" class="aw-main" onClick={() => setSel(w.id)}>
                     <Emblem emblem={w.emblem} hue={w.hue} size={48} />
                     <span class="aw-id">
-                      <span class="aw-name">{w.name}{w.deletedAt && <em class="tag bad">Borrado</em>}{!w.active && <em class="tag">Cerrado</em>}{w.owner && <em class="tag own">De {w.ownerName}</em>}{w.keyless ? <em class="tag">Sin clave</em> : w.listed ? <em class="tag">Biblioteca</em> : <em class="tag">Privado</em>}{w.accountOnly && !w.keyless && <em class="tag">Solo Lichess</em>}</span>
+                      <span class="aw-name">{w.name}{w.deletedAt && <em class="tag bad">Borrado</em>}{!w.active && <em class="tag">Cerrado</em>}{w.owner && <em class="tag own">De {w.ownerName}</em>}{w.copyable && <em class="tag">Copiable</em>}</span>
                       <span class="aw-meta">{w.lineCount} líneas · {peopleOf(w).length} {peopleOf(w).length === 1 ? 'persona' : 'personas'} · {w.gameCount} partidas</span>
                     </span>
-                    <span class="aw-key"><span class="field-label">Clave</span><code>{w.keyless ? '—' : w.password}</code></span>
+                    {keys?.keysActive && !w.keyless && <span class="aw-key"><span class="field-label">Clave antigua</span><code>{w.password}</code></span>}
                   </button>
                   <span class="aw-order">
                     <button type="button" class="icon-btn" aria-label="Subir" disabled={i === 0} onClick={() => guard(() => api.admin.moveWorld(p.token, w.id, 'up'))}>▲</button>
@@ -123,7 +127,7 @@ export function AdminRoom(p: Props) {
           </>
         )}
 
-        {world && <WorldEditor key={world.id} world={world} {...p} guard={guard} initialStudent={focus} onAccess={setAccess} onDeleted={() => { setSel(null); load(); }} />}
+        {world && <WorldEditor key={world.id} world={world} {...p} guard={guard} keys={keys} initialStudent={focus} onAccess={setAccess} onDeleted={() => { setSel(null); load(); }} onReload={load} />}
       </div>
 
       {creating && (
@@ -146,8 +150,9 @@ export function AdminRoom(p: Props) {
 
 /* ---------------- one world ---------------- */
 
-function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFail, onDeleted, initialStudent, onAccess }: Props & {
-  world: AdminWorld; guard(fn: () => Promise<unknown>, ok?: string): Promise<boolean>; onDeleted(): void;
+function WorldEditor({ world, token, boardTheme, toast, guard, keys, onPlay, onAuthFail, onDeleted, onReload, initialStudent, onAccess }: Props & {
+  world: AdminWorld; guard(fn: () => Promise<unknown>, ok?: string): Promise<boolean>; onDeleted(): void; onReload(): void;
+  keys: { keysUntil: string; keysActive: boolean } | null;
   initialStudent: string | null; onAccess(w: AdminWorld, id: string, name: string, allowed: boolean): void;
 }) {
   const [name, setName] = useState(world.name);
@@ -155,7 +160,7 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
   const [emblem, setEmblem] = useState<EmblemName>(world.emblem);
   const [hue, setHue] = useState(world.hue);
   const dirty = name !== world.name || subtitle !== world.subtitle || emblem !== world.emblem || hue !== world.hue;
-  const [newPw, setNewPw] = useState<string | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [games, setGames] = useState<GameSummary[] | null>(null);
   const [student, setStudent] = useState<string | null>(initialStudent);
   const [open, setOpen] = useState<GameRecord | null>(null);
@@ -179,7 +184,7 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
       <header class="editor-head" style={{ '--h': hue } as any}>
         <Emblem emblem={emblem} hue={hue} size={84} />
         <div class="editor-id">
-          <span class="eyebrow">{!world.active ? 'Cerrado' : world.listed ? 'En la Biblioteca' : 'Privado'}{world.accountOnly ? ' · solo con Lichess' : ''}</span>
+          <span class="eyebrow">{!world.active ? 'Cerrado' : world.owner ? `De ${world.ownerName}` : 'Tuyo'}{world.copyable ? ' · se puede copiar' : ''}</span>
           <h1>{name || 'Sin nombre'}</h1>
           {subtitle && <p class="lede">{subtitle}</p>}
         </div>
@@ -196,47 +201,32 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
       <OwnerPanel world={world} onSet={(owner, ok) => guard(() => api.admin.setOwner(token, world.id, owner), ok)} />
       <ActivityPanel token={token} world={world} onAuthFail={onAuthFail} />
 
-      {/* Access */}
+      {/* Sharing */}
       <section class="panel">
-        <h2 class="section-title">Acceso</h2>
-        {world.keyless ? (
+        <div class="panel-head">
+          <h2 class="section-title">Compartir</h2>
+          <button type="button" class="btn primary small" onClick={() => setSharing(true)}><Icon name="people" size={16} />Compartir</button>
+        </div>
+        <p class="help">Lo tienen {world.members.filter((m) => m.kind === 'account' && !m.blocked && m.id !== ACCOUNT_PREFIX + (world.owner ?? '')).length} {world.members.filter((m) => m.kind === 'account' && !m.blocked && m.id !== ACCOUNT_PREFIX + (world.owner ?? '')).length === 1 ? 'persona' : 'personas'}{world.invites.length ? ` y ${world.invites.length} ${world.invites.length === 1 ? 'invitación espera' : 'invitaciones esperan'} su primera entrada` : ''}. Invitas por usuario de Lichess; tu invitación también aprueba la cuenta.</p>
+        {keys?.keysActive && !world.keyless && (
           <div class="key-row">
-            <span class="help">Sin clave: solo entra su dueño (y tú, desde aquí).</span>
-            {newPw === null && <button type="button" class="btn ghost small" onClick={() => setNewPw('')}>Ponerle una clave</button>}
-          </div>
-        ) : (
-          <div class="key-row">
-            <span class="field-label">Clave actual</span>
+            <span class="field-label">Clave antigua</span>
             <code class="key">{world.password}</code>
             <button type="button" class="btn ghost small" onClick={() => copy(world.password)}><Icon name="copy" size={16} />Copiar</button>
-            {newPw === null && <button type="button" class="btn ghost small" onClick={() => setNewPw('')}>Cambiar clave</button>}
+            <span class="help">Funciona hasta el {fmtDay(keys.keysUntil)}: quien entra con ella queda invitado.</span>
           </div>
         )}
-        {newPw !== null && (
-          <form class="inline-form" onSubmit={async (e) => {
-            e.preventDefault();
-            if (newPw.trim().length < 4) { toast('La clave debe tener al menos 4 caracteres.', 'bad'); return; }
-            if (await guard(() => api.admin.updateWorld(token, world.id, { password: newPw.trim() }), 'Clave cambiada. Quien entró con la anterior tendrá que escribir la nueva.')) setNewPw(null);
-          }}>
-            <input id="new-pass" class="input" value={newPw} placeholder="Nueva clave" autoComplete="off" autoCapitalize="off" onInput={(e) => setNewPw((e.target as HTMLInputElement).value)} autoFocus />
-            <button type="submit" class="btn primary small">Guardar clave</button>
-            <button type="button" class="btn ghost small" onClick={() => setNewPw(null)}>Cancelar</button>
-          </form>
-        )}
-        <p class="help">Al cambiar la clave quedan fuera todos los que entraron con la anterior. Para dejar fuera a una sola persona, bloquéala abajo en «Personas».</p>
         <div class="toggle-row">
-          <span class="tr-text"><b>Abierto</b><small>Se puede entrar con la clave. Apagado, nadie entra.</small></span>
+          <span class="tr-text"><b>Abierto</b><small>Apagado, nadie entra (ni su dueño); tú sí, desde aquí.</small></span>
           <Toggle id="world-active" checked={world.active} label="Abierto" onChange={(v) => guard(() => api.admin.updateWorld(token, world.id, { active: v }), v ? 'Repertorio abierto.' : 'Repertorio cerrado: nadie puede entrar.')} />
         </div>
-        <div class="toggle-row">
-          <span class="tr-text"><b>Visible en la Biblioteca</b><small>Lo ven todos los usuarios en su Biblioteca. Apágalo en los repertorios personales.</small></span>
-          <Toggle id="world-listed" checked={world.listed} label="Visible en la Biblioteca" onChange={(v) => guard(() => api.admin.updateWorld(token, world.id, { listed: v }), v ? 'Ahora aparece en la Biblioteca.' : 'Repertorio privado: solo entra quien tiene la clave.')} />
-        </div>
-        <div class="toggle-row">
-          <span class="tr-text"><b>Solo con cuenta de Lichess</b><small>Así un bloqueo es definitivo: nadie puede volver a entrar con otro nombre.</small></span>
-          <Toggle id="world-account" checked={world.accountOnly} label="Solo con cuenta de Lichess" onChange={(v) => guard(() => api.admin.updateWorld(token, world.id, { accountOnly: v }), v ? 'Solo se entra con cuenta de Lichess.' : 'También se entra sin cuenta.')} />
-        </div>
       </section>
+      {sharing && (
+        <ShareSheet name={world.name} master copyable={world.copyable} toast={toast} onAuthError={onAuthFail}
+          onClose={() => { setSharing(false); onReload(); }}
+          onCopyable={(v) => guard(() => api.admin.updateWorld(token, world.id, { copyable: v }), v ? 'Quien lo tenga podrá copiarlo.' : 'Ya no se puede copiar.')}
+          ops={{ list: () => api.admin.members(token, world.id), invite: (u) => api.admin.invite(token, world.id, u), remove: (id) => api.admin.removeMember(token, world.id, id) }} />
+      )}
 
       {/* Identity */}
       <section class="panel">
@@ -265,7 +255,7 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
       <section class="panel">
         <h2 class="section-title">Personas</h2>
         {peopleOf(world).length === 0 ? (
-          <p class="help">Quien entre con la clave aparecerá aquí, con su acceso y sus partidas.</p>
+          <p class="help">Quien lo abra aparecerá aquí, con su acceso y sus partidas.</p>
         ) : (
           <div class="table-wrap">
             <table class="students">
@@ -286,9 +276,6 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
               </tbody>
             </table>
           </div>
-        )}
-        {!world.accountOnly && peopleOf(world).some((x) => x.kind === 'guest' && x.member?.blocked) && (
-          <p class="help">Un invitado bloqueado podría volver a entrar con otro nombre si conoce la clave. Activa «Solo con cuenta de Lichess» para impedirlo.</p>
         )}
       </section>
 
@@ -355,19 +342,16 @@ function EmblemPicker({ emblem, hue, onEmblem, onHue }: { emblem: EmblemName; hu
   );
 }
 
-function CreateWorld({ onClose, onCreate }: { onClose(): void; onCreate(w: { name: string; subtitle: string; password: string; emblem: EmblemName; hue: number; listed: boolean; accountOnly: boolean }): void }) {
+function CreateWorld({ onClose, onCreate }: { onClose(): void; onCreate(w: { name: string; subtitle: string; emblem: EmblemName; hue: number }): void }) {
   const [name, setName] = useState('');
   const [subtitle, setSubtitle] = useState('');
-  const [password, setPassword] = useState('');
   const [emblem, setEmblem] = useState<EmblemName>('knight');
   const [hue, setHue] = useState(HUES[0]);
-  const [listed, setListed] = useState(false);
-  const [accountOnly, setAccountOnly] = useState(false);
   const [busy, setBusy] = useState(false);
-  const ok = name.trim() && password.trim().length >= 4;
+  const ok = !!name.trim();
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form class="sheet gate wide" onSubmit={async (e) => { e.preventDefault(); if (!ok) return; setBusy(true); await onCreate({ name: name.trim(), subtitle: subtitle.trim(), password: password.trim(), emblem, hue, listed, accountOnly }); setBusy(false); }}>
+      <form class="sheet gate wide" onSubmit={async (e) => { e.preventDefault(); if (!ok) return; setBusy(true); await onCreate({ name: name.trim(), subtitle: subtitle.trim(), emblem, hue }); setBusy(false); }}>
         <div class="gate-head" style={{ '--h': hue } as any}>
           <Emblem emblem={emblem} hue={hue} size={58} />
           <div><span class="eyebrow">Nuevo repertorio</span><h2>{name || 'Sin nombre'}</h2></div>
@@ -377,23 +361,42 @@ function CreateWorld({ onClose, onCreate }: { onClose(): void; onCreate(w: { nam
           <input id="c-name" class="input" value={name} maxLength={60} placeholder="Catalana, Benko, Mesa 1…" autoFocus onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <label class="field-label" for="c-sub">Descripción corta (opcional)</label>
           <input id="c-sub" class="input" value={subtitle} maxLength={120} placeholder="Gambito Benko con negras" onInput={(e) => setSubtitle((e.target as HTMLInputElement).value)} />
-          <label class="field-label" for="c-pass">Clave de acceso</label>
-          <input id="c-pass" class="input" value={password} maxLength={100} placeholder="Mínimo 4 caracteres" autoComplete="off" autoCapitalize="off" onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
           <EmblemPicker emblem={emblem} hue={hue} onEmblem={setEmblem} onHue={setHue} />
-          <div class="toggle-row">
-            <span class="tr-text"><b>Visible en la Biblioteca</b><small>Déjalo apagado si es el repertorio personal de un alumno.</small></span>
-            <Toggle id="c-listed" checked={listed} label="Visible en la Biblioteca" onChange={setListed} />
-          </div>
-          <div class="toggle-row">
-            <span class="tr-text"><b>Solo con cuenta de Lichess</b><small>Recomendado para repertorios de pago: el bloqueo por persona no se puede esquivar.</small></span>
-            <Toggle id="c-account" checked={accountOnly} label="Solo con cuenta de Lichess" onChange={setAccountOnly} />
-          </div>
+          <p class="help">Después sube su PGN y compártelo con tus alumnos por su usuario de Lichess.</p>
         </div>
         <div class="sheet-foot">
           <button type="button" class="btn ghost" onClick={onClose}>Cancelar</button>
           <button type="submit" class="btn primary" disabled={!ok || busy}>{busy ? 'Creando…' : 'Crear repertorio'}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** While the old keys still work: until when, and the master's say on it. */
+function KeysBanner({ keys, onSet }: { keys: { keysUntil: string; keysActive: boolean }; onSet(iso: string, ok: string): Promise<boolean> }) {
+  const [ending, setEnding] = useState(false);
+  const week = () => new Date(Math.max(Date.now(), Date.parse(keys.keysUntil)) + 7 * 864e5).toISOString();
+  if (!keys.keysActive) {
+    return (
+      <div class="notice keys-banner">
+        <span>Las claves antiguas ya no funcionan: los repertorios se comparten por invitación.</span>
+        <button type="button" class="btn ghost small" onClick={() => onSet(new Date(Date.now() + 7 * 864e5).toISOString(), 'Las claves vuelven a funcionar 7 días.')}>Reactivarlas 7 días</button>
+      </div>
+    );
+  }
+  return (
+    <div class="notice gold keys-banner">
+      <span>Las claves antiguas funcionan hasta el <b>{fmtDay(keys.keysUntil)}</b>. Quien entra con una queda invitado a ese repertorio, con su cuenta de Lichess.</span>
+      <span class="kb-actions">
+        <button type="button" class="btn ghost small" onClick={() => onSet(week(), 'Claves alargadas 7 días.')}>Alargar 7 días</button>
+        {ending ? (
+          <>
+            <button type="button" class="btn danger small" onClick={async () => { if (await onSet(new Date(Date.now() - 1000).toISOString(), 'Las claves ya no funcionan.')) setEnding(false); }}>Terminar ahora</button>
+            <button type="button" class="btn ghost small" onClick={() => setEnding(false)}>No</button>
+          </>
+        ) : <button type="button" class="btn ghost small" onClick={() => setEnding(true)}>Terminar ya</button>}
+      </span>
     </div>
   );
 }
@@ -597,7 +600,7 @@ function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w:
     <div class="editor profile">
       <header class="editor-head profile-head">
         <div class="editor-id">
-          <span class="eyebrow">{x.kind === 'account' ? 'Cuenta de Lichess' : 'Invitado · entró con su nombre'}</span>
+          <span class="eyebrow">{x.kind === 'account' ? 'Cuenta de Lichess' : 'Sin cuenta · entró con su nombre (antes de Lichess)'}</span>
           <h1>{x.name}</h1>
           <p class="lede">Primera vez {fmtDay(x.first)} · última vez {fmtDay(x.last)}</p>
         </div>
@@ -619,7 +622,7 @@ function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w:
               <li class={`access ${on ? '' : 'off'}`}>
                 <Emblem emblem={a.world.emblem} hue={a.world.hue} size={40} />
                 <div class="ac-id">
-                  <span class="ac-name">{a.world.name}{!a.world.listed && <em class="tag">Privado</em>}{a.world.accountOnly && <em class="tag">Solo Lichess</em>}</span>
+                  <span class="ac-name">{a.world.name}{a.world.owner && <em class="tag own">De {a.world.ownerName}</em>}</span>
                   <span class="ac-meta">
                     {a.stats ? `${a.stats.games} ${a.stats.games === 1 ? 'partida' : 'partidas'} · ${Math.round((a.stats.points / Math.max(1, a.stats.games)) * 100)}% · ${(a.stats.lineErrors / Math.max(1, a.stats.games)).toFixed(1)} errores/partida` : 'Sin partidas guardadas'}
                     {on ? '' : ` · bloqueado el ${fmtDay(a.member?.blockedAt ?? '')}`}
@@ -634,10 +637,7 @@ function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w:
             );
           })}
         </ul>
-        {x.kind === 'guest' && x.access.some((a) => a.member?.blocked && !a.world.accountOnly) && (
-          <p class="notice gold">Al ser invitado, podría volver a entrar con otro nombre si conoce la clave. Para impedirlo, activa «Solo con cuenta de Lichess» en ese repertorio.</p>
-        )}
-        <p class="help">Bloquear no cambia la clave ni afecta a nadie más: esta persona queda fuera al instante y no puede volver a entrar. Sus partidas se conservan.</p>
+        <p class="help">Quitar el acceso no afecta a nadie más: esta persona queda fuera al instante. Sus partidas se conservan.</p>
       </section>
     </div>
   );
@@ -651,8 +651,8 @@ function OwnerPanel({ world, onSet }: { world: AdminWorld; onSet(owner: string |
     <section class="panel">
       <h2 class="section-title">Dueño</h2>
       {world.owner
-        ? <p class="help">Es de <b>{world.ownerName}</b> (Lichess: {world.owner}): puede editar sus líneas y entrar sin clave.</p>
-        : <p class="help">Es tuyo. Asígnalo a un alumno para que pueda editarlo él mismo; la clave, si tiene, sigue funcionando para los demás.</p>}
+        ? <p class="help">Es de <b>{world.ownerName}</b> (Lichess: {world.owner}): puede editar sus líneas y compartirlo.</p>
+        : <p class="help">Es tuyo. Asígnalo a un alumno para que pueda editarlo y compartirlo él mismo; quien ya lo tiene lo conserva.</p>}
       <form class="inline-form" onSubmit={async (e) => {
         e.preventDefault();
         const id = who.trim();
@@ -679,7 +679,7 @@ function RequestsList({ list, onSet }: { list: AccountInfo[]; onSet: SetAccount 
         <div>
           <span class="eyebrow">Quién quiere entrar</span>
           <h1>Solicitudes</h1>
-          <p class="lede">Nadie entra a Traynsko sin tu visto bueno. Si invitas a alguien tú mismo, apruébalo aquí cuando envíe su solicitud.</p>
+          <p class="lede">Nadie entra a Traynsko sin tu visto bueno. A quien invitas tú ya queda aprobado; si lo invitó un alumno, verás aquí quién.</p>
         </div>
       </header>
       {list.length === 0 && <div class="empty"><h2>No hay solicitudes pendientes</h2><p>Cuando alguien entre con Lichess y envíe su solicitud, aparecerá aquí.</p></div>}
@@ -688,7 +688,7 @@ function RequestsList({ list, onSet }: { list: AccountInfo[]; onSet: SetAccount 
           <li class="request">
             <div class="rq-id">
               <a class="rq-name" href={lichessProfile(a.id)} target="_blank" rel="noopener noreferrer">{a.name}<Icon name="external" size={14} /></a>
-              <span class="rq-meta">Solicitó el {fmtDay(a.request?.at ?? a.createdAt)}</span>
+              <span class="rq-meta">Solicitó el {fmtDay(a.request?.at ?? a.createdAt)}{a.invitedBy ? <> · <b>Invitado por {a.invitedBy}</b></> : ''}</span>
               {a.request?.message && <p class="quote">«{a.request.message}»</p>}
             </div>
             <div class="rq-actions">

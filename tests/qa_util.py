@@ -1,5 +1,5 @@
 """Shared helpers for the browser checks (run against `npm run dev`)."""
-import json, random, string, urllib.request
+import json, random, re, string, urllib.parse, urllib.request
 
 BASE = 'http://localhost:8790'
 
@@ -8,10 +8,21 @@ def rand_ip():
     return f'10.{random.randint(1, 250)}.{random.randint(0, 255)}.{random.randint(1, 254)}'
 
 
-def api(method, path, body=None, token=None):
+def api(method, path, body=None, token=None, user=None):
+    """user: an account token (from account()), sent as Traynsko's user header."""
     req = urllib.request.Request(BASE + '/api/' + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={'Content-Type': 'application/json', 'x-test-ip': rand_ip(), **({'Authorization': 'Bearer ' + token} if token else {})})
+                                 headers={'Content-Type': 'application/json', 'x-test-ip': rand_ip(), **({'Authorization': 'Bearer ' + token} if token else {}),
+                                          **({'X-Traynsko-User': user} if user else {})})
     return json.loads(urllib.request.urlopen(req).read())
+
+
+def account(name='QA'):
+    """An approved (fake) Lichess account, by the API: its token, for api(..., user=)."""
+    user = re.sub(r'[^A-Za-z0-9_-]', '', name) or 'QA'
+    tok = api('POST', 'auth/lichess', {'code': user, 'verifier': 'v' * 64, 'redirectUri': BASE + '/'})['token']
+    t = api('POST', 'admin/login', {'password': 'maestro-dev'})['token']
+    api('PATCH', 'admin/accounts/' + user.lower(), {'status': 'approved'}, t)
+    return tok
 
 
 def new_key(prefix='qa'):
@@ -37,12 +48,33 @@ def new_context(browser, width, height, touch=None, **kw):
     return ctx
 
 
+def sign_in(page, name='QA'):
+    """Fake Lichess sign-in (dev server with DEV_FAKE_LICHESS=1). A new account is approved by the master here.
+    Traynsko is used only with an approved account: there are no guests."""
+    user = re.sub(r'[^A-Za-z0-9_-]', '', name) or 'QA'
+    page.goto(BASE); page.wait_for_timeout(300)
+    page.evaluate("() => localStorage.setItem('traynsko:oauth', JSON.stringify({ state: 'qa', verifier: 'v'.repeat(64), redirectUri: location.origin + '/', at: Date.now() }))")
+    page.goto(BASE + '/?code=' + urllib.parse.quote(user) + '&state=qa')
+    page.wait_for_selector('.account-bar.signed', timeout=15000)
+    page.wait_for_timeout(500)
+    if page.locator('.access-panel').count():
+        t = api('POST', 'admin/login', {'password': 'maestro-dev'})['token']
+        api('PATCH', 'admin/accounts/' + user.lower(), {'status': 'approved'}, t)
+        page.reload(); page.wait_for_selector('.shared-mine', timeout=15000)
+    return user
+
+
 def enter_with_key(page, key, name='QA', goto=True):
-    """From the cover: name (if asked) + key -> the repertoire opens on its board, waiting to start."""
+    """Signed in with a (fake) Lichess account, an old key -> the repertoire opens on its board, waiting to start.
+    Keys work only while the transition lasts (the dev server starts it at its first request)."""
     if goto:
         page.goto(BASE); page.wait_for_timeout(700)
-    if page.locator('#key-name').count():
-        page.fill('#key-name', name)
+    if not page.locator('.account-bar.signed').count():
+        sign_in(page, name)
+    if page.locator('.topbar').count() and not page.locator('.portal').count():
+        page.locator('.topbar .brand').click(); page.wait_for_timeout(400)
+    if page.get_by_role('button', name='Usar una clave').count():
+        page.get_by_role('button', name='Usar una clave').click()
     page.fill('#key-pass', key)
     page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click()
     page.wait_for_selector('.train cg-board', timeout=15000)

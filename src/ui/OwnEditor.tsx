@@ -30,7 +30,15 @@ export const withLines = (reps: Repertoire[], repId: string, lines: Line[]): Cha
 const lineId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function useEscape(onClose: () => void) {
+/** The repertoire as a PGN file (one game per line: it can be imported again as it is). */
+export function downloadPgn(name: string, reps: Repertoire[]) {
+  const blob = new Blob([linesToPgn(reps)], { type: 'application/x-chess-pgn' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'Repertorio'}.pgn`;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+export function useEscape(onClose: () => void) {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', esc);
@@ -161,9 +169,9 @@ export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onC
 
 /* ---------------- the owner's tools in the Biblioteca ---------------- */
 
-export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSaveAll, onRename, onDelete, toast, boardTheme, coords }: {
+export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSaveAll, onRename, onDelete, onShare, toast, boardTheme, coords }: {
   worldName: string; reps: Repertoire[]; own: OwnEdit; autoImport: boolean; onAutoImportDone(): void;
-  onSaveAll: SaveAll; onRename(name: string): Promise<boolean>; onDelete(): Promise<void>; toast: Toast;
+  onSaveAll: SaveAll; onRename(name: string): Promise<boolean>; onDelete(): Promise<void>; onShare(): void; toast: Toast;
   boardTheme: string; coords: boolean;
 }) {
   const total = reps.reduce((n, r) => n + r.lines.length, 0);
@@ -176,6 +184,7 @@ export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, o
         <span class="own-count" title="Líneas de este repertorio"><b>{total}</b>/{own.limit} líneas</span>
         <span class="own-actions">
           <button type="button" class="btn primary small" onClick={() => setAdding(total ? 'board' : 'pgn')}><Icon name="plus" size={16} />Añadir líneas</button>
+          <button type="button" class="btn ghost small" onClick={onShare}><Icon name="people" size={16} />Compartir</button>
           <button type="button" class="btn ghost small" onClick={() => setMenu(true)}><Icon name="edit" size={16} />Repertorio</button>
         </span>
       </div>
@@ -220,12 +229,7 @@ function RepertoireSheet({ name, reps, own, onClose, onRename, onDelete, onSaveA
   }
   const drafts = () => draftsOf(reps);
   const shift = (i: number, d: -1 | 1) => { const n = drafts(); [n[i], n[i + d]] = [n[i + d], n[i]]; apply(n, 'Capítulos reordenados.'); };
-  function exportPgn() {
-    const blob = new Blob([linesToPgn(reps)], { type: 'application/x-chess-pgn' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = `${name.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'Repertorio'}.pgn`;
-    document.body.appendChild(a); a.click(); a.remove();
-  }
+  const exportPgn = () => downloadPgn(name, reps);
 
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>

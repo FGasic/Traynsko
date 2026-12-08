@@ -1015,7 +1015,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         : undefined;
       let share: ShareInfo | undefined;
       if (!own && !wa.session.adm) {
-        const ownerName = w.owner ? (await kv.get<UserDoc>(K.user(w.owner)))?.name ?? w.owner : 'Tu entrenador';
+        const ownerName = w.owner ? (await kv.get<UserDoc>(K.user(w.owner)))?.name ?? w.owner : 'tu entrenador';
         share = { ownerName, copyable: !!w.copyable };
       }
       return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}) } };
@@ -1121,7 +1121,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const ms = await Promise.all(live.map((w) => memberOf(kv, w.id, ak)));
         const owners = [...new Set(live.map((w) => w.owner).filter(Boolean))] as string[];
         const ownerDocs = await kv.mget<UserDoc>(owners.map(K.user));
-        const ownerName = (id?: string) => (id ? ownerDocs[owners.indexOf(id)]?.name ?? id : 'Tu entrenador');
+        const ownerName = (id?: string) => (id ? ownerDocs[owners.indexOf(id)]?.name ?? id : 'tu entrenador');
         const shared: SharedWorld[] = live
           .map((w, i) => ({ w, m: ms[i] }))
           .filter((x) => x.m && !x.m.blocked)
@@ -1395,6 +1395,9 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
 
       /* the master shares a repertoire: invited accounts are approved at once */
+      if (b === 'worlds' && c && d === 'members' && !parts[4] && M === 'GET') {
+        return { status: 200, body: await memberList(kv, await loadWorld(kv, c)) };
+      }
       if (b === 'worlds' && c && d === 'members' && !parts[4] && M === 'POST') {
         const w = await loadWorld(kv, c);
         const out = await invite(kv, w, req.body?.users, { ...MASTER, master: true }, req.ip);

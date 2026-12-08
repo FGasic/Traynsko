@@ -416,7 +416,7 @@ const BENKO = `[Event "Benko"]
     const vdoc = (await kv.get<any>('tr:u:viejo'))!;
     await kv.hset(`tr:wm:${wk}`, 'lichess:viejo', { id: 'lichess:viejo', kind: 'account', name: 'Viejo', first: vdoc.createdAt, last: vdoc.createdAt, entered: true });
     r = await call('GET', '/api/mine', {}, undefined, viejo.token);
-    check((r.body as any).shared.some((w: any) => w.id === wk && w.ownerName === 'Tu entrenador'), 'shared: repertoires entered before, from the master');
+    check((r.body as any).shared.some((w: any) => w.id === wk && w.ownerName === 'tu entrenador'), 'shared: repertoires entered before, from the master');
     // the master takes someone out: also gone from their list
     await call('POST', `/api/admin/worlds/${wk}/access`, { member: 'lichess:viejo', blocked: true }, admin);
     r = await call('GET', '/api/mine', {}, undefined, viejo.token); check(!(r.body as any).shared.some((w: any) => w.id === wk), 'shared: blocked by the master, gone');
@@ -470,7 +470,9 @@ const BENKO = `[Event "Benko"]
     r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'master: not shared yet');
     await call('POST', `/api/admin/worlds/${nk}/members`, { users: ['tardio'] }, admin);
     r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 200, 'master: shared, in');
-    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.find((w: any) => w.id === nk)?.ownerName === 'Tu entrenador', 'master: shown as from the coach');
+    r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.find((w: any) => w.id === nk)?.ownerName === 'tu entrenador', 'master: shown as from the coach');
+    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, admin); check((r.body as any).members[0]?.id === 'tardio', 'master: sees who has it');
+    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, undefined, tar.token); check(r.status === 401, 'master: only the master');
     r = await call('DELETE', `/api/admin/worlds/${nk}/members/tardio`, {}, admin); check(r.status === 200 && (r.body as any).members.length === 0, 'master: takes someone out');
   }
 
