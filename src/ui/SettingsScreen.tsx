@@ -67,7 +67,7 @@ export function SettingsScreen(props: Props) {
         <>
           <section class="panel settings account-cta">
             <h2 class="section-title">Cuenta</h2>
-            <p class="help">Entra con tu cuenta de Lichess para ganar emblemas en el Atlas y tener tus partidas a tu nombre en cualquier dispositivo. Traynsko solo recibe tu nombre de usuario: nunca tu correo ni tu contraseña.</p>
+            <p class="help">Entra con tu cuenta de Lichess para ganar emblemas en el Atlas y tener tus partidas a tu nombre en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta: ni tu correo ni tu contraseña.</p>
             <div class="row-actions">
               <button type="button" class="btn primary" onClick={props.onLogin} disabled={props.signingIn}><Icon name="login" size={18} />{props.signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button>
             </div>
@@ -200,7 +200,7 @@ function AccountPanel(p: Props & { user: UserSession }) {
           </div>
           <a class="btn ghost small" href={lichessProfile(p.user.name)} target="_blank" rel="noopener noreferrer"><Icon name="external" size={16} />Perfil</a>
         </div>
-        <p class="help">Traynsko solo guarda tu nombre de usuario de Lichess, las partidas que decides guardar y tus emblemas. No tiene acceso a tu correo, tu contraseña ni tu cuenta de Lichess.</p>
+        <p class="help">Traynsko solo guarda tu nombre de usuario de Lichess, las partidas que decides guardar y tus emblemas. No tiene acceso a nada privado de tu cuenta de Lichess: ni tu correo ni tu contraseña.</p>
         <div class="toggle-row">
           <span>Aparecer en los rankings de Netero</span>
           <Toggle id="show-rank" checked={hideRank === false} label="Aparecer en los rankings de Netero" onChange={toggleRank} />

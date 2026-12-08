@@ -55,7 +55,11 @@ export interface WorldSession { token: string; world: PublicWorld; name: string;
 /** A repertoire this device has entered before. `stale`: its key changed, it needs the new one. */
 export interface KnownWorld extends WorldSession { stale?: boolean }
 /** Lichess account on this device (the token is signed by the Traynsko server, not a Lichess token). */
-export interface UserSession { token: string; id: string; name: string }
+export interface UserSession {
+  token: string; id: string; name: string;
+  /** the Lichess token from the sign-in (no permissions: nothing private), only for the opening explorer */
+  lichess?: { token: string; until: string | null } | null;
+}
 
 const P = 'traynsko:';
 function get<T>(k: string, fallback: T): T {

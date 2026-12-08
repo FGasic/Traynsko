@@ -4,7 +4,8 @@ import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSu
 import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
-import { lichessClient, type LichessClient } from './lichess';
+import { Chess } from 'chess.js';
+import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
 import {
   applyRecord, cleanSummary, daysBetween, neteroScore, nextBest, nextQueue, recordFor, scopeFingerprint, scopeLines, topKey, topOf, updateTop,
@@ -125,6 +126,8 @@ const K = {
   worldInvites: (worldId: string) => `tr:winv:${worldId}`,
   /** settings for everyone: until when the old keys still work */
   cfg: 'tr:cfg',
+  /** the explorer's answer for a position (a cache, expiring) */
+  explorer: (db: string, pos: string) => `tr:ex:${db}:${pos}`,
 };
 
 interface LogEvent { at: string; by: string; name: string; text: string }
@@ -726,14 +729,14 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     }
 
     /* ---------- Lichess account ---------- */
-    if (a === 'auth' && b === 'lichess' && M === 'POST') {
+    if (a === 'auth' && b === 'lichess' && !c && M === 'POST') {
       if (!keys) fail(503, 'not_configured', 'Falta configurar la clave maestra en el servidor.');
       await limit(kv, 'login', req.ip, 30, 600);
       const code = str(req.body?.code, 300, 'code');
       const verifier = str(req.body?.verifier, 128, 'verifier');
       if (!PKCE_VERIFIER.test(verifier)) fail(400, 'invalid', 'Solicitud de acceso no válida.');
       const redirectUri = validRedirect(req.body?.redirectUri);
-      let who: { id: string; username: string };
+      let who: import('./lichess').LichessIdentity;
       try { who = await lichess.identify(code, verifier, redirectUri); }
       catch (e) { console.error('lichess login', e); return fail(502, 'lichess_failed', 'Lichess no confirmó tu cuenta. Vuelve a intentarlo.'); }
       if (!LICHESS_ID.test(who.id)) fail(502, 'lichess_failed', 'Lichess devolvió una cuenta no válida.');
@@ -755,7 +758,50 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (waiting.length) await kv.del(K.invites(u.id));
       const fresh = (await kv.get<UserDoc>(K.user(u.id)))!;
       const token = signToken({ k: 'u', u: u.id, v: u.v, iat: Date.now(), exp: Date.now() + USER_TTL }, keys!.sign);
-      return { status: 200, body: { token, user: info(fresh), status: statusOf(fresh) } };
+      // the scope-less Lichess token goes back to the device (for the opening explorer); the server keeps nothing of it
+      const lichessToken = who.token ? { token: who.token, until: who.expiresAt ?? null } : null;
+      return { status: 200, body: { token, user: info(fresh), status: statusOf(fresh), lichess: lichessToken } };
+    }
+    /* logging out: the device's Lichess token is ended too (best effort) */
+    if (a === 'auth' && b === 'lichess' && c === 'revoke' && M === 'POST') {
+      await limit(kv, 'revoke', req.ip, 30, 600);
+      const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      if (t && t.length <= 200 && /^[\w.-]+$/.test(t)) await lichess.revoke?.(t);
+      return { status: 200, body: { ok: true } };
+    }
+
+    /* ---------- the line builder's guide: Lichess's opening explorer, with the player's token, cached for all ---------- */
+    if (a === 'explorer' && !b && M === 'POST') {
+      const u = await userOf(kv, req, true);
+      await limit(kv, 'explorer', 'u:' + u.id, 900, 600);
+      const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      let pos: string;
+      try {
+        const c = new Chess(str(req.body?.fen, 100, 'la posición'));
+        pos = c.fen().split(' ').slice(0, 4).join(' ');
+      } catch { return fail(400, 'invalid', 'Posición no válida.'); }
+      const out: Partial<Record<ExplorerDb, ExplorerData>> = {};
+      const missing: ExplorerDb[] = [];
+      for (const db of ['masters', 'lichess'] as ExplorerDb[]) {
+        const hit = await kv.get<ExplorerData>(K.explorer(db, pos));
+        if (hit) out[db] = hit; else missing.push(db);
+      }
+      if (missing.length) {
+        if (!t || t.length > 200 || !/^[\w.-]+$/.test(t) || !lichess.explore) fail(401, 'lichess_token', 'Conecta con Lichess para ver qué se juega aquí.');
+        const got = await Promise.allSettled(missing.map((db) => lichess.explore!(db, `${pos} 0 1`, t)));
+        let status = 0;
+        for (const [i, r] of got.entries()) {
+          const db = missing[i];
+          if (r.status === 'fulfilled') { out[db] = r.value; await kv.set(K.explorer(db, pos), r.value, db === 'masters' ? 30 * 86400 : 7 * 86400); }
+          else status = Math.max(status, r.reason instanceof LichessError ? r.reason.status : 502);
+        }
+        if (!out.masters && !out.lichess) {
+          if (status === 401 || status === 403) fail(401, 'lichess_token', 'Conecta con Lichess para ver qué se juega aquí.');
+          if (status === 429) fail(429, 'explorer_busy', 'Lichess pide esperar un momento: vuelve a intentarlo en un minuto.');
+          fail(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
+        }
+      }
+      return { status: 200, body: { fen: pos, masters: out.masters ?? null, lichess: out.lichess ?? null } };
     }
 
     if (a === 'me' && !b && M === 'GET') {

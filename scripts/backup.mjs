@@ -22,7 +22,7 @@ const find = (names) => {
 };
 const URL_ = find(['KV_REST_API_URL', 'UPSTASH_REDIS_REST_URL']);
 const TOKEN = find(['KV_REST_API_TOKEN', 'UPSTASH_REDIS_REST_TOKEN']);
-const SKIP = /^tr:rl:/;   // rate limits: short-lived, not worth keeping
+const SKIP = /^tr:(rl|ex):/;   // rate limits and the explorer cache: short-lived, not worth keeping
 
 async function pipeline(commands) {
   if (!commands.length) return [];

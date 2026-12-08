@@ -35,10 +35,38 @@ const workerName = `maia-worker.${v}.js`;
 writeFileSync(`${out}/${workerName}`, worker.outputFiles[0].text);
 for (const f of readdirSync(out)) if (/^maia-worker\.[a-z0-9]+\.js$/.test(f) && f !== workerName) unlinkSync(`${out}/${f}`);
 
+// ---------- opening names (Lichess chess-openings, CC0): position -> name, loaded only by the line builder ----------
+const { Chess } = await import('chess.js');
+const openingKey = (c) => {
+  const [place, turn, castle, ep] = c.fen().split(' ');
+  const usable = ep !== '-' && c.moves({ verbose: true }).some((m) => m.flags.includes('e'));
+  return `${place} ${turn} ${castle} ${usable ? ep : '-'}`;
+};
+const openingRows = [];
+for (const f of ['a', 'b', 'c', 'd', 'e']) {
+  for (const row of readFileSync(`assets/openings/${f}.tsv`, 'utf8').split('\n').slice(1)) {
+    const [eco, name, pgn] = row.split('\t');
+    if (eco && name && pgn) openingRows.push({ eco, name, sans: pgn.replace(/\d+\.(\.\.)?/g, ' ').trim().split(/\s+/) });
+  }
+}
+openingRows.sort((x, y) => x.sans.length - y.sans.length);   // a position keeps its shortest (most common) name
+const openingNames = {};
+for (const o of openingRows) {
+  const c = new Chess();
+  try { for (const san of o.sans) c.move(san); } catch { continue; }
+  const k = openingKey(c);
+  if (!openingNames[k]) openingNames[k] = `${o.eco}|${o.name}`;
+}
+if (Object.keys(openingNames).length < 3000) throw new Error('opening names: too few positions');
+const openingsJson = JSON.stringify(openingNames);
+const openingsPath = `openings.${createHash('sha256').update(openingsJson).digest('hex').slice(0, 12)}.json`;
+for (const f of readdirSync(out)) if (/^openings\.[a-f0-9]+\.json$/.test(f) && f !== openingsPath) unlinkSync(`${out}/${f}`);
+writeFileSync(`${out}/${openingsPath}`, openingsJson);
+
 const js = await build({
   entryPoints: ['src/main.tsx'], bundle: true, write: false, minify: true, format: 'iife', target: 'es2020',
   jsx: 'automatic', jsxImportSource: 'preact', legalComments: 'none',
-  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`) },
+  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`), __OPENINGS__: JSON.stringify(`/${openingsPath}`) },
 });
 const code = js.outputFiles[0].text;
 const cssSrc = ['node_modules/chessground/assets/chessground.base.css', 'assets/pieces-centered.css', 'src/styles.css']

@@ -5,6 +5,26 @@ import { extname, join, normalize } from 'node:path';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
+import { Chess } from 'chess.js';
+import type { ExplorerData } from '../server/lichess';
+
+/** A made-up explorer for local checks (lichess.org is not reachable from every dev machine): steady, plausible numbers. */
+function fakeExplore(db: 'masters' | 'lichess', fen: string): ExplorerData {
+  const c = new Chess(fen);
+  const legal = c.moves({ verbose: true });
+  let h = 0;
+  for (const ch of fen + db) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const ranked = legal.map((m) => ({ m, k: ((h ^ (m.from.charCodeAt(1) * 7919 + m.to.charCodeAt(0) * 104729)) >>> 0) % 1000 })).sort((x, y) => x.k - y.k).slice(0, 7);
+  const ply = c.history().length + Number(fen.split(' ')[5] ?? 1) * 2;
+  const base = Math.max(0, Math.round((db === 'masters' ? 40000 : 900000) / 2 ** Math.max(0, ply - 2)));
+  const moves = ranked.map(({ m }, i) => {
+    const n = Math.round(base / 2 ** i);
+    const w = Math.round(n * (0.33 + ((h >> i) % 10) / 100)), d = Math.round(n * (db === 'masters' ? 0.4 : 0.1));
+    return { uci: m.from + m.to + (m.promotion ?? ''), san: m.san, white: w, draws: d, black: Math.max(0, n - w - d) };
+  }).filter((m) => m.white + m.draws + m.black > 0);
+  const sum = (k: 'white' | 'draws' | 'black') => moves.reduce((s, m) => s + m[k], 0);
+  return { white: sum('white'), draws: sum('draws'), black: sum('black'), moves, opening: null };
+}
 
 const port = Number(process.env.PORT ?? 8790);
 const master = process.env.TRAYNSKO_MASTER_HASH ?? hashSecret(process.env.DEV_MASTER ?? 'maestro-dev', 1 << 12);
@@ -12,7 +32,15 @@ const kv = memoryKV();
 // DEV_FAKE_LICHESS=1 skips lichess.org: the "code" returned to the app is taken as the username.
 const fakeLichess = process.env.DEV_FAKE_LICHESS === '1'
   ? {
-      identify: async (code: string) => ({ id: code.toLowerCase(), username: code }),
+      identify: async (code: string) => ({ id: code.toLowerCase(), username: code, token: `lip_fake_${code.toLowerCase()}`, expiresAt: new Date(Date.now() + 365 * 864e5).toISOString() }),
+      revoke: async () => {},
+      // DEV_FAKE_EXPLORER=busy answers 429, =token answers 401
+      explore: async (db: 'masters' | 'lichess', fen: string, token: string) => {
+        const mode = process.env.DEV_FAKE_EXPLORER;
+        if (mode === 'busy') throw Object.assign(new (await import('../server/lichess')).LichessError('busy', 429));
+        if (mode === 'token' || !token.startsWith('lip_fake_')) throw new (await import('../server/lichess')).LichessError('token', 401);
+        return fakeExplore(db, fen);
+      },
       // every username exists, except those starting with «nadie»
       user: async (name: string) => (name.toLowerCase().startsWith('nadie') ? null : { id: name.toLowerCase(), username: name }),
     }

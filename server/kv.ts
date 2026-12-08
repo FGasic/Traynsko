@@ -7,7 +7,8 @@
 export interface KV {
   get<T>(key: string): Promise<T | null>;
   mget<T>(keys: string[]): Promise<(T | null)[]>;
-  set(key: string, value: unknown): Promise<void>;
+  /** ttlSec: the key expires after that many seconds (caches) */
+  set(key: string, value: unknown, ttlSec?: number): Promise<void>;
   del(...keys: string[]): Promise<void>;
   zadd(key: string, score: number, member: string): Promise<void>;
   zrevrange(key: string, start: number, stop: number): Promise<string[]>;
@@ -41,7 +42,7 @@ export function memoryKV(): KV {
   return {
     async get<T>(k: string) { alive(k); return data.has(k) ? clone(data.get(k) as T) : null; },
     async mget<T>(keys: string[]) { return keys.map((k) => { alive(k); return data.has(k) ? clone(data.get(k) as T) : null; }); },
-    async set(k, v) { data.set(k, clone(v)); },
+    async set(k, v, ttlSec) { data.set(k, clone(v)); if (ttlSec) ttl.set(k, Date.now() + ttlSec * 1000); else ttl.delete(k); },
     async del(...keys) { keys.forEach((k) => { data.delete(k); zsets.delete(k); sets.delete(k); hashes.delete(k); }); },
     async zadd(k, score, m) { if (!zsets.has(k)) zsets.set(k, new Map()); zsets.get(k)!.set(m, score); },
     async zrevrange(k, start, stop) {
@@ -83,7 +84,7 @@ export async function redisKV(): Promise<KV> {
   return {
     async get<T>(k: string) { return ((await r.get<T>(k)) ?? null) as T | null; },
     async mget<T>(keys: string[]) { if (!keys.length) return []; return (await r.mget<T[]>(...keys)).map((v) => (v ?? null) as T | null); },
-    async set(k, v) { await r.set(k, v); },
+    async set(k, v, ttlSec) { if (ttlSec) await r.set(k, v, { ex: ttlSec }); else await r.set(k, v); },
     async del(...keys) { if (keys.length) await r.del(...keys); },
     async zadd(k, score, m) { await r.zadd(k, { score, member: m }); },
     async zrevrange(k, start, stop) { return (await r.zrange<string[]>(k, start, stop, { rev: true })).map(String); },

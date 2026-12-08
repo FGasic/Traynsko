@@ -15,6 +15,7 @@ import { lineSub, lineTitle } from '../lib/picks';
 import { Board } from './Board';
 import { Emblem } from './Emblem';
 import { Icon, PieceDot, Segmented } from './parts';
+import { MoveGuide } from './MoveGuide';
 
 export type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
 /** A chapter as it should be saved (`id` starting with 'new' for a new one). */
@@ -537,6 +538,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   }, [moves]);
   const here = known.get(posKey(chess));
   const hereMoves = here ? [...here.entries()] : [];
+  const covered = useMemo(() => new Map(hereMoves.map(([u, x]) => [u, x.titles.length])), [here]);
 
   // the saved line this one shares most moves with: its name is the suggestion
   const suggestion = useMemo(() => {
@@ -655,18 +657,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
               </button>
             ))}
           </p>
-          {hereMoves.length > 0 && (
-            <div class="builder-known">
-              <span class="field-label">{chess.turn() === color ? 'Tu repertorio juega aquí' : 'Respuestas que ya tienes'}</span>
-              <span class="known-moves">
-                {hereMoves.map(([u, x]) => (
-                  <button type="button" class={`known-move ${chess.turn() === color ? 'own' : ''}`} title={x.titles.slice(0, 4).join('\n')} onClick={() => play(u.slice(0, 2), u.slice(2, 4))}>
-                    {moveLabel(chess.moveNumber(), chess.turn(), x.san)}<small>{x.titles.length}</small>
-                  </button>
-                ))}
-              </span>
-            </div>
-          )}
+          <MoveGuide fen={chess.fen()} after={plies.length ? plies[plies.length - 1].label : undefined} color={color} covered={covered} onPlay={(u) => play(u.slice(0, 2), u.slice(2, 4))} />
           <p class={`builder-status ${status.cls}`} role="status">{status.text}</p>
           <label class="field-label" for="bl-name">Nombre</label>
           <input id="bl-name" class="input small" value={name ?? suggestion.white} maxLength={120} onInput={(e) => setName((e.target as HTMLInputElement).value)} />

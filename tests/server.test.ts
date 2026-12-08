@@ -155,7 +155,19 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
   check(who.username === 'FrancoGasic', 'lichess client identifies');
   const form = new URLSearchParams(sent[0].body);
   check(form.get('grant_type') === 'authorization_code' && form.get('code_verifier') === VERIFIER && form.get('client_id') === 'traynsko' && form.get('redirect_uri') === 'https://t.app/', 'token request form');
-  check(sent[1].auth === 'Bearer lio_abc' && sent[2].method === 'DELETE', 'account read then token revoked');
+  check(sent[1].auth === 'Bearer lio_abc' && sent.length === 2 && who.token === 'lio_abc', 'account read; the token goes back to the device (for the opening explorer)');
+  // an account Lichess won't show: the token is revoked at once
+  sent.length = 0;
+  const refusing = (async (url: string, init: any = {}) => {
+    sent.push({ url, method: init.method ?? 'GET', auth: init.headers?.Authorization });
+    const json = (status: number, b: unknown) => ({ ok: status < 400, status, json: async () => b });
+    if (url.endsWith('/api/token') && init.method === 'POST') return json(200, { access_token: 'lio_def' });
+    if (url.endsWith('/api/account')) return json(500, {});
+    return json(204, {});
+  }) as any;
+  let failed = false;
+  try { await lichessClient('https://lichess.test', refusing).identify('code2', VERIFIER, 'https://t.app/'); } catch { failed = true; }
+  check(failed && sent[2]?.method === 'DELETE' && sent[2].auth === 'Bearer lio_def', 'no account read: token revoked');
 
   /* ---------- access per person ---------- */
   {

@@ -191,7 +191,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         <div class="empty atlas-gate">
           <MedalBadge state="hidden" color="w" size={48} />
           <h2>Los emblemas necesitan una cuenta</h2>
-          <p>Entra con tu cuenta de Lichess para guardar tus emblemas y verlos en cualquier dispositivo. Traynsko solo recibe tu nombre de usuario.</p>
+          <p>Entra con tu cuenta de Lichess para guardar tus emblemas y verlos en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta.</p>
           <button type="button" class="btn primary" onClick={onLogin} disabled={signingIn}><Icon name="login" size={18} />{signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button>
         </div>
       )}
