@@ -1,4 +1,4 @@
-import type { AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, PublicWorld, RepMeta, Repertoire } from '../../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
@@ -58,14 +58,27 @@ export const api = {
   /** Enter with only the key: every active repertoire it opens. */
   enterWithKey: (password: string, name?: string) => call<{ entries: { token: string; world: PublicWorld }[] }>('POST', 'enter', { password, name }).then((r) => r.entries),
   session: (t: string) => call<{ role: string; world?: PublicWorld }>('GET', 'session', undefined, t),
-  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[] }>('GET', 'content', undefined, t),
+  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit }>('GET', 'content', undefined, t),
   saveGame: (t: string, player: string, game: NewGame) => call<{ game: GameSummary }>('POST', 'games', { player, game }, t).then((r) => r.game),
   myGames: (t: string, player: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ player }), undefined, t).then((r) => r.games),
   game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
   deleteMyGame: (t: string, id: string, player: string) => call('DELETE', 'games/' + id + q({ player }), undefined, t),
 
-  lichessLogin: (code: string, verifier: string, redirectUri: string) => call<{ token: string; user: UserInfo }>('POST', 'auth/lichess', { code, verifier, redirectUri }),
-  me: () => call<{ user: UserInfo; medals: number; hideRank: boolean }>('GET', 'me'),
+  lichessLogin: (code: string, verifier: string, redirectUri: string) => call<{ token: string; user: UserInfo; status: AccountStatus }>('POST', 'auth/lichess', { code, verifier, redirectUri }),
+  me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
+  /** Ask the master for access (a new account), with an optional message. */
+  requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
+
+  /** The account's own repertoires. */
+  mine: {
+    list: () => call<{ worlds: OwnWorld[]; limit: number }>('GET', 'mine'),
+    create: (name: string, color: 'w' | 'b') => call<{ world: OwnWorld }>('POST', 'mine', { name, color }).then((r) => r.world),
+    rename: (id: string, name: string) => call<{ world: OwnWorld }>('PATCH', 'mine/' + id, { name }).then((r) => r.world),
+    remove: (id: string) => call('DELETE', 'mine/' + id),
+    /** One chapter as it should be (`rep` = 'new' for the first one). Refused with `stale` if `ver` is not the latest. */
+    saveChapter: (id: string, rep: string, ver: number, lines: Line[]) => call<{ rep: RepMeta; ver: number }>('PUT', `mine/${id}/reps/${rep}`, { ver, lines }),
+    enter: (id: string) => call<{ token: string; world: PublicWorld }>('POST', 'enter', { world: id }),
+  },
   /** Leave the account out of every Top 3 (or back in). */
   setHideRank: (hideRank: boolean) => call<{ hideRank: boolean }>('PATCH', 'me', { hideRank }),
   deleteAccount: () => call<{ ok: true; games: number }>('DELETE', 'me'),
@@ -99,6 +112,10 @@ export const api = {
     addRep: (t: string, world: string, rep: { name: string; color: 'w' | 'b'; lines: Line[] }) => call<{ rep: RepMeta }>('POST', `admin/worlds/${world}/reps`, rep, t).then((r) => r.rep),
     updateRep: (t: string, world: string, rep: string, patch: { name?: string; color?: 'w' | 'b' }) => call('PATCH', `admin/worlds/${world}/reps/${rep}`, patch, t),
     deleteRep: (t: string, world: string, rep: string) => call('DELETE', `admin/worlds/${world}/reps/${rep}`, undefined, t),
+    accounts: (t: string) => call<{ accounts: AccountInfo[] }>('GET', 'admin/accounts', undefined, t).then((r) => r.accounts),
+    updateAccount: (t: string, id: string, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }) => call('PATCH', 'admin/accounts/' + id, patch, t),
+    setOwner: (t: string, world: string, owner: string | null) => call('POST', `admin/worlds/${world}/owner`, { owner }, t),
+    restore: (t: string, world: string) => call('POST', `admin/worlds/${world}/restore`, {}, t),
     games: (t: string, world: string, player?: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ world, player }), undefined, t).then((r) => r.games),
     game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
     deleteGame: (t: string, id: string) => call('DELETE', 'games/' + id, undefined, t),

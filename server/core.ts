@@ -1,6 +1,7 @@
 import type { KV } from './kv';
 import { decrypt, deriveKeys, encrypt, newId, normPassword, readToken, sameText, signToken, verifySecret } from './crypto';
-import type { AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, PlayerStats, PublicWorld, RepMeta } from '../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta } from '../shared/types';
+import { OWN, lineText, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { lichessClient, type LichessClient } from './lichess';
@@ -38,6 +39,14 @@ interface WorldDoc {
   accountOnly?: boolean;
   createdAt: string;
   reps: RepMeta[];
+  /** Lichess id of the person it belongs to: they can edit it (and enter without a key when it has none) */
+  owner?: string;
+  /** colour for its first chapter (repertoires built by their owner) */
+  color?: 'w' | 'b';
+  /** deleted by its owner: hidden from everyone but the master, purged after OWN.keepDeletedDays */
+  deletedAt?: string;
+  /** bumps on every change of lines: an edit based on an older version is refused */
+  ver?: number;
 }
 interface WorldStats { players: Record<string, PlayerStats> }
 type NeteroDoc = Omit<NeteroState, 'tops'>;
@@ -51,6 +60,11 @@ interface UserDoc {
   lastSeen: string;
   claims: string[];  // "worldId|guestKey" names whose old games were moved to this account
   hideRank?: boolean; // left out of every Top 3
+  /** missing: approved (accounts from before approvals) */
+  status?: AccountStatus;
+  request?: { message: string; at: string };
+  /** repertoires this account may own, when the master changed it */
+  repLimit?: number;
 }
 
 /** World session: `m` who entered (player key), `n` the guest name, `adm` issued to the master (never tracked or blocked). */
@@ -86,6 +100,12 @@ const K = {
   /** grandmasters beaten or held in the Campaign, per account */
   rivals: (userId: string) => `tr:nc:${userId}`,
   rl: (scope: string, ip: string) => `tr:rl:${scope}:${ip}`,
+  /** every account that ever signed in (since approvals) */
+  users: 'tr:users',
+  /** accounts waiting for the master's approval */
+  requests: 'tr:req',
+  /** the repertoires an account owns */
+  owned: (userId: string) => `tr:uw:${userId}`,
 };
 
 const EMBLEMS: Emblem[] = ['knight', 'rook', 'bishop', 'queen', 'king', 'pawn'];
@@ -107,6 +127,18 @@ const str = (v: unknown, max: number, field: string, required = true): string =>
 };
 
 const listed = (w: WorldDoc) => w.listed !== false;
+const statusOf = (u: Pick<UserDoc, 'status'>): AccountStatus => u.status ?? 'approved';
+const STATUS_TEXT: Record<Exclude<AccountStatus, 'approved'>, string> = {
+  new: 'Envía tu solicitud de acceso para entrar a Traynsko.',
+  pending: 'Tu solicitud está pendiente. Podrás entrar en cuanto el maestro la apruebe.',
+  rejected: 'Tu solicitud de acceso no fue aprobada.',
+  suspended: 'Tu acceso está suspendido. Habla con tu entrenador.',
+};
+const refuseStatus = (s: AccountStatus): never => fail(403, 'account_' + s, STATUS_TEXT[s as Exclude<AccountStatus, 'approved'>]);
+const repLimitOf = (u: Pick<UserDoc, 'repLimit'>) => u.repLimit ?? OWN.repertoires;
+const LINE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const OWN_EMBLEMS: Emblem[] = ['knight', 'bishop', 'rook', 'queen', 'king', 'pawn'];
+const OWN_HUES = [212, 0, 150, 270, 30, 190, 330, 95];
 const BLOCKED = 'Tu acceso a este repertorio está suspendido. Habla con tu entrenador.';
 const NEEDS_ACCOUNT = 'Este repertorio se abre con tu cuenta de Lichess: entra con Lichess y vuelve a escribir la clave.';
 
@@ -152,7 +184,8 @@ function validRedirect(v: unknown): string {
   return s;
 }
 
-export function createApp(getKV: () => Promise<KV>, masterHash: string | undefined, opts: { lichess?: LichessClient } = {}) {
+/** `autoApprove`: new accounts start approved (local development and automated checks only; never in production). */
+export function createApp(getKV: () => Promise<KV>, masterHash: string | undefined, opts: { lichess?: LichessClient; autoApprove?: boolean } = {}) {
   const keys = masterHash ? deriveKeys(masterHash) : null;
   const lichess = opts.lichess ?? lichessClient();
 
@@ -201,8 +234,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     if (!w || !w.active) fail(401, 'world_closed', 'Este repertorio ya no está disponible.');
     if (w!.pwv !== ws.v) fail(401, 'password_changed', 'La clave de este repertorio cambió. Escribe la nueva para seguir.');
     if (ws.adm) return { role: 'world', world: w!, session: ws, member: null, account: null };
+    if (w!.deletedAt) fail(401, 'world_closed', 'Este repertorio ya no está disponible.');
     // who is this: the account if signed in, else whoever entered with this token, else the name typed on the device
     const account = accountIdOf(req);
+    if (account) {
+      const u = await kv.get<UserDoc>(K.user(account));
+      if (u && statusOf(u) !== 'approved') refuseStatus(statusOf(u));
+    }
+    // a repertoire without a key is its owner's alone
+    if (!w!.pw && w!.owner !== account) fail(403, 'not_owner', 'Este repertorio es privado.');
     if (w!.accountOnly && !account) fail(401, 'account_required', NEEDS_ACCOUNT);
     const member = account ? accountKey(account) : ws.m ?? guestKeyOrNull(headerName(req.player));
     if (member && (await memberOf(kv, w!.id, member))?.blocked) fail(403, 'access_blocked', BLOCKED);
@@ -215,9 +255,9 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
   }
 
   /** The Lichess account behind the X-Traynsko-User header (verified: signed by us, user still exists). */
-  async function userOf(kv: KV, req: Req, required: true): Promise<UserDoc>;
-  async function userOf(kv: KV, req: Req, required: false): Promise<UserDoc | null>;
-  async function userOf(kv: KV, req: Req, required: boolean): Promise<UserDoc | null> {
+  async function userOf(kv: KV, req: Req, required: true, anyStatus?: boolean): Promise<UserDoc>;
+  async function userOf(kv: KV, req: Req, required: false, anyStatus?: boolean): Promise<UserDoc | null>;
+  async function userOf(kv: KV, req: Req, required: boolean, anyStatus = false): Promise<UserDoc | null> {
     if (!keys) fail(503, 'not_configured', 'Falta configurar la clave maestra en el servidor.');
     const raw = (req.user ?? '').trim();
     if (!raw) { if (required) fail(401, 'no_account', 'Entra con tu cuenta de Lichess.'); return null; }
@@ -225,7 +265,56 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     if (!s || s.k !== 'u' || s.exp < Date.now()) fail(401, 'account_expired', 'Tu sesión de Lichess caducó. Entra de nuevo.');
     const u = await kv.get<UserDoc>(K.user(s!.u));
     if (!u || u.v !== s!.v) fail(401, 'account_expired', 'Tu sesión de Lichess caducó. Entra de nuevo.');
+    if (!anyStatus && statusOf(u!) !== 'approved') refuseStatus(statusOf(u!));
     return u!;
+  }
+
+  /** One of the account's own repertoires (deleted ones no longer count). */
+  async function ownWorld(kv: KV, u: UserDoc, id: string): Promise<WorldDoc> {
+    const w = await kv.get<WorldDoc>(K.world(id));
+    if (!w || w.owner !== u.id || w.deletedAt) fail(404, 'world_not_found', 'Ese repertorio ya no existe.');
+    return w!;
+  }
+
+  async function ownedWorlds(kv: KV, userId: string): Promise<WorldDoc[]> {
+    const ids = await kv.smembers(K.owned(userId));
+    const docs = await kv.mget<WorldDoc>(ids.map(K.world));
+    return (docs.filter((w) => !!w && w.owner === userId && !w.deletedAt) as WorldDoc[]).sort((x, y) => x.createdAt.localeCompare(y.createdAt));
+  }
+
+  const ownView = (w: WorldDoc): OwnWorld => ({ ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w' });
+
+  /** Lines a repertoire may hold now: 50, or what it has if the master gave it with more. */
+  const lineLimit = (w: WorldDoc) => Math.max(OWN.lines, w.reps.reduce((n, r) => n + r.lineCount, 0));
+
+  /** Lines sent by an owner: shape only (moves are checked by `problems`). */
+  function cleanLines(raw: unknown): Line[] {
+    if (!Array.isArray(raw)) fail(400, 'invalid', 'Líneas no válidas.');
+    if ((raw as unknown[]).length > 3000) fail(400, 'invalid', 'Demasiadas líneas.');
+    const ids = new Set<string>();
+    return (raw as any[]).map((l, i) => {
+      const id = str(l?.id, 40, 'id');
+      if (!LINE_ID.test(id) || ids.has(id)) fail(400, 'invalid', `La línea ${i + 1} tiene un identificador no válido.`);
+      ids.add(id);
+      const uci = str(l?.uci, 4000, `la línea ${i + 1}`);
+      if (!UCI_LINE.test(uci)) fail(400, 'invalid', `La línea ${i + 1} tiene jugadas no válidas.`);
+      const line: Line = { id, event: str(l?.event, 200, 'Event', false), white: str(l?.white, 200, 'el nombre', false), black: str(l?.black, 200, 'Black', false), uci };
+      if (l?.fen) line.fen = str(l.fen, 100, 'FEN');
+      return line;
+    });
+  }
+
+  /** Delete a repertoire and everything in it for good. */
+  async function purgeWorld(kv: KV, w: WorldDoc) {
+    const gameIds = await kv.zrevrange(K.worldGames(w.id), 0, -1);
+    // each account's Netero data in this repertoire (accounts that entered are members)
+    const accounts = Object.keys(await kv.hgetall<Member>(K.members(w.id))).filter((id) => id.startsWith(ACCOUNT_PREFIX));
+    if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
+    await kv.del(K.neteroTop(w.id));
+    await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id));
+    if (w.owner) await kv.srem(K.owned(w.owner), w.id);
+    const ids = (await kv.get<string[]>(K.worlds)) ?? [];
+    await kv.set(K.worlds, ids.filter((x) => x !== w.id));
   }
 
   const info = (u: UserDoc): UserInfo => ({ id: u.id, name: u.name });
@@ -352,12 +441,25 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
 
     /* ---------- public ---------- */
     if (a === 'worlds' && !b && M === 'GET') {
-      const worlds = (await allWorlds(kv)).filter((w) => w.active && listed(w)).map(toPublic);
+      const worlds = (await allWorlds(kv)).filter((w) => w.active && listed(w) && !w.deletedAt).map(toPublic);
       return { status: 200, body: { worlds } };
     }
 
     if (a === 'enter' && M === 'POST') {
       if (!keys) fail(503, 'not_configured', 'Falta configurar la clave maestra en el servidor.');
+      // one of the account's own repertoires: no key
+      const noKey = req.body?.password === undefined || req.body?.password === null || req.body?.password === '';
+      if (req.body?.world && noKey) {
+        await limit(kv, 'enter-own', req.ip, 120, 600);
+        const u = await userOf(kv, req, true);
+        const w = await loadWorld(kv, str(req.body.world, 40, 'repertorio'));
+        if (!w.active || w.deletedAt) fail(404, 'world_not_found', 'Ese repertorio no está disponible.');
+        if (w.owner !== u.id) fail(403, 'not_owner', 'Para entrar a este repertorio necesitas su clave.');
+        const ak = accountKey(u.id);
+        await touchMember(kv, w.id, ak, 'account', u.name);
+        const tok = { k: 'w' as const, w: w.id, v: w.pwv, iat: Date.now(), m: ak };
+        return { status: 200, body: { token: signToken(tok, keys!.sign), world: toPublic(w) } };
+      }
       await limit(kv, 'enter', req.ip, 20, 600);
       const opens = (w: WorldDoc, given: string) => { const real = decrypt(w.pw, keys!.enc); return real !== null && sameText(given, normPassword(real)); };
       // who is entering: a Lichess account, or a guest by the name they typed
@@ -378,7 +480,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (req.body?.world === undefined || req.body?.world === null || req.body?.world === '') {
         // Only the key: it says which repertoire(s) it opens, so the cover never has to list them all.
         const given = normPassword(str(req.body?.password, 200, 'la clave'));
-        const matches = (await allWorlds(kv)).filter((w) => w.active && opens(w, given));
+        const matches = (await allWorlds(kv)).filter((w) => w.active && !w.deletedAt && opens(w, given));
         if (!matches.length) fail(401, 'wrong_password', 'Esa clave no abre ningún repertorio.');
         const why = await Promise.all(matches.map(refusal));
         const allowed = matches.filter((_, i) => !why[i]);
@@ -386,7 +488,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         return { status: 200, body: { entries: await Promise.all(allowed.map(entry)) } };
       }
       const w = await loadWorld(kv, str(req.body?.world, 40, 'repertorio'));
-      if (!w.active) fail(404, 'world_not_found', 'Ese repertorio no está disponible.');
+      if (!w.active || w.deletedAt) fail(404, 'world_not_found', 'Ese repertorio no está disponible.');
       const given = normPassword(str(req.body?.password, 200, 'la clave'));
       if (!opens(w, given)) fail(401, 'wrong_password', 'Clave incorrecta.');
       const why = await refusal(w);
@@ -417,18 +519,34 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (!LICHESS_ID.test(who.id)) fail(502, 'lichess_failed', 'Lichess devolvió una cuenta no válida.');
       const now = new Date().toISOString();
       const prev = await kv.get<UserDoc>(K.user(who.id));
+      // a new account waits for the master's approval; accounts from before approvals are approved
       const u: UserDoc = prev
         ? { ...prev, name: who.username.slice(0, 40), lastSeen: now }
-        : { id: who.id, name: who.username.slice(0, 40), v: 1, createdAt: now, lastSeen: now, claims: [] };
+        : { id: who.id, name: who.username.slice(0, 40), v: 1, createdAt: now, lastSeen: now, claims: [], status: opts.autoApprove ? 'approved' : 'new' };
       await kv.set(K.user(u.id), u);
+      await kv.sadd(K.users, u.id);
       const token = signToken({ k: 'u', u: u.id, v: u.v, iat: Date.now(), exp: Date.now() + USER_TTL }, keys!.sign);
-      return { status: 200, body: { token, user: info(u) } };
+      return { status: 200, body: { token, user: info(u), status: statusOf(u) } };
     }
 
     if (a === 'me' && !b && M === 'GET') {
-      const u = await userOf(kv, req, true);
-      const medals = (await kv.get<Record<string, Medal>>(K.medals(u.id))) ?? {};
-      return { status: 200, body: { user: info(u), medals: Object.keys(medals).length, hideRank: !!u.hideRank } };
+      const u = await userOf(kv, req, true, true);
+      const status = statusOf(u);
+      const medals = status === 'approved' ? (await kv.get<Record<string, Medal>>(K.medals(u.id))) ?? {} : {};
+      return { status: 200, body: { user: info(u), medals: Object.keys(medals).length, hideRank: !!u.hideRank, status, request: u.request ?? null, repLimit: repLimitOf(u) } };
+    }
+
+    /* ---------- asking the master for access ---------- */
+    if (a === 'me' && b === 'request' && M === 'POST') {
+      const u = await userOf(kv, req, true, true);
+      const status = statusOf(u);
+      if (status === 'approved') return { status: 200, body: { status } };
+      if (status === 'rejected' || status === 'suspended') refuseStatus(status);
+      await limit(kv, 'request', req.ip, 20, 3600);
+      const message = str(req.body?.message, OWN.message, 'el mensaje', false);
+      await kv.set(K.user(u.id), { ...u, status: 'pending', request: { message, at: new Date().toISOString() } });
+      await kv.sadd(K.requests, u.id);
+      return { status: 200, body: { status: 'pending' } };
     }
 
     if (a === 'me' && !b && M === 'PATCH') {
@@ -439,7 +557,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     }
 
     if (a === 'me' && !b && M === 'DELETE') {
-      const u = await userOf(kv, req, true);
+      const u = await userOf(kv, req, true, true);
+      // the repertoires it owned go back to the master: nothing built there is lost
+      for (const id of await kv.smembers(K.owned(u.id))) {
+        const w = await kv.get<WorldDoc>(K.world(id));
+        if (w && w.owner === u.id) { delete w.owner; await kv.set(K.world(w.id), w); }
+      }
+      await kv.del(K.owned(u.id));
+      await kv.srem(K.users, u.id);
+      await kv.srem(K.requests, u.id);
       const ids = await kv.smembers(K.userGames(u.id));
       const games = (await kv.mget<GameRecord>(ids.map(K.game))).filter(Boolean) as GameRecord[];
       for (const g of games) await deleteGame(kv, g);
@@ -464,7 +590,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     }
 
     if (a === 'me' && b === 'logout-all' && M === 'POST') {
-      const u = await userOf(kv, req, true);
+      const u = await userOf(kv, req, true, true);
       await kv.set(K.user(u.id), { ...u, v: u.v + 1 });
       return { status: 200, body: { ok: true } };
     }
@@ -655,7 +781,10 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
       const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
       const reps = w.reps.map((r, i) => ({ ...r, lines: docs[i]?.lines ?? [] }));
-      return { status: 200, body: { world: toPublic(w), reps } };
+      const own: OwnEdit | undefined = !wa.session.adm && wa.account && w.owner === wa.account
+        ? { ver: w.ver ?? 0, color: w.color ?? w.reps[0]?.color ?? 'w', limit: lineLimit(w) }
+        : undefined;
+      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}) } };
     }
 
     if (a === 'games' && !b && M === 'POST') {
@@ -705,18 +834,105 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { ok: true } };
     }
 
+    /* ---------- the account's own repertoires ---------- */
+    if (a === 'mine') {
+      const u = await userOf(kv, req, true);
+      if (!b && M === 'GET') {
+        const worlds = (await ownedWorlds(kv, u.id)).map(ownView);
+        return { status: 200, body: { worlds, limit: repLimitOf(u) } };
+      }
+      if (!b && M === 'POST') {
+        await limit(kv, 'mine-new', req.ip, 30, 3600);
+        const mine = await ownedWorlds(kv, u.id);
+        if (mine.length >= repLimitOf(u)) fail(400, 'too_many_repertoires', `Ya tienes ${mine.length} ${mine.length === 1 ? 'repertorio' : 'repertorios'}: es el máximo.`);
+        const name = str(req.body?.name, OWN.name, 'el nombre');
+        const color = req.body?.color === 'w' || req.body?.color === 'b' ? req.body.color as 'w' | 'b' : fail(400, 'invalid', 'Elige con qué color juegas.');
+        const n = mine.length;
+        const w: WorldDoc = {
+          id: newId(), name, subtitle: '', emblem: OWN_EMBLEMS[n % OWN_EMBLEMS.length], hue: OWN_HUES[n % OWN_HUES.length],
+          pw: '', pwv: 1, active: true, listed: false, accountOnly: true, createdAt: new Date().toISOString(), reps: [],
+          owner: u.id, color: color as 'w' | 'b', ver: 0,
+        };
+        await kv.set(K.world(w.id), w);
+        const ids = (await kv.get<string[]>(K.worlds)) ?? [];
+        await kv.set(K.worlds, [...ids, w.id]);
+        await kv.sadd(K.owned(u.id), w.id);
+        return { status: 200, body: { world: ownView(w) } };
+      }
+      if (b && !c && M === 'PATCH') {
+        const w = await ownWorld(kv, u, b);
+        if (req.body?.name !== undefined) w.name = str(req.body.name, OWN.name, 'el nombre');
+        await kv.set(K.world(w.id), w);
+        return { status: 200, body: { world: ownView(w) } };
+      }
+      if (b && !c && M === 'DELETE') {
+        // kept for the master to restore for a while; gone from the owner's list at once
+        const w = await ownWorld(kv, u, b);
+        w.deletedAt = new Date().toISOString();
+        await kv.set(K.world(w.id), w);
+        await kv.srem(K.owned(u.id), w.id);
+        return { status: 200, body: { ok: true } };
+      }
+      if (b && c === 'reps' && d && !parts[4] && M === 'PUT') {
+        // the whole chapter as it should be: lines added, renamed, trimmed or deleted
+        await limit(kv, 'mine-save', req.ip, 600, 3600);
+        const w = await ownWorld(kv, u, b);
+        if (typeof req.body?.ver !== 'number') fail(400, 'invalid', 'Falta la versión del repertorio.');
+        if (req.body.ver !== (w.ver ?? 0)) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
+        const lines = cleanLines(req.body?.lines);
+        let rep: RepMeta;
+        if (d === 'new') {
+          if (w.reps.length) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
+          if (!lines.length) fail(400, 'invalid', 'El capítulo no tiene líneas.');
+          rep = { id: newId(), name: str(req.body?.name ?? 'Principal', 80, 'el nombre del capítulo'), color: w.color ?? 'w', lineCount: 0 };
+        } else {
+          const found = w.reps.find((r) => r.id === d);
+          if (!found) fail(404, 'rep_not_found', 'Ese capítulo ya no existe.');
+          rep = found!;
+        }
+        const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
+        const before: Entry[] = w.reps.flatMap((r, i) => (docs[i]?.lines ?? []).map((l) => ({ id: `${r.id}:${l.id}`, line: l, color: r.color })));
+        const mine = (e: Entry) => e.id.startsWith(rep.id + ':');
+        const after: Entry[] = [...before.filter((e) => !mine(e)), ...lines.map((l) => ({ id: `${rep.id}:${l.id}`, line: l, color: rep.color }))];
+        if (after.length > OWN.lines && after.length > before.length) fail(400, 'too_many_lines', `Un repertorio tiene como máximo ${OWN.lines} líneas.`);
+        // only new or changed lines are checked: problems already there never block an edit
+        const old = new Map(before.filter(mine).map((e) => [e.id, e.line]));
+        const changed = new Set(after.filter(mine).filter((e) => { const o = old.get(e.id); return !o || lineText(o) !== lineText(e.line); }).map((e) => e.id));
+        const issues = changed.size ? problems(after).filter((p) => p.ids.some((id) => changed.has(id))) : [];
+        if (issues.length) fail(400, 'invalid_lines', issues[0].message);
+        if (d === 'new') w.reps.push(rep);
+        rep.lineCount = lines.length;
+        await kv.set(K.rep(rep.id), { lines });
+        w.ver = (w.ver ?? 0) + 1;
+        await kv.set(K.world(w.id), w);
+        return { status: 200, body: { rep, ver: w.ver } };
+      }
+      fail(404, 'not_found', 'Ruta desconocida.');
+    }
+
     /* ---------- admin ---------- */
     if (a === 'admin') {
       await requireAdmin(kv, req);
 
       if (b === 'overview' && M === 'GET') {
-        const docs = await allWorlds(kv);
+        let docs = await allWorlds(kv);
+        // deleted repertoires are kept for a while, then purged here
+        const cutoff = new Date(Date.now() - OWN.keepDeletedDays * 864e5).toISOString();
+        for (const w of docs.filter((x) => x.deletedAt && x.deletedAt < cutoff)) await purgeWorld(kv, w);
+        docs = docs.filter((x) => !(x.deletedAt && x.deletedAt < cutoff));
+        const ownerIds = [...new Set(docs.map((w) => w.owner).filter(Boolean))] as string[];
+        const owners = new Map(ownerIds.map((id, i) => [id, i]));
+        const ownerDocs = await kv.mget<UserDoc>(ownerIds.map(K.user));
         const stats = await kv.mget<WorldStats>(docs.map((w) => K.stats(w.id)));
         const counts = await Promise.all(docs.map((w) => kv.zcard(K.worldGames(w.id))));
         const members = await Promise.all(docs.map((w) => kv.hgetall<Member>(K.members(w.id))));
         const worlds: AdminWorld[] = docs.map((w, i) => ({
           ...toPublic(w),
           password: decrypt(w.pw, keys!.enc) ?? '',
+          owner: w.owner ?? null,
+          ownerName: w.owner ? ownerDocs[owners.get(w.owner)!]?.name ?? w.owner : null,
+          keyless: !w.pw,
+          deletedAt: w.deletedAt ?? null,
           active: w.active,
           listed: listed(w),
           accountOnly: !!w.accountOnly,
@@ -773,16 +989,80 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
 
       if (b === 'worlds' && c && !d && M === 'DELETE') {
-        const w = await loadWorld(kv, c);
-        const gameIds = await kv.zrevrange(K.worldGames(w.id), 0, -1);
-        // each account's Netero data in this repertoire (accounts that entered are members)
-        const accounts = Object.keys(await kv.hgetall<Member>(K.members(w.id))).filter((id) => id.startsWith(ACCOUNT_PREFIX));
-        if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
-        await kv.del(K.neteroTop(w.id));
-        await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id));
-        const ids = (await kv.get<string[]>(K.worlds)) ?? [];
-        await kv.set(K.worlds, ids.filter((x) => x !== w.id));
+        await purgeWorld(kv, await loadWorld(kv, c));
         return { status: 200, body: { ok: true } };
+      }
+
+      /* who a repertoire belongs to: they can edit it, and enter without a key */
+      if (b === 'worlds' && c && d === 'owner' && M === 'POST') {
+        const w = await loadWorld(kv, c);
+        const raw = req.body?.owner;
+        let next: string | undefined;
+        if (raw !== null && raw !== undefined && raw !== '') {
+          next = str(raw, 40, 'la cuenta').replace(/^@/, '').toLowerCase();
+          if (!LICHESS_ID.test(next)) fail(400, 'invalid', 'Ese nombre de Lichess no es válido.');
+          const u = await kv.get<UserDoc>(K.user(next));
+          if (!u) fail(404, 'user_not_found', 'Esa cuenta aún no ha entrado a Traynsko con Lichess.');
+        }
+        if (w.owner === next) return { status: 200, body: { ok: true } };
+        if (w.owner) await kv.srem(K.owned(w.owner), w.id);
+        if (next) {
+          w.owner = next;
+          w.color = w.color ?? w.reps[0]?.color ?? 'w';
+          if (!w.deletedAt) await kv.sadd(K.owned(next), w.id);
+        } else delete w.owner;
+        await kv.set(K.world(w.id), w);
+        return { status: 200, body: { ok: true } };
+      }
+
+      if (b === 'worlds' && c && d === 'restore' && M === 'POST') {
+        const w = await loadWorld(kv, c);
+        if (w.deletedAt) {
+          delete w.deletedAt;
+          await kv.set(K.world(w.id), w);
+          if (w.owner) await kv.sadd(K.owned(w.owner), w.id);
+        }
+        return { status: 200, body: { ok: true } };
+      }
+
+      /* ---------- accounts: approvals, limits, suspensions ---------- */
+      if (b === 'accounts' && !c && M === 'GET') {
+        const worlds = await allWorlds(kv);
+        const ids = new Set(await kv.smembers(K.users));
+        // accounts from before approvals are known by the repertoires they entered or own
+        const members = await Promise.all(worlds.map((w) => kv.hgetall<Member>(K.members(w.id))));
+        for (const m of members) for (const id of Object.keys(m)) if (id.startsWith(ACCOUNT_PREFIX)) ids.add(id.slice(ACCOUNT_PREFIX.length));
+        for (const w of worlds) if (w.owner) ids.add(w.owner);
+        const list = [...ids];
+        const docs = await kv.mget<UserDoc>(list.map(K.user));
+        const owned = new Map<string, number>();
+        for (const w of worlds) if (w.owner && !w.deletedAt) owned.set(w.owner, (owned.get(w.owner) ?? 0) + 1);
+        const accounts: AccountInfo[] = (docs.filter(Boolean) as UserDoc[]).map((u) => ({
+          id: u.id, name: u.name, status: statusOf(u), createdAt: u.createdAt, lastSeen: u.lastSeen,
+          ...(u.request ? { request: u.request } : {}),
+          owned: owned.get(u.id) ?? 0, limit: repLimitOf(u), customLimit: u.repLimit !== undefined,
+        })).sort((x, y) => y.lastSeen.localeCompare(x.lastSeen));
+        return { status: 200, body: { accounts } };
+      }
+
+      if (b === 'accounts' && c && !d && M === 'PATCH') {
+        const id = c.toLowerCase();
+        const u = await kv.get<UserDoc>(K.user(id));
+        if (!u) fail(404, 'user_not_found', 'Esa cuenta ya no existe.');
+        const p = req.body ?? {};
+        const next: UserDoc = { ...u! };
+        if (p.status !== undefined) {
+          if (!['approved', 'rejected', 'suspended'].includes(p.status)) fail(400, 'invalid', 'Estado no válido.');
+          next.status = p.status;
+          await kv.srem(K.requests, id);
+        }
+        if (p.repLimit !== undefined) {
+          if (p.repLimit === null) delete next.repLimit;
+          else if (typeof p.repLimit === 'number' && Number.isInteger(p.repLimit) && p.repLimit >= 0 && p.repLimit <= OWN.maxRepertoires) next.repLimit = p.repLimit;
+          else fail(400, 'invalid', `El límite va de 0 a ${OWN.maxRepertoires} repertorios.`);
+        }
+        await kv.set(K.user(id), next);
+        return { status: 200, body: { status: statusOf(next), limit: repLimitOf(next) } };
       }
 
       if (b === 'worlds' && c && d === 'access' && M === 'POST') {
@@ -815,6 +1095,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const meta: RepMeta = { id: newId(), name: str(req.body?.name, 80, 'el nombre'), color: req.body?.color === 'b' ? 'b' : 'w', lineCount: lines.length };
         await kv.set(K.rep(meta.id), { lines });
         w.reps.push(meta);
+        w.ver = (w.ver ?? 0) + 1;
         await kv.set(K.world(w.id), w);
         return { status: 200, body: { rep: meta } };
       }
@@ -831,6 +1112,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           if (p.name !== undefined) rep!.name = str(p.name, 80, 'el nombre');
           if (p.color === 'w' || p.color === 'b') rep!.color = p.color;
         }
+        w.ver = (w.ver ?? 0) + 1;
         await kv.set(K.world(w.id), w);
         return { status: 200, body: { ok: true } };
       }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { GameRecord, GameSummary, PublicWorld, Repertoire } from '../../shared/types';
+import type { GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire } from '../../shared/types';
 import { GameList, fmtPts, scoreLine } from './GameList';
 import { GameViewer } from './GameViewer';
 import { Icon } from './parts';
@@ -10,6 +10,7 @@ import { gamesToPgn } from '../lib/pgnOut';
 import type { KnownWorld, UserSession } from '../lib/prefs';
 import { Emblem } from './Emblem';
 import { EnterSheet } from './Portal';
+import { LineEditSheet, OwnTools, type LineAction, type SaveChapters } from './OwnEditor';
 
 /* ---------------- Partidas: the player's log ---------------- */
 
@@ -82,16 +83,26 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: every repertoire, with the chapters of the open one ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, known, onOpen, onEnter, user, signingIn, onLogin }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, known, onOpen, onEnter, user, signingIn, onLogin, own, onSaveOwn, onRenameOwn, onDeleteOwn, autoImport, onAutoImportDone, hideOthers }: {
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
   known: KnownWorld[]; onOpen(k: KnownWorld): void; onEnter(token: string, world: PublicWorld, name: string): void;
   user: UserSession | null; signingIn: boolean; onLogin(returnWorld?: string): void;
+  /** present when this repertoire is the player's own: they can edit it */
+  own: OwnEdit | null; onSaveOwn: SaveChapters; onRenameOwn(name: string): Promise<boolean>; onDeleteOwn(): Promise<void>;
+  autoImport: boolean; onAutoImportDone(): void;
+  /** the master's other repertoires are not listed (an account still waiting, or a private repertoire) */
+  hideOthers?: boolean;
 }) {
   const [all, setAll] = useState<PublicWorld[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [gate, setGate] = useState<PublicWorld | null>(null);
+  const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
+  const [undo, setUndo] = useState<{ repId: string; lines: Line[]; title: string } | null>(null);
+  useEffect(() => { if (!undo) return; const t = setTimeout(() => setUndo(null), 12000); return () => clearTimeout(t); }, [undo]);
+  const editRep = edit ? reps.find((r) => r.id === edit.repId) : undefined;
+  const editLine = editRep?.lines.find((l) => l.id === edit!.lineId);
   const load = () => { setErr(null); api.worlds().then(setAll).catch((e) => setErr(e.message)); };
   useEffect(load, []);
 
@@ -118,15 +129,30 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
             {world.subtitle && <span class="lib-sub">{world.subtitle}</span>}
           </div>
         </div>
+        {own && loaded && (
+          <OwnTools worldName={world.name} reps={reps} own={own} autoImport={autoImport} onAutoImportDone={onAutoImportDone}
+            onSave={onSaveOwn} onRename={onRenameOwn} onDelete={onDeleteOwn} toast={toast} />
+        )}
+        {undo && (
+          <p class="notice gold undo-bar">Línea «{undo.title}» borrada.
+            <button type="button" class="btn ghost small" onClick={async () => { const u = undo; setUndo(null); if (await onSaveOwn([{ rep: u.repId, lines: u.lines }])) toast('Línea recuperada.', 'good'); }}>Deshacer</button>
+          </p>
+        )}
         {!loaded || !picks ? (
           <div class="loading"><div class="spinner" />Cargando las líneas…</div>
-        ) : reps.length === 0 ? (
-          <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Tu entrenador todavía no ha subido líneas a este repertorio.'}</p>
+        ) : reps.length === 0 || reps.every((r) => r.lines.length === 0) ? (
+          own ? null : <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Tu entrenador todavía no ha subido líneas a este repertorio.'}</p>
         ) : (
-          <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder} />
+          <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
+            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} />
         )}
       </section>
+      {edit && editRep && editLine && (
+        <LineEditSheet action={edit.action} rep={editRep} line={editLine} reps={reps} onClose={() => setEdit(null)} onSave={onSaveOwn}
+          onDeleted={(r, before, title) => setUndo({ repId: r.id, lines: before, title })} />
+      )}
 
+      {!hideOthers && <>
       <h2 class="section-title lib-title">Otros repertorios</h2>
       {err && <p class="notice bad">{err} <button type="button" class="btn ghost small" onClick={load}>Reintentar</button></p>}
       {!all && !err && <div class="loading"><div class="spinner" />Cargando la biblioteca…</div>}
@@ -152,6 +178,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           })}
         </ul>
       )}
+      </>}
 
       {gate && (
         <EnterSheet

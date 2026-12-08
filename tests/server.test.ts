@@ -83,6 +83,8 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
   r = await call('POST', '/api/auth/lichess', { code: 'x', verifier: VERIFIER, redirectUri: 'http://evil.com/' }); check(r.status === 400, 'plain http redirect refused');
   r = await login('FrancoGasic'); check(r.status === 200 && (r.body as any).user.name === 'FrancoGasic' && (r.body as any).user.id === 'francogasic', 'login');
   const ut = (r.body as any).token;
+  check((r.body as any).status === 'new', 'a new account waits for approval');
+  await call('PATCH', '/api/admin/accounts/francogasic', { status: 'approved' }, admin);
   r = await call('GET', '/api/me', {}, undefined, '1.1.1.1', ut); check(r.status === 200 && (r.body as any).user.id === 'francogasic', 'me');
   r = await call('GET', '/api/me', {}, undefined, '1.1.1.1', ut.slice(0, -3) + 'abc'); check(r.status === 401 && (r.body as any).error === 'account_expired', 'tampered user token');
   r = await call('GET', '/api/me', {}, undefined, '1.1.1.1', wt); check(r.status === 401, 'world token is not a user token');
@@ -100,6 +102,7 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
   r = await call('POST', '/api/me/claim', { name: 'FRANCO' }, wt, '1.1.1.1', ut); check(r.status === 200 && (r.body as any).games === 2, 'claim');
   r = await call('GET', '/api/games', {}, wt, '1.1.1.1', ut); check((r.body as any).games.length === 3, 'claimed games now in account');
   r = await login('Otro', '3.3.3.3'); const ot = (r.body as any).token;
+  await call('PATCH', '/api/admin/accounts/otro', { status: 'approved' }, admin);
   r = await call('POST', '/api/games', { player: 'Franco', game }, wt); 
   r = await call('POST', '/api/me/claim', { name: 'Franco' }, wt, '1.1.1.1', ot); check(r.status === 409, 'name claimed by another account');
   r = await call('GET', '/api/admin/overview', {}, admin);
@@ -174,6 +177,7 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
     r = await call('GET', '/api/content', {}, other); check(r.status === 401 && (r.body as any).error === 'account_required', 'account-only: guests are asked to sign in');
     r = await call('POST', '/api/enter', { password: 'juan-1234', name: 'Nombre Nuevo' }, undefined, '7.7.7.1'); check(r.status === 401 && (r.body as any).error === 'account_required', 'account-only: guest entry refused');
     const jl = (await login('JuanLichess', '7.7.7.2')).body as any;
+    await call('PATCH', '/api/admin/accounts/juanlichess', { status: 'approved' }, adm);
     r = await call('POST', '/api/enter', { password: 'juan-1234' }, undefined, '7.7.7.2', jl.token); check(r.status === 200, 'account-only: account enters');
     const at = (r.body as any).entries[0].token;
     r = await call('POST', `/api/admin/worlds/${pw}/access`, { member: 'lichess:juanlichess', blocked: true }, adm);
@@ -212,6 +216,7 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
     const asMaster = ((await call('POST', '/api/admin/enter', { world: pw }, adm)).body as any).token;
     r = await call('PUT', '/api/picks', { picks: mine }, asMaster); check(r.status === 200 && (r.body as any).synced === false, 'picks: master playing, no account: kept on the device');
     const fl = (await login('FrancoPicks', '8.8.8.3')).body as any;
+    await call('PATCH', '/api/admin/accounts/francopicks', { status: 'approved' }, adm);
     r = await call('PUT', '/api/picks', { picks: mine }, asMaster, '8.8.8.3', fl.token); check((r.body as any).synced === true, 'picks: master playing with his account: saved');
     const acc = ((await call('POST', '/api/enter', { password: 'sici-2026' }, undefined, '8.8.8.3', fl.token)).body as any).entries[0].token;
     r = await call('GET', '/api/picks', {}, acc, '8.8.8.3', fl.token); check((r.body as any).picks?.sets.length === 1, 'picks: same account, any device');

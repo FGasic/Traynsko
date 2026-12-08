@@ -1,0 +1,241 @@
+// Own repertoires: approval of accounts, «Mis repertorios», editing with checks, the master's controls.
+import { Chess } from 'chess.js';
+import { createApp } from '../server/core';
+import { memoryKV } from '../server/kv';
+import { hashSecret } from '../server/crypto';
+import { parseLines, parseRepertoire } from '../src/lib/pgn';
+import { planImport, problems, walk, OWN, type Entry } from '../shared/repertoire';
+import type { Line } from '../shared/types';
+
+const kv = memoryKV();
+const fakeLichess = { identify: async (code: string) => ({ id: code.toLowerCase(), username: code }) };
+const app = createApp(async () => kv, hashSecret('Maestra-123', 1 << 12), { lichess: fakeLichess });
+let ok = 0, bad = 0;
+const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
+const call = (method: string, path: string, body: any = {}, auth?: string, user?: string, ip = '1.1.1.1') => {
+  const u = new URL('http://x' + path);
+  return app({ method, path: u.pathname, query: u.searchParams, auth: auth ? 'Bearer ' + auth : undefined, user, body, ip });
+};
+const login = async (code: string) => ((await call('POST', '/api/auth/lichess', { code, verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any);
+const uciOf = (sans: string) => { const c = new Chess(); return sans.split(' ').filter(Boolean).map((s) => { const m = c.move(s); return m.from + m.to + (m.promotion ?? ''); }).join(' '); };
+const L = (id: string, name: string, sans: string): Line => ({ id, event: '', white: name, black: '', uci: uciOf(sans) });
+
+const BENKO = `[Event "Benko"]
+[White "Benko"]
+[Black "Aceptada"]
+
+1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 (4. Nf3 b4 {quiet}) 4... a6 5. bxa6 (5. e3 $1 e6) 5... Bxa6 6. Nc3 d6 *
+`;
+
+(async () => {
+  /* ---------- PGN with variations ---------- */
+  const rep = parseLines(BENKO);
+  check(rep.lines.length === 3 && rep.fromVariations === 2 && rep.errors.length === 0, 'pgn: each variation is a line');
+  check(rep.lines[0].white === 'Benko' && rep.lines[0].black === 'Aceptada' && rep.lines[0].uci.split(' ').length === 12, 'pgn: main line first, with its name');
+  check(rep.lines.some((l) => l.black === 'Aceptada · 4.Nf3' && l.uci.endsWith('g1f3 b5b4')), 'pgn: variation named by where it leaves the main line');
+  check(rep.lines.some((l) => l.black === 'Aceptada · 5.e3'), 'pgn: second variation');
+  check(parseRepertoire(BENKO).lines.length === 1, 'pgn: the master upload still keeps only the main line');
+  const nested = parseLines('[White "X"]\n\n1. e4 e5 (1... c5 2. Nf3 (2. Nc3 Nc6) 2... d6) 2. Nf3 Nc6 *');
+  check(nested.lines.length === 3 && nested.lines.some((l) => l.black === '1...c5 · 2.Nc3'), 'pgn: nested variations');
+  const broken = parseLines('[White "Y"]\n\n1. e4 e5 (1... Qh4 2. Ke3) 2. Nf3 *');
+  check(broken.lines.length === 1 && broken.errors.length === 1, 'pgn: an illegal variation is reported, the rest kept');
+
+  /* ---------- checks shared with the server ---------- */
+  const a = L('a', 'Nimzo', 'd4 Nf6 c4 e6 Nc3 Bb4'), b = L('b', 'Por c4', 'c4 e6 d4 Nf6 Nc3 d5');
+  const pr = problems([{ id: 'a', line: a, color: 'b' }, { id: 'b', line: b, color: 'b' }]);
+  check(pr.length === 1 && pr[0].kind === 'contradiction' && pr[0].message.includes('3...d5') && pr[0].message.includes('3...Bb4'), 'checks: contradiction across a transposition');
+  check(problems([{ id: 'a', line: a, color: 'w' }, { id: 'b', line: L('b2', 'Con d5', 'd4 Nf6 c4 e6 Nc3 d5'), color: 'w' }]).length === 0, 'checks: the opponent may branch');
+  const short = L('s', 'Corta', 'd4 Nf6 c4');
+  check(problems([{ id: 'a', line: a, color: 'b' }, { id: 's', line: short, color: 'b' }]).some((p) => p.kind === 'contained' && p.ids[0] === 's'), 'checks: a line inside another');
+  check(problems([{ id: 'x', line: L('x', 'Sin mías', 'e4'), color: 'b' }])[0]?.kind === 'no_own', 'checks: a line with none of your moves');
+  check(walk({ uci: 'e2e4 e2e4' }) === null, 'checks: illegal moves');
+
+  /* ---------- import preview ---------- */
+  const saved: Entry[] = [{ id: 'r:a', line: a, color: 'b' }];
+  const incoming = [
+    L('i0', 'Igual', 'd4 Nf6 c4 e6 Nc3 Bb4'),            // already there
+    L('i1', 'Más larga', 'd4 Nf6 c4 e6 Nc3 Bb4 e3 O-O'),  // extends the saved line
+    L('i2', 'Otra', 'd4 Nf6 Nf3 e6'),                     // new
+    L('i3', 'Choque', 'c4 e6 d4 Nf6 Nc3 d5'),            // contradicts the saved line
+    L('i4', 'Blanca', 'e4'),                              // none of your moves
+  ];
+  let plan = planImport(saved, incoming, 'b', 50);
+  check(plan.items.map((x) => x.state).join() === 'exists,extends,new,conflict,no_own', 'plan: states');
+  check(plan.items[1].replaces[0] === 'r:a' && plan.total === 2 && plan.adding === 2, 'plan: an extension replaces the saved line');
+  check(plan.items[3].note!.includes('3...d5') && !plan.items[3].on, 'plan: a contradiction stays out and says why');
+  plan = planImport(saved, incoming, 'b', 50, { prefer: [3] });
+  check(plan.items[3].on && plan.drop[0] === 'r:a' && plan.items[1].state === 'conflict', 'plan: picking a contradicting line drops what it contradicts');
+  plan = planImport(saved, incoming, 'b', 1);
+  check(plan.items[1].on && !plan.items[2].on && plan.total === 1, 'plan: no room, extensions still fit');
+  plan = planImport(saved, incoming, 'b', 1, { on: new Set([2]) });
+  check(plan.items[2].on && plan.total === 2, 'plan: switched on by hand, even over the limit (saving then says so)');
+  plan = planImport(saved, incoming, 'b', 50, { off: new Set([2]) });
+  check(!plan.items[2].on && plan.adding === 1, 'plan: switched off');
+
+  /* ---------- approval of accounts ---------- */
+  const admin = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
+  const ana = await login('Ana');
+  check(ana.status === 'new', 'approval: a new account starts without access');
+  let r = await call('GET', '/api/me', {}, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).status === 'new', 'approval: it can see where it stands');
+  r = await call('GET', '/api/mine', {}, undefined, ana.token);
+  check(r.status === 403 && (r.body as any).error === 'account_new', 'approval: nothing else before approval');
+  r = await call('POST', '/api/me/request', { message: 'Ana Ruiz, club Prat' }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).status === 'pending', 'approval: request sent');
+  r = await call('GET', '/api/admin/accounts', {}, admin);
+  const pend = (r.body as any).accounts.find((x: any) => x.id === 'ana');
+  check(pend?.status === 'pending' && pend.request.message === 'Ana Ruiz, club Prat' && (await kv.smembers('tr:req')).includes('ana'), 'approval: the master sees the request');
+  r = await call('GET', '/api/admin/accounts', {}, undefined, ana.token); check(r.status === 401, 'approval: accounts are the master\'s');
+  // a pending account can't enter with a key either
+  const wk = ((await call('POST', '/api/admin/worlds', { name: 'Benko', password: 'benko-2026' }, admin)).body as any).world.id;
+  await call('POST', `/api/admin/worlds/${wk}/reps`, { name: 'Benko', color: 'b', lines: parseRepertoire(BENKO).lines }, admin);
+  r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ana.token);
+  check(r.status === 403 && (r.body as any).error === 'account_pending', 'approval: no key entry while pending');
+  r = await call('PATCH', '/api/admin/accounts/ana', { status: 'approved' }, admin);
+  check(r.status === 200 && !(await kv.smembers('tr:req')).includes('ana'), 'approval: approved');
+  r = await call('GET', '/api/mine', {}, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).worlds.length === 0 && (r.body as any).limit === OWN.repertoires, 'approval: in, with 7 repertoires');
+  // rejected and suspended
+  const bea = await login('Bea');
+  await call('POST', '/api/me/request', {}, undefined, bea.token);
+  await call('PATCH', '/api/admin/accounts/bea', { status: 'rejected' }, admin);
+  r = await call('POST', '/api/me/request', { message: 'otra vez' }, undefined, bea.token);
+  check(r.status === 403 && (r.body as any).error === 'account_rejected', 'approval: a rejected account cannot ask again');
+  r = await call('PATCH', '/api/admin/accounts/bea', { status: 'maybe' }, admin); check(r.status === 400, 'approval: unknown status refused');
+  // an account from before approvals (no status) is approved
+  const old = await login('Antiguo');
+  const doc = (await kv.get<any>('tr:u:antiguo'))!; delete doc.status; await kv.set('tr:u:antiguo', doc);
+  r = await call('GET', '/api/mine', {}, undefined, old.token); check(r.status === 200, 'approval: accounts from before are approved');
+
+  /* ---------- own repertoires ---------- */
+  r = await call('POST', '/api/mine', { name: 'Mi Benko', color: 'b' }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).world.color === 'b' && (r.body as any).world.lineCount === 0, 'own: created');
+  const mine = (r.body as any).world.id;
+  r = await call('POST', '/api/mine', { name: 'Sin color' }, undefined, ana.token); check(r.status === 400, 'own: colour required');
+  r = await call('GET', '/api/worlds'); check(!(r.body as any).worlds.some((w: any) => w.id === mine), 'own: not in the public list');
+  r = await call('POST', '/api/enter', { world: mine }, undefined, ana.token);
+  check(r.status === 200, 'own: the owner enters without a key');
+  const wt = (r.body as any).token;
+  r = await call('GET', '/api/content', {}, wt, ana.token);
+  check(r.status === 200 && (r.body as any).own?.ver === 0 && (r.body as any).own.limit === 50 && (r.body as any).own.color === 'b', 'own: the owner gets what editing needs');
+  r = await call('POST', '/api/enter', { world: mine }, undefined, old.token); check(r.status === 403 && (r.body as any).error === 'not_owner', 'own: nobody else enters');
+  r = await call('GET', '/api/content', {}, wt, old.token); check(r.status === 403, 'own: the owner\'s token is no use to another account');
+  r = await call('GET', '/api/content', {}, wt); check(r.status === 403, 'own: nor without an account');
+  r = await call('POST', '/api/enter', { password: '' }, undefined, undefined); check(r.status === 400, 'own: no key opens it');
+
+  // first import: a new chapter
+  const lines = parseLines(BENKO).lines;
+  r = await call('PUT', `/api/mine/${mine}/reps/new`, { ver: 0, lines }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).ver === 1 && (r.body as any).rep.lineCount === 3 && (r.body as any).rep.color === 'b', 'edit: first chapter');
+  const chap = (r.body as any).rep.id;
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 0, lines }, undefined, ana.token);
+  check(r.status === 409 && (r.body as any).error === 'stale', 'edit: an old version is refused');
+  const clash = { id: 'clash1', event: '', white: 'Choque', black: '', uci: uciOf('d4 Nf6 c4 e6') };
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, clash] }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).error === 'invalid_lines' && (r.body as any).message.includes('2...e6'), 'edit: a contradiction is refused, with the moves');
+  const inside = { id: 'in1', event: '', white: 'Dentro', black: '', uci: uciOf('d4 Nf6 c4 c5') };
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, inside] }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).message.includes('contenida'), 'edit: a line inside another is refused');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, { ...inside, id: 'w1', uci: uciOf('e4') }] }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).message.includes('ninguna jugada'), 'edit: a line without your moves is refused');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, { ...lines[0] }] }, undefined, ana.token);
+  check(r.status === 400, 'edit: repeated ids refused');
+  // rename, trim, delete
+  const renamed = lines.map((l, i) => (i === 0 ? { ...l, white: 'Benko principal' } : l));
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: renamed }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).ver === 2, 'edit: rename');
+  const trimmed = renamed.map((l, i) => (i === 0 ? { ...l, uci: l.uci.split(' ').slice(0, 10).join(' ') } : l));
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 2, lines: trimmed }, undefined, ana.token);
+  check(r.status === 200, 'edit: trim');
+  const tooShort = renamed.map((l, i) => (i === 0 ? { ...l, uci: l.uci.split(' ').slice(0, 4).join(' ') } : l));
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 3, lines: tooShort }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).message.includes('contenida'), 'edit: trimming into another line is refused');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 3, lines: trimmed.slice(1) }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).rep.lineCount === 2, 'edit: delete');
+  r = await call('GET', '/api/content', {}, wt, ana.token);
+  check((r.body as any).reps[0].lines.length === 2 && (r.body as any).own.ver === 4, 'edit: content follows');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 4, lines: trimmed.slice(1) }, undefined, old.token);
+  check(r.status === 404, 'edit: only the owner');
+  // at most 50 lines
+  const many: Line[] = [];
+  const firsts = new Chess().moves();
+  for (const w1 of firsts) {
+    const c = new Chess(); c.move(w1); c.move('Nc6');
+    for (const w2 of c.moves().slice(0, 3)) many.push(L('m' + many.length, `L${many.length}`, `${w1} Nc6 ${w2}`));
+  }
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 4, lines: many.slice(0, 50) }, undefined, ana.token);
+  check(r.status === 200, 'limit: 50 lines fit');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 5, lines: many.slice(0, 51) }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).error === 'too_many_lines', 'limit: 51 lines do not');
+  r = await call('PATCH', `/api/mine/${mine}`, { name: 'Benko de Ana' }, undefined, ana.token);
+  check(r.status === 200 && (r.body as any).world.name === 'Benko de Ana', 'own: renamed');
+
+  // how many repertoires
+  for (let i = 2; i <= OWN.repertoires; i++) await call('POST', '/api/mine', { name: `R${i}`, color: 'w' }, undefined, ana.token);
+  r = await call('POST', '/api/mine', { name: 'Uno más', color: 'w' }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).error === 'too_many_repertoires', 'limit: 7 repertoires');
+  r = await call('PATCH', '/api/admin/accounts/ana', { repLimit: 8 }, admin);
+  check(r.status === 200 && (r.body as any).limit === 8, 'limit: the master raises it for one account');
+  r = await call('POST', '/api/mine', { name: 'Uno más', color: 'w' }, undefined, ana.token); check(r.status === 200, 'limit: then it fits');
+  r = await call('PATCH', '/api/admin/accounts/ana', { repLimit: 99 }, admin); check(r.status === 400, 'limit: within reason');
+  r = await call('GET', '/api/admin/accounts', {}, admin);
+  const acc = (r.body as any).accounts.find((x: any) => x.id === 'ana');
+  check(acc.owned === 8 && acc.limit === 8 && acc.customLimit === true, 'limit: shown to the master');
+
+  // suspended: out at once, even with a token in hand
+  await call('PATCH', '/api/admin/accounts/ana', { status: 'suspended' }, admin);
+  r = await call('GET', '/api/content', {}, wt, ana.token); check(r.status === 403 && (r.body as any).error === 'account_suspended', 'suspend: out of the repertoire');
+  r = await call('GET', '/api/mine', {}, undefined, ana.token); check(r.status === 403, 'suspend: no own repertoires');
+  r = await call('GET', '/api/me', {}, undefined, ana.token); check((r.body as any).status === 'suspended', 'suspend: told why');
+  await call('PATCH', '/api/admin/accounts/ana', { status: 'approved' }, admin);
+  r = await call('GET', '/api/content', {}, wt, ana.token); check(r.status === 200, 'suspend: back after reactivation');
+
+  /* ---------- delete and restore ---------- */
+  r = await call('DELETE', `/api/mine/${mine}`, {}, undefined, ana.token); check(r.status === 200, 'delete: own');
+  r = await call('GET', '/api/mine', {}, undefined, ana.token); check(!(r.body as any).worlds.some((w: any) => w.id === mine), 'delete: gone from the list');
+  r = await call('GET', '/api/content', {}, wt, ana.token); check(r.status === 401 && (r.body as any).error === 'world_closed', 'delete: closed');
+  r = await call('POST', '/api/enter', { world: mine }, undefined, ana.token); check(r.status === 404, 'delete: cannot enter');
+  r = await call('GET', '/api/admin/overview', {}, admin);
+  const dw = (r.body as any).worlds.find((w: any) => w.id === mine);
+  check(!!dw?.deletedAt && dw.owner === 'ana' && dw.ownerName === 'Ana' && dw.keyless === true, 'delete: the master still sees it');
+  r = await call('POST', `/api/admin/worlds/${mine}/restore`, {}, admin); check(r.status === 200, 'restore');
+  r = await call('GET', '/api/mine', {}, undefined, ana.token); check((r.body as any).worlds.some((w: any) => w.id === mine), 'restore: back in the owner\'s list');
+  // purged after the waiting time
+  const gone = (await kv.get<any>(`tr:w:${mine}`))!;
+  await call('DELETE', `/api/mine/${mine}`, {}, undefined, ana.token);
+  await kv.set(`tr:w:${mine}`, { ...(await kv.get<any>(`tr:w:${mine}`)), deletedAt: new Date(Date.now() - 31 * 864e5).toISOString() });
+  r = await call('GET', '/api/admin/overview', {}, admin);
+  check(!(r.body as any).worlds.some((w: any) => w.id === mine) && (await kv.get(`tr:w:${mine}`)) === null && gone.reps.length === 1, 'delete: purged after 30 days');
+
+  /* ---------- the master gives a repertoire to someone ---------- */
+  r = await call('POST', `/api/admin/worlds/${wk}/owner`, { owner: 'nadie-aqui' }, admin); check(r.status === 404, 'owner: the account must exist');
+  r = await call('POST', `/api/admin/worlds/${wk}/owner`, { owner: '@Antiguo' }, admin); check(r.status === 200, 'owner: assigned');
+  r = await call('GET', '/api/mine', {}, undefined, old.token);
+  check((r.body as any).worlds.some((w: any) => w.id === wk && w.color === 'b'), 'owner: in their list');
+  r = await call('POST', '/api/enter', { world: wk }, undefined, old.token); check(r.status === 200, 'owner: enters without the key');
+  const ot = (r.body as any).token;
+  r = await call('GET', '/api/content', {}, ot, old.token); check((r.body as any).own?.limit === 50, 'owner: can edit');
+  r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, undefined); check(r.status === 400 || r.status === 200, 'owner: the key still works for the others');
+  r = await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' });
+  check(r.status === 200, 'owner: guests still enter with the key');
+  // problems already there never block an edit of other lines
+  const legacy = await kv.get<any>(`tr:rep:${(await kv.get<any>(`tr:w:${wk}`)).reps[0].id}`);
+  const bad1 = { id: 'old1', event: '', white: 'Vieja', black: '', uci: uciOf('d4 Nf6 c4 e6') };
+  await kv.set(`tr:rep:${(await kv.get<any>(`tr:w:${wk}`)).reps[0].id}`, { lines: [...legacy.lines, bad1] });
+  const wdoc = await kv.get<any>(`tr:w:${wk}`);
+  r = await call('PUT', `/api/mine/${wk}/reps/${wdoc.reps[0].id}`, { ver: wdoc.ver ?? 0, lines: [...legacy.lines.map((l: Line) => ({ ...l, white: 'Renombrada' })), bad1] }, undefined, old.token);
+  check(r.status === 200, 'owner: old problems do not block renaming');
+  r = await call('POST', `/api/admin/worlds/${wk}/owner`, { owner: null }, admin); check(r.status === 200, 'owner: back to the master');
+  r = await call('GET', '/api/mine', {}, undefined, old.token); check(!(r.body as any).worlds.some((w: any) => w.id === wk), 'owner: gone from their list');
+  r = await call('GET', '/api/content', {}, ot, old.token); check(r.status === 200 && !(r.body as any).own, 'owner: no longer edits (the key world stays open to them)');
+
+  /* ---------- deleting an account gives its repertoires back to the master ---------- */
+  const keep = ((await call('POST', '/api/mine', { name: 'Para el maestro', color: 'w' }, undefined, old.token)).body as any).world.id;
+  r = await call('DELETE', '/api/me', {}, undefined, old.token); check(r.status === 200, 'account deleted');
+  r = await call('GET', '/api/admin/overview', {}, admin);
+  const kept = (r.body as any).worlds.find((w: any) => w.id === keep);
+  check(!!kept && kept.owner === null, 'account deleted: its repertoires stay, with the master');
+
+  console.log(`own repertoires: ${ok} ok, ${bad} failed`);
+  process.exit(bad ? 1 : 0);
+})();

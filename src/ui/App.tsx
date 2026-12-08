@@ -19,7 +19,8 @@ import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
-import { playerKey, type Line, type PublicWorld, type RepMeta, type Repertoire } from '../../shared/types';
+import { playerKey, type AccountStatus, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire } from '../../shared/types';
+import { OWN } from '../../shared/repertoire';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 
 type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'bots' | 'settings';
@@ -72,6 +73,12 @@ export function App() {
     return TABS.some((t) => t.id === h) ? h : 'train';
   });
   const [toasts, setToasts] = useState<Toast[]>([]);
+  /** where the signed-in account stands (approval), its own repertoires, and the open one's editing data */
+  const [account, setAccount] = useState<{ status: AccountStatus; request: { message: string } | null; repLimit: number } | null>(null);
+  const [accBusy, setAccBusy] = useState(false);
+  const [mine, setMine] = useState<{ worlds: OwnWorld[]; limit: number } | null>(null);
+  const [own, setOwn] = useState<OwnEdit | null>(null);
+  const [autoImport, setAutoImport] = useState(false);
   const [gamesKey, setGamesKey] = useState(0);
   const engineRef = useRef<Engine | null>(null);
   /** The player's selection of lines in the open repertoire (tagged with its repertoire, so a stale one is never used). */
@@ -129,19 +136,53 @@ export function App() {
     if (!r) return;
     if (r.kind === 'invalid') { toast('No se pudo completar el acceso con Lichess. Vuelve a intentarlo.', 'bad'); return; }
     if (r.kind === 'cancelled') { toast('Acceso con Lichess cancelado.'); return; }
-    api.lichessLogin(r.code, r.verifier, r.redirectUri).then(({ token, user: u }) => {
+    api.lichessLogin(r.code, r.verifier, r.redirectUri).then(({ token, user: u, status }) => {
+      setAccount({ status, request: null, repLimit: OWN.repertoires });
       setUser({ token, id: u.id, name: u.name });
       setGamesKey((k) => k + 1);
-      toast(`Has entrado como ${u.name}.`, 'good');
+      toast(status === 'approved' ? `Has entrado como ${u.name}.` : `Hola, ${u.name}.`, 'good');
     }).catch((e) => toast(e.message, 'bad')).finally(() => setSigningIn(false));
   }, []);
 
+  /* ---------- approval of the account, and its own repertoires ---------- */
+  const approved = !!user && account?.status === 'approved';
+  const loadAccount = () => {
+    if (!user) { setAccount(null); return; }
+    api.me().then((r) => setAccount({ status: r.status, request: r.request, repLimit: r.repLimit })).catch((e) => { handleAuth(e); });
+  };
+  useEffect(loadAccount, [user?.token]);
+  // while waiting for the master, coming back to the app checks again
+  useEffect(() => {
+    if (!user || !account || account.status === 'approved') return;
+    const again = () => { if (document.visibilityState === 'visible') loadAccount(); };
+    window.addEventListener('focus', again);
+    document.addEventListener('visibilitychange', again);
+    return () => { window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again); };
+  }, [user?.token, account?.status]);
+  async function sendRequest(message: string) {
+    setAccBusy(true);
+    try { const r = await api.requestAccess(message); setAccount((a) => ({ status: r.status, request: { message }, repLimit: a?.repLimit ?? OWN.repertoires })); toast('Solicitud enviada.', 'good'); }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+    setAccBusy(false);
+  }
+  async function checkStatus() {
+    setAccBusy(true);
+    try { const r = await api.me(); setAccount({ status: r.status, request: r.request, repLimit: r.repLimit }); if (r.status === 'pending') toast('Todavía pendiente.'); }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+    setAccBusy(false);
+  }
+  const loadMine = () => {
+    if (!approved) { setMine(null); return; }
+    api.mine.list().then(setMine).catch((e) => { if (!handleAuth(e)) toast(e.message, 'bad'); });
+  };
+  useEffect(loadMine, [approved, user?.token]);
+
   const loadMedals = () => {
-    if (!user) return;
+    if (!user || !approved) return;
     setMedalErr(null);
     api.medals().then(setMedals).catch((e) => { if (!handleAuth(e)) setMedalErr(e.message); });
   };
-  useEffect(loadMedals, [user?.token]);
+  useEffect(loadMedals, [user?.token, approved]);
   const medalFps = new Set((medals ?? []).map((m) => m.fp));
 
   async function awardMedal(rep: RepMeta, line: Line): Promise<AwardResult> {
@@ -234,6 +275,20 @@ export function App() {
   /** Returns true when the error was a session problem that has been handled. */
   function handleAuth(e: unknown): boolean {
     if (!(e instanceof ApiError)) return false;
+    if (e.status === 403 && e.code.startsWith('account_')) {
+      // the account is waiting, refused or suspended: back to the cover, which says so
+      const st = e.code.slice('account_'.length) as AccountStatus;
+      setAccount((a) => ({ status: st, request: a?.request ?? null, repLimit: a?.repLimit ?? OWN.repertoires }));
+      if (session) leaveWorld(null);
+      return true;
+    }
+    if (e.status === 403 && e.code === 'not_owner') {
+      const wid = session?.world.id;
+      if (wid) setKnown(prefs.known().filter((k) => k.world.id !== wid));
+      leaveWorld(e.message);
+      loadMine();
+      return true;
+    }
     if (e.status === 403 && e.code === 'access_blocked') {
       // this person was blocked from the open repertoire: out, and off the cover
       const wid = session?.world.id;
@@ -258,9 +313,11 @@ export function App() {
     if (!session) return;
     let alive = true;
     setLoaded(false);
+    setOwn(null);
     api.content(session.token).then((r) => {
       if (!alive) return;
       setReps(r.reps);
+      setOwn(r.own ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       // keep the cover's card up to date (name, emblem, counts)
@@ -299,6 +356,72 @@ export function App() {
       enterWorld(first.token, first.world, name, false, rest.map((e) => ({ token: e.token, world: e.world, name })));
       if (rest.length) toast(`Esa clave abre ${entries.length} repertorios: todos quedan en tu portada.`, 'good');
     }, `Abrir «${first.world.name}»`);
+  }
+
+  /* ---------- the player's own repertoires ---------- */
+  /** The open repertoire again (after an edit), without starting it over. */
+  async function refreshContent() {
+    if (!session) return;
+    try {
+      const r = await api.content(session.token);
+      setReps(r.reps);
+      setOwn(r.own ?? null);
+      const s = { ...session, world: r.world };
+      prefs.saveSession(s);
+      setSession(s);
+      const list = prefs.known();
+      if (list.some((k) => k.world.id === r.world.id)) setKnown(list.map((k) => (k.world.id === r.world.id ? { ...k, world: r.world } : k)));
+    } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+  }
+  async function saveOwn(changes: { rep: string; lines: Line[] }[]): Promise<boolean> {
+    if (!session || !own) return false;
+    let ver = own.ver;
+    try {
+      for (const c of changes) ver = (await api.mine.saveChapter(session.world.id, c.rep, ver, c.lines)).ver;
+      await refreshContent();
+      loadMine();
+      return true;
+    } catch (e: any) {
+      await refreshContent();
+      if (e instanceof ApiError && e.code === 'stale') toast(e.message);
+      else if (!handleAuth(e)) toast(e.message, 'bad');
+      return false;
+    }
+  }
+  async function createOwn(name: string, color: 'w' | 'b'): Promise<boolean> {
+    if (!user) return false;
+    try {
+      const w = await api.mine.create(name, color);
+      loadMine();
+      const r = await api.mine.enter(w.id);
+      guard(() => { enterWorld(r.token, r.world, user.name); setTab('library'); setAutoImport(true); }, `Abrir «${w.name}»`);
+      return true;
+    } catch (e: any) {
+      if (!handleAuth(e)) toast(e.message, 'bad');
+      return false;
+    }
+  }
+  function openOwn(w: OwnWorld) {
+    if (session && session.world.id === w.id) { setView('world'); return; }
+    if (!user) return;
+    guard(() => {
+      api.mine.enter(w.id).then((r) => enterWorld(r.token, r.world, user.name)).catch((e) => { if (!handleAuth(e)) toast(e.message, 'bad'); });
+    }, `Abrir «${w.name}»`);
+  }
+  async function renameOwn(name: string): Promise<boolean> {
+    if (!session) return false;
+    try { await api.mine.rename(session.world.id, name); await refreshContent(); loadMine(); toast('Repertorio renombrado.', 'good'); return true; }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); return false; }
+  }
+  async function deleteOwn() {
+    if (!session) return;
+    const { id, name } = session.world;
+    try {
+      await api.mine.remove(id);
+      forget(id);
+      loadMine();
+      toast(`«${name}» borrado. Si fue un error, tu entrenador puede recuperarlo durante ${OWN.keepDeletedDays} días.`);
+    } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
 
   /* ---------- settings ---------- */
@@ -412,6 +535,8 @@ export function App() {
       onEntered={enteredWithKey}
       onEnter={(t, w, n) => guard(() => enterWorld(t, w, n), `Abrir «${w.name}»`)}
       user={user} signingIn={signingIn} onLogin={login} onLogout={() => logout()}
+      account={account} accBusy={accBusy} onSendRequest={sendRequest} onCheckStatus={checkStatus}
+      mine={mine} onOpenOwn={openOwn} onCreateOwn={createOwn}
     />
   );
 
@@ -520,6 +645,8 @@ export function App() {
                   known={known} onOpen={openKnown}
                   onEnter={(t, w, n) => guard(() => enterWorld(t, w, n), `Abrir «${w.name}»`)}
                   user={user} signingIn={signingIn} onLogin={login}
+                  own={own} onSaveOwn={saveOwn} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn}
+                  autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
                 />
               </div>
             )}

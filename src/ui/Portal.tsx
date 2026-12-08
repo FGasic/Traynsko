@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { PublicWorld } from '../../shared/types';
+import type { AccountStatus, OwnWorld, PublicWorld } from '../../shared/types';
+import { AccessPanel, MyRepertoires, NewRepertoireSheet } from './OwnEditor';
 import { Emblem } from './Emblem';
 import { api, ApiError } from '../lib/api';
 import { prefs, type KnownWorld, type UserSession } from '../lib/prefs';
@@ -24,16 +25,31 @@ interface Props {
   signingIn: boolean;
   onLogin(returnWorld?: string): void;
   onLogout(): void;
+  /** where the signed-in account stands: until the master approves it, the cover only asks for access */
+  account: { status: AccountStatus; request: { message: string } | null } | null;
+  accBusy: boolean;
+  onSendRequest(message: string): void;
+  onCheckStatus(): void;
+  /** the account's own repertoires (approved accounts) */
+  mine: { worlds: OwnWorld[]; limit: number } | null;
+  onOpenOwn(w: OwnWorld): void;
+  onCreateOwn(name: string, color: 'w' | 'b'): Promise<boolean>;
 }
 
 /**
  * The cover. It shows only what this device has opened before; the full catalogue lives in the Biblioteca.
  * A new repertoire is opened with its key alone: the key says which one it is.
  */
-export function Portal({ known, currentId, notice, preselect, onOpen, onForget, onBack, onEntered, onEnter, onMaster, hasMaster, user, signingIn, onLogin, onLogout }: Props) {
+export function Portal({ known: allKnown, currentId, notice, preselect, onOpen, onForget, onBack, onEntered, onEnter, onMaster, hasMaster, user, signingIn, onLogin, onLogout, account, accBusy, onSendRequest, onCheckStatus, mine, onOpenOwn, onCreateOwn }: Props) {
   const [setup, setSetup] = useState<{ db: boolean; master: boolean } | null>(null);
   const [chosen, setChosen] = useState<PublicWorld | null>(null);
   const [forgetting, setForgetting] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const waiting = !!user && !!account && account.status !== 'approved';
+  const approved = !!user && account?.status === 'approved';
+  // the account's own repertoires have their own section
+  const ownIds = new Set((mine?.worlds ?? []).map((w) => w.id));
+  const known = allKnown.filter((k) => !ownIds.has(k.world.id));
 
   useEffect(() => { api.health().then((h) => { if (!h.ok) setSetup(h); }).catch(() => { /* offline: the key form says so */ }); }, []);
   // Escape closes the cover when a repertoire is open underneath (sheets handle their own Escape first)
@@ -65,11 +81,17 @@ export function Portal({ known, currentId, notice, preselect, onOpen, onForget, 
 
       <section class="portal-hero">
         <span class="rule" aria-hidden="true" />
-        <h1>{has ? 'Tus repertorios' : 'Entra a tu repertorio'}</h1>
-        <p>{has ? 'Los que ya abriste en este dispositivo. Para otro, usa su clave.' : 'Escribe la clave que te dio tu entrenador.'}</p>
+        <h1>{waiting ? 'Bienvenido' : approved || has ? 'Tus repertorios' : 'Entra a tu repertorio'}</h1>
+        <p>{waiting ? 'Traynsko es privado: cada cuenta la aprueba el maestro.' : approved ? 'Los tuyos y los que te dio tu entrenador.' : has ? 'Los que ya abriste en este dispositivo. Para otro, usa su clave.' : 'Escribe la clave que te dio tu entrenador.'}</p>
       </section>
 
       <AccountBar user={user} signingIn={signingIn} onLogin={() => onLogin()} onLogout={onLogout} />
+
+      {waiting && (
+        <AccessPanel name={user!.name} status={account!.status} request={account!.request} busy={accBusy} onSend={onSendRequest} onCheck={onCheckStatus} onLogout={onLogout} />
+      )}
+      {approved && <MyRepertoires worlds={mine?.worlds ?? null} limit={mine?.limit ?? 0} currentId={currentId} onOpen={onOpenOwn} onNew={() => setCreating(true)} />}
+      {approved && has && <h2 class="section-title portal-subtitle">De tu entrenador</h2>}
 
       {notice && !chosen && <p class="notice gold portal-notice">{notice}</p>}
       {setup && (
@@ -78,7 +100,7 @@ export function Portal({ known, currentId, notice, preselect, onOpen, onForget, 
         </div>
       )}
 
-      {has && (
+      {has && !waiting && (
         <ul class="world-grid">
           {known.map((k, i) => {
             const current = k.world.id === currentId;
@@ -112,11 +134,13 @@ export function Portal({ known, currentId, notice, preselect, onOpen, onForget, 
         </ul>
       )}
 
-      <KeyForm compact={has} user={user} onEntered={onEntered} />
+      {!waiting && <KeyForm compact={has || approved} user={user} onEntered={onEntered} />}
 
       {hasMaster && !has && <p class="help portal-help">Como maestro, entra a cualquier repertorio desde la <button type="button" class="link" onClick={onMaster}>Sala del maestro</button>.</p>}
 
       <footer class="portal-foot">Stockfish 19 se ejecuta en tu dispositivo · Traynsko beta</footer>
+
+      {creating && <NewRepertoireSheet onClose={() => setCreating(false)} onCreate={async (n, c) => { const ok = await onCreateOwn(n, c); if (ok) setCreating(false); return ok; }} />}
 
       {chosen && (
         <EnterSheet

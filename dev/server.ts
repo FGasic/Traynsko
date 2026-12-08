@@ -13,7 +13,8 @@ const kv = memoryKV();
 const fakeLichess = process.env.DEV_FAKE_LICHESS === '1'
   ? { identify: async (code: string) => ({ id: code.toLowerCase(), username: code }) }
   : undefined;
-const app = createApp(async () => kv, master, { lichess: fakeLichess });
+// DEV_AUTO_APPROVE=1: new accounts start approved (for the browser checks that sign in with fake Lichess).
+const app = createApp(async () => kv, master, { lichess: fakeLichess, autoApprove: process.env.DEV_AUTO_APPROVE === '1' });
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 createServer(async (req, res) => {

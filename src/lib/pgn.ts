@@ -110,4 +110,103 @@ export function parseRepertoire(text: string): ParseReport {
   return report;
 }
 
+/* ---------------- with variations: every variation is a line ---------------- */
+
+/** Movetext as tokens: "(" and ")" around variations, and the moves (comments, NAGs, numbers and results dropped). */
+function treeTokens(movetext: string): string[] {
+  const s = movetext
+    .replace(/\{[^}]*\}/g, ' ')
+    .replace(/;[^\n]*/g, ' ')
+    .replace(/\$\d+/g, ' ')
+    .replace(/[()]/g, (p) => ` ${p} `);
+  return s
+    .split(/\s+/)
+    .map((t) => (t === '(' || t === ')' ? t : t.replace(/^\d+\.(\.\.)?/, '').replace(/^\.+/, '').replace(/[!?]+$/, '').replace(/[+#]+$/, (x) => x[0])))
+    .filter((t) => t && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t) && !/^\d+\.*$/.test(t))
+    .map((t) => t.replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O'));
+}
+
+interface MoveNode { san: string; kids: MoveNode[] }
+
+/** The game as a tree: the first child of each node is the main continuation, the others its variations. */
+function moveTree(tokens: string[]): MoveNode {
+  const root: MoveNode = { san: '', kids: [] };
+  let cur = root;
+  let before: MoveNode | null = null;   // where the last move was played from
+  const stack: { cur: MoveNode; before: MoveNode | null }[] = [];
+  for (const t of tokens) {
+    if (t === '(') { stack.push({ cur, before }); cur = before ?? cur; before = null; continue; }
+    if (t === ')') { const s = stack.pop(); if (s) ({ cur, before } = s); continue; }
+    let next = cur.kids.find((k) => k.san === t);
+    if (!next) { next = { san: t, kids: [] }; cur.kids.push(next); }
+    before = cur;
+    cur = next;
+  }
+  return root;
+}
+
+export interface TreeReport extends ParseReport {
+  /** lines that come from a variation rather than a game's main line */
+  fromVariations: number;
+}
+
+/**
+ * Every line in a PGN, variations included: each end of a variation is a line. Its name is the game's
+ * (White, or Event), and the moves where it leaves the main line go in the subtitle: «Aceptada · 5.e3».
+ */
+export function parseLines(text: string, maxLines = 3000): TreeReport {
+  const report: TreeReport = { lines: [], trimmedVariations: 0, errors: [], fromVariations: 0 };
+  const seen = new Set<string>();
+  splitGames(text).forEach((game, index) => {
+    const h = headers(game);
+    const white = (h.White ?? '').trim();
+    const black = (h.Black ?? '').trim();
+    const event = (h.Event ?? '').replace(/^\?$/, '');
+    const name = lineName({ white, black }) || event || `Partida ${index + 1}`;
+    const movetext = game.split('\n').filter((l) => !l.trim().startsWith('[')).join('\n');
+    const fen = h.SetUp === '1' && h.FEN ? h.FEN : undefined;
+    let chess: Chess;
+    try { chess = new Chess(fen ?? START_FEN); } catch { report.errors.push({ index, name, reason: 'FEN inicial no válido' }); return; }
+    const root = moveTree(treeTokens(movetext));
+    if (!root.kids.length) { report.errors.push({ index, name, reason: 'La partida no tiene jugadas' }); return; }
+    const uci: string[] = [];
+    const devs: string[] = [];
+    const visit = (node: MoveNode) => {
+      if (report.lines.length >= maxLines) return;
+      if (!node.kids.length) {
+        const key = (fen ?? '') + uci.join(' ');
+        if (seen.has(key)) return;
+        seen.add(key);
+        if (devs.length) report.fromVariations++;
+        const sub = [black && black !== '?' ? black : '', ...devs.slice(-3)].filter(Boolean).join(' · ');
+        report.lines.push({
+          id: hash(key + name + index),
+          event,
+          white: white && white !== '?' ? white : event || `Partida ${index + 1}`,
+          black: sub,
+          ...(fen ? { fen } : {}),
+          uci: uci.join(' '),
+        });
+        return;
+      }
+      node.kids.forEach((kid, i) => {
+        const no = chess.moveNumber(), turn = chess.turn();
+        let mv;
+        try { mv = chess.move(kid.san, { strict: false }); } catch {
+          report.errors.push({ index, name, reason: `Jugada no válida: ${kid.san} (tras ${uci.length} medias jugadas)` });
+          return;
+        }
+        uci.push(mv.from + mv.to + (mv.promotion ?? ''));
+        if (i > 0) devs.push(`${no}${turn === 'w' ? '.' : '...'}${mv.san}`);
+        visit(kid);
+        if (i > 0) devs.pop();
+        uci.pop();
+        chess.undo();
+      });
+    };
+    visit(root);
+  });
+  return report;
+}
+
 export { START_FEN };
