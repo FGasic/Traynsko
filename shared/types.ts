@@ -41,8 +41,50 @@ export interface PlayerStats {
   last: string;        // ISO date of last game
 }
 
+/**
+ * Where an account stands. `new`: signed in, request not sent yet; `pending`: waiting for the master;
+ * accounts from before approvals existed have no status and count as approved.
+ */
+export type AccountStatus = 'new' | 'pending' | 'approved' | 'rejected' | 'suspended';
+
+/** One of the player's own repertoires, as listed in «Mis repertorios». */
+export interface OwnWorld extends PublicWorld {
+  color: 'w' | 'b';
+}
+
+/** What the owner needs to edit the open repertoire (sent with its content, only to its owner). */
+export interface OwnEdit {
+  /** content version: an edit based on an older one is refused (changed on another device) */
+  ver: number;
+  /** colour for a first chapter */
+  color: 'w' | 'b';
+  /** most lines this repertoire may hold now (50, or more for one the master gave with more) */
+  limit: number;
+}
+
+/** An account as the master sees it. */
+export interface AccountInfo {
+  id: string;
+  name: string;
+  status: AccountStatus;
+  createdAt: string;
+  lastSeen: string;
+  request?: { message: string; at: string };
+  /** repertoires the account owns now, and how many it may own */
+  owned: number;
+  limit: number;
+  customLimit: boolean;
+}
+
 export interface AdminWorld extends PublicWorld {
   password: string;
+  /** Lichess id of the person it belongs to (they can edit it); none: the master's */
+  owner: string | null;
+  ownerName: string | null;
+  /** built by its owner: no key, only the owner (and the master) enter */
+  keyless: boolean;
+  /** deleted by its owner: the master can restore it until it is purged */
+  deletedAt: string | null;
   active: boolean;
   /** shown in everyone's Biblioteca (personal repertoires are not) */
   listed: boolean;

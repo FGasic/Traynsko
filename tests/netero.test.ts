@@ -329,6 +329,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   const wid = ((await call('POST', '/api/admin/worlds', { name: 'Benko', password: 'benko-2026' }, admin)).body as any).world.id;
   await call('POST', `/api/admin/worlds/${wid}/reps`, { name: 'Benko Principal', color: 'b', lines: benko }, admin);
   const ut = ((await call('POST', '/api/auth/lichess', { code: 'Netero', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
+  await call('PATCH', '/api/admin/accounts/netero', { status: 'approved' }, admin);   // new accounts wait for the master
   const wt = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ut)).body as any).entries[0].token;
   const guest = ((await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' })).body as any).entries[0].token;
   const content = (await call('GET', '/api/content', {}, wt, ut)).body as any;
@@ -398,6 +399,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(top?.n === 1 && top.top[0].name === 'Netero' && Math.round(top.top[0].nota) === 92, 'top: the best nota of the account (not every session)');
   // a second account in the same repertoire
   const ub = ((await call('POST', '/api/auth/lichess', { code: 'Bea', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
+  await call('PATCH', '/api/admin/accounts/bea', { status: 'approved' }, admin);   // new accounts wait for the master
   const wb = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ub)).body as any).entries[0].token;
   await call('POST', '/api/netero', { session: session(p1, 1500) }, wb, ub);
   r = await call('GET', '/api/netero', {}, wt, ut);
@@ -424,6 +426,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(top.n === 1 && top.top[0].name === 'Bea', 'top: a deleted account leaves the Top 3');
   // deleting the repertoire too
   const ut2 = ((await call('POST', '/api/auth/lichess', { code: 'Otra', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
+  await call('PATCH', '/api/admin/accounts/otra', { status: 'approved' }, admin);   // new accounts wait for the master
   const wt2 = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ut2)).body as any).entries[0].token;
   await call('POST', '/api/netero', { session: session(p1, 1000) }, wt2, ut2);
   check(!!(await kv.get(`tr:nt:${wid}:otra`)), 'netero: saved for another account');

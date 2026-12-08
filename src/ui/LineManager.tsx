@@ -37,9 +37,15 @@ interface Props {
   orderAt: string | undefined;
   onLineOrder(v: 'random' | 'ordered'): void;
   onRestartOrder(): void;
+  /** the owner of the repertoire can also edit a line from its ⋯ menu */
+  onEditLine?(action: LineEditAction, view: LineView): void;
+  /** there is another chapter to move a line to */
+  canMove?: boolean;
 }
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder }: Props) {
+type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
+
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove }: Props) {
   const index = useMemo(() => buildIndex(reps), [reps]);
   const repIds = useMemo(() => reps.map((r) => r.id), [reps]);
   const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps]);
@@ -196,7 +202,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                           <button type="button" class="icon-btn lm-more" aria-label={`Opciones del conjunto ${set.name}`} onClick={() => setMenu({ kind: 'set', set, rep: rep.id, siblings })}><Dots /></button>
                         </header>
                         {!closed && (vis.length
-                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} />)}</ol>
+                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} />)}</ol>
                           : <p class="lm-empty">Arrastra líneas aquí, o usa <Dots size={14} /> › Mover en cada línea.</p>)}
                       </section>
                     );
@@ -210,7 +216,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                       <section class={`lm-set loose ${blocks.length ? '' : 'bare'} ${drag.state?.over === 'loose:' + rep.id ? 'drop' : ''}`} data-drop={`loose:${rep.id}`} data-rep={rep.id} aria-label="Líneas sin conjunto">
                         {blocks.length > 0 && <header class="lm-loose-head"><span>Sin conjunto</span><span class="lm-count">{lay.loose.length}</span></header>}
                         {vis.length
-                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} />)}</ol>
+                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} />)}</ol>
                           : <p class="lm-empty">Todas las líneas están en algún conjunto. Arrastra una aquí para sacarla.</p>}
                       </section>
                     );
@@ -231,7 +237,9 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       {menu?.kind === 'line' && (
         <MoveSheet
           title={lineTitle(menu.view.line, menu.view.index)}
-          eyebrow="Mover línea"
+          eyebrow={onEditLine ? 'Línea' : 'Mover línea'}
+          edit={onEditLine ? (a) => { const v = menu.view; setMenu(null); onEditLine(a, v); } : undefined}
+          canMove={canMove}
           current={picks.sets.find((s) => s.lines.includes(menu.view.key))?.id ?? null}
           sets={setsFor(menu.view.rep.id)}
           onPick={(id) => { onChange(moveLines(picks, [menu.view.key], id)); setMenu(null); toast(id ? `Línea movida a «${picks.sets.find((s) => s.id === id)!.name}».` : 'Línea fuera de su conjunto.'); }}
@@ -281,8 +289,8 @@ function Moves({ tokens }: { tokens: MoveToken[] }) {
   return <>{tokens.map((t, i) => <>{i > 0 && ' '}{t.num && <span class="mn">{t.num}</span>}{t.hit ? <mark>{t.text}</mark> : t.text}</>)}</>;
 }
 
-function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging }: {
-  v: LineView; on: boolean; next: boolean; hits?: Set<number>; full: boolean; dragging: boolean;
+function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging, editable }: {
+  v: LineView; on: boolean; next: boolean; hits?: Set<number>; full: boolean; dragging: boolean; editable?: boolean;
   onFull(): void; onToggle(): void; onMenu(): void; onGrab(e: PointerEvent): void;
 }) {
   const title = lineTitle(v.line, v.index);
@@ -303,7 +311,7 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
         {!full && <span class="lm-moves">{ex.head && '… '}<Moves tokens={ex.tokens} />{ex.tail && ' …'}</span>}
       </button>
       <span class="lm-len">{moves} jug.</span>
-      <button type="button" class="icon-btn lm-more" aria-label={`Mover ${title}`} onClick={onMenu}><Dots /></button>
+      <button type="button" class="icon-btn lm-more" aria-label={`${editable ? 'Opciones de' : 'Mover'} ${title}`} onClick={onMenu}><Dots /></button>
       {full && <p class="lm-full"><Moves tokens={moveTokens(v, 0, v.sans.length, hits)} /></p>}
     </li>
   );
@@ -339,15 +347,27 @@ function Sheet({ label, onClose, children }: { label: string; onClose(): void; c
   );
 }
 
-function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onCreate, onClose }: {
+function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onCreate, onClose, edit, canMove }: {
   eyebrow: string; title: string; current: string | null | undefined; sets: LineSet[]; suggestion?: string;
   onPick(id: string | null): void; onCreate(name: string): void; onClose(): void;
+  edit?(action: LineEditAction): void; canMove?: boolean;
 }) {
   return (
     <Sheet label={eyebrow} onClose={onClose}>
       <div class="gate-body">
         <span class="eyebrow">{eyebrow}</span>
         <h2 class="lm-sheet-title">{title}</h2>
+        {edit && (
+          <div class="row-actions lm-edit">
+            <button type="button" class="btn ghost small" onClick={() => edit('extend')}><Icon name="next" size={16} />Alargar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('branch')}><Icon name="plus" size={16} />Nueva línea desde aquí</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('trim')}><Icon name="x" size={16} />Recortar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('rename')}><Icon name="edit" size={16} />Renombrar</button>
+            {canMove && <button type="button" class="btn ghost small" onClick={() => edit('move')}><Icon name="library" size={16} />Mover a otro capítulo</button>}
+            <button type="button" class="btn ghost small danger-text" onClick={() => edit('delete')}><Icon name="trash" size={16} />Borrar</button>
+          </div>
+        )}
+        {edit && <span class="field-label">Mover a un conjunto</span>}
       </div>
       <div class="lm-targets" role="list">
         {sets.map((s) => (

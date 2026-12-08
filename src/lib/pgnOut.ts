@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { fmtClk } from './clock';
 import { START_FEN } from './pgn';
 
@@ -60,4 +61,27 @@ export function gameToPgn(g: GameRecord): string {
 
 export function gamesToPgn(games: GameRecord[]): string {
   return [...games].sort((a, b) => a.date.localeCompare(b.date)).map(gameToPgn).join('\n');
+}
+
+/** A repertoire as PGN: one game per line, its chapter as Event, its name as White and Black (imports back as it is). */
+export function linesToPgn(reps: { name: string; lines: import('../../shared/types').Line[] }[]): string {
+  const out: string[] = [];
+  for (const r of reps) {
+    for (const l of r.lines) {
+      const fen = l.fen && l.fen !== START_FEN ? l.fen : undefined;
+      const tags: [string, string][] = [['Event', r.name], ['Site', 'Traynsko'], ['White', l.white || '?'], ['Black', l.black || '?'], ['Result', '*']];
+      if (fen) tags.push(['SetUp', '1'], ['FEN', fen]);
+      const c = new Chess(fen ?? START_FEN);
+      const parts: string[] = [];
+      l.uci.split(' ').filter(Boolean).forEach((u, i) => {
+        const no = c.moveNumber(), turn = c.turn();
+        const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+        if (turn === 'w') parts.push(`${no}.`); else if (i === 0) parts.push(`${no}...`);
+        parts.push(m.san);
+      });
+      parts.push('*');
+      out.push(tags.map(([k, v]) => `[${k} "${esc(v)}"]`).join('\n') + '\n\n' + parts.join(' '));
+    }
+  }
+  return out.join('\n\n') + '\n';
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { AdminWorld, Emblem as EmblemName, GameRecord, GameSummary, Member, PlayerStats, PublicWorld } from '../../shared/types';
+import type { AccountInfo, AdminWorld, Emblem as EmblemName, GameRecord, GameSummary, Member, PlayerStats, PublicWorld } from '../../shared/types';
+import { OWN } from '../../shared/repertoire';
 import { ACCOUNT_PREFIX } from '../../shared/atlas';
 import { lichessProfile } from '../lib/lichess';
 import { api } from '../lib/api';
@@ -23,16 +24,21 @@ interface Props {
 
 export function AdminRoom(p: Props) {
   const [worlds, setWorlds] = useState<AdminWorld[] | null>(null);
+  const [accounts, setAccounts] = useState<AccountInfo[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
-  const [view, setView] = useState<'worlds' | 'users'>('worlds');
+  const [view, setView] = useState<'worlds' | 'requests' | 'accounts' | 'users'>('worlds');
   const [person, setPerson] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);   // person whose games to show when opening a repertoire from a profile
   const [creating, setCreating] = useState(false);
 
   const load = async () => {
     setErr(null);
-    try { setWorlds(await api.admin.overview(p.token)); }
+    try {
+      const [w, a] = await Promise.all([api.admin.overview(p.token), api.admin.accounts(p.token)]);
+      setWorlds(w);
+      setAccounts(a);
+    }
     catch (e: any) { if (!p.onAuthFail(e)) setErr(e.message); }
   };
   useEffect(() => { load(); }, []);
@@ -47,6 +53,9 @@ export function AdminRoom(p: Props) {
   const who = person ? everyone.find((x) => x.id === person) ?? null : null;
   const back = sel ? () => { setSel(null); setFocus(null); } : who ? () => setPerson(null) : p.onExit;
   const backLabel = sel ? (who ? who.name : 'Todos los repertorios') : who ? 'Todos los usuarios' : 'Salir de la Sala';
+  const pending = (accounts ?? []).filter((a) => a.status === 'pending');
+  const setAccount = (a: AccountInfo, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }, ok: string) =>
+    guard(() => api.admin.updateAccount(p.token, a.id, patch), ok);
   const setAccess = (w: { id: string; name: string }, id: string, name: string, allowed: boolean) =>
     guard(() => api.admin.setAccess(p.token, w.id, id, !allowed, name), allowed ? `${name} vuelve a tener acceso a «${w.name}».` : `${name} ya no puede entrar a «${w.name}».`);
 
@@ -66,11 +75,15 @@ export function AdminRoom(p: Props) {
 
         {worlds && !world && !who && (
           <div class="segmented room-nav" role="tablist" aria-label="Sala del maestro">
-            <button type="button" role="tab" aria-selected={view === 'worlds'} class={view === 'worlds' ? 'active' : ''} onClick={() => setView('worlds')}>Repertorios · {worlds.length}</button>
+            <button type="button" role="tab" aria-selected={view === 'worlds'} class={view === 'worlds' ? 'active' : ''} onClick={() => setView('worlds')}>Repertorios · {worlds.filter((w) => !w.deletedAt).length}</button>
+            <button type="button" role="tab" aria-selected={view === 'requests'} class={`${view === 'requests' ? 'active' : ''} ${pending.length ? 'has-news' : ''}`} onClick={() => setView('requests')}>Solicitudes · {pending.length}</button>
+            <button type="button" role="tab" aria-selected={view === 'accounts'} class={view === 'accounts' ? 'active' : ''} onClick={() => setView('accounts')}>Cuentas · {(accounts ?? []).length}</button>
             <button type="button" role="tab" aria-selected={view === 'users'} class={view === 'users' ? 'active' : ''} onClick={() => setView('users')}>Usuarios · {everyone.length}</button>
           </div>
         )}
 
+        {worlds && !world && !who && view === 'requests' && <RequestsList list={pending} onSet={setAccount} />}
+        {worlds && !world && !who && view === 'accounts' && <AccountsList list={accounts ?? []} onSet={setAccount} />}
         {worlds && !world && !who && view === 'users' && <UsersList people={everyone} onOpen={setPerson} />}
         {worlds && !world && who && (
           <Profile person={who} onAccess={setAccess} onGames={(w) => { setFocus(who.id); setSel(w.id); }} />
@@ -91,14 +104,14 @@ export function AdminRoom(p: Props) {
             )}
             <ul class="admin-worlds">
               {worlds.map((w, i) => (
-                <li class={`aw ${w.active ? '' : 'hidden-world'}`}>
+                <li class={`aw ${w.active && !w.deletedAt ? '' : 'hidden-world'}`}>
                   <button type="button" class="aw-main" onClick={() => setSel(w.id)}>
                     <Emblem emblem={w.emblem} hue={w.hue} size={48} />
                     <span class="aw-id">
-                      <span class="aw-name">{w.name}{!w.active && <em class="tag">Cerrado</em>}{w.listed ? <em class="tag">Biblioteca</em> : <em class="tag">Privado</em>}{w.accountOnly && <em class="tag">Solo Lichess</em>}</span>
+                      <span class="aw-name">{w.name}{w.deletedAt && <em class="tag bad">Borrado</em>}{!w.active && <em class="tag">Cerrado</em>}{w.owner && <em class="tag own">De {w.ownerName}</em>}{w.keyless ? <em class="tag">Sin clave</em> : w.listed ? <em class="tag">Biblioteca</em> : <em class="tag">Privado</em>}{w.accountOnly && !w.keyless && <em class="tag">Solo Lichess</em>}</span>
                       <span class="aw-meta">{w.lineCount} líneas · {peopleOf(w).length} {peopleOf(w).length === 1 ? 'persona' : 'personas'} · {w.gameCount} partidas</span>
                     </span>
-                    <span class="aw-key"><span class="field-label">Clave</span><code>{w.password}</code></span>
+                    <span class="aw-key"><span class="field-label">Clave</span><code>{w.keyless ? '—' : w.password}</code></span>
                   </button>
                   <span class="aw-order">
                     <button type="button" class="icon-btn" aria-label="Subir" disabled={i === 0} onClick={() => guard(() => api.admin.moveWorld(p.token, w.id, 'up'))}>▲</button>
@@ -173,15 +186,32 @@ function WorldEditor({ world, token, boardTheme, toast, guard, onPlay, onAuthFai
         <button type="button" class="btn primary" onClick={play}>Jugar en este repertorio</button>
       </header>
 
+      {world.deletedAt && (
+        <div class="notice bad deleted-note">
+          Su dueño lo borró el {fmtDay(world.deletedAt)}. Se elimina para siempre el {fmtDay(new Date(Date.parse(world.deletedAt) + OWN.keepDeletedDays * 864e5).toISOString())}.
+          <button type="button" class="btn primary small" onClick={() => guard(() => api.admin.restore(token, world.id), `«${world.name}» restaurado.`)}>Restaurar</button>
+        </div>
+      )}
+
+      <OwnerPanel world={world} onSet={(owner, ok) => guard(() => api.admin.setOwner(token, world.id, owner), ok)} />
+      <ActivityPanel token={token} world={world} onAuthFail={onAuthFail} />
+
       {/* Access */}
       <section class="panel">
         <h2 class="section-title">Acceso</h2>
-        <div class="key-row">
-          <span class="field-label">Clave actual</span>
-          <code class="key">{world.password}</code>
-          <button type="button" class="btn ghost small" onClick={() => copy(world.password)}><Icon name="copy" size={16} />Copiar</button>
-          {newPw === null && <button type="button" class="btn ghost small" onClick={() => setNewPw('')}>Cambiar clave</button>}
-        </div>
+        {world.keyless ? (
+          <div class="key-row">
+            <span class="help">Sin clave: solo entra su dueño (y tú, desde aquí).</span>
+            {newPw === null && <button type="button" class="btn ghost small" onClick={() => setNewPw('')}>Ponerle una clave</button>}
+          </div>
+        ) : (
+          <div class="key-row">
+            <span class="field-label">Clave actual</span>
+            <code class="key">{world.password}</code>
+            <button type="button" class="btn ghost small" onClick={() => copy(world.password)}><Icon name="copy" size={16} />Copiar</button>
+            {newPw === null && <button type="button" class="btn ghost small" onClick={() => setNewPw('')}>Cambiar clave</button>}
+          </div>
+        )}
         {newPw !== null && (
           <form class="inline-form" onSubmit={async (e) => {
             e.preventDefault();
@@ -610,5 +640,139 @@ function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w:
         <p class="help">Bloquear no cambia la clave ni afecta a nadie más: esta persona queda fuera al instante y no puede volver a entrar. Sus partidas se conservan.</p>
       </section>
     </div>
+  );
+}
+
+/* ---------------- who a repertoire belongs to ---------------- */
+
+function OwnerPanel({ world, onSet }: { world: AdminWorld; onSet(owner: string | null, ok: string): Promise<boolean> }) {
+  const [who, setWho] = useState('');
+  return (
+    <section class="panel">
+      <h2 class="section-title">Dueño</h2>
+      {world.owner
+        ? <p class="help">Es de <b>{world.ownerName}</b> (Lichess: {world.owner}): puede editar sus líneas y entrar sin clave.</p>
+        : <p class="help">Es tuyo. Asígnalo a un alumno para que pueda editarlo él mismo; la clave, si tiene, sigue funcionando para los demás.</p>}
+      <form class="inline-form" onSubmit={async (e) => {
+        e.preventDefault();
+        const id = who.trim();
+        if (id && await onSet(id, `«${world.name}» ahora es de ${id}.`)) setWho('');
+      }}>
+        <input class="input" value={who} placeholder="Usuario de Lichess" autoComplete="off" autoCapitalize="off" aria-label="Usuario de Lichess del nuevo dueño" onInput={(e) => setWho((e.target as HTMLInputElement).value)} />
+        <button type="submit" class="btn primary small" disabled={!who.trim()}>{world.owner ? 'Cambiar dueño' : 'Asignar'}</button>
+        {world.owner && <button type="button" class="btn ghost small" onClick={() => onSet(null, `«${world.name}» vuelve a ser tuyo.`)}>Devolver al maestro</button>}
+      </form>
+      <p class="help">La cuenta tiene que haber entrado antes a Traynsko con Lichess.</p>
+    </section>
+  );
+}
+
+/* ---------------- accounts: requests, limits, suspensions ---------------- */
+
+const STATUS_LABEL: Record<AccountInfo['status'], string> = { new: 'Sin solicitud', pending: 'Pendiente', approved: 'Aprobada', rejected: 'Rechazada', suspended: 'Suspendida' };
+type SetAccount = (a: AccountInfo, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }, ok: string) => Promise<boolean>;
+
+function RequestsList({ list, onSet }: { list: AccountInfo[]; onSet: SetAccount }) {
+  return (
+    <>
+      <header class="page-head">
+        <div>
+          <span class="eyebrow">Quién quiere entrar</span>
+          <h1>Solicitudes</h1>
+          <p class="lede">Nadie entra a Traynsko sin tu visto bueno. Si invitas a alguien tú mismo, apruébalo aquí cuando envíe su solicitud.</p>
+        </div>
+      </header>
+      {list.length === 0 && <div class="empty"><h2>No hay solicitudes pendientes</h2><p>Cuando alguien entre con Lichess y envíe su solicitud, aparecerá aquí.</p></div>}
+      <ul class="requests">
+        {list.map((a) => (
+          <li class="request">
+            <div class="rq-id">
+              <a class="rq-name" href={lichessProfile(a.id)} target="_blank" rel="noopener noreferrer">{a.name}<Icon name="external" size={14} /></a>
+              <span class="rq-meta">Solicitó el {fmtDay(a.request?.at ?? a.createdAt)}</span>
+              {a.request?.message && <p class="quote">«{a.request.message}»</p>}
+            </div>
+            <div class="rq-actions">
+              <button type="button" class="btn primary small" onClick={() => onSet(a, { status: 'approved' }, `${a.name} ya puede entrar.`)}><Icon name="check" size={16} />Aprobar</button>
+              <button type="button" class="btn ghost small" onClick={() => onSet(a, { status: 'rejected' }, `Solicitud de ${a.name} rechazada.`)}>Rechazar</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function AccountsList({ list, onSet }: { list: AccountInfo[]; onSet: SetAccount }) {
+  return (
+    <>
+      <header class="page-head">
+        <div>
+          <span class="eyebrow">Cuentas de Lichess</span>
+          <h1>Cuentas</h1>
+          <p class="lede">Cada cuenta puede tener {OWN.repertoires} repertorios propios; amplíalo a quien lo necesite. Suspender deja fuera a la persona al instante, sin borrar nada.</p>
+        </div>
+      </header>
+      {list.length === 0 && <div class="empty"><h2>Todavía no hay cuentas</h2></div>}
+      {list.length > 0 && (
+        <div class="table-wrap">
+          <table class="students accounts">
+            <thead><tr><th>Cuenta</th><th>Estado</th><th>Repertorios propios</th><th>Última vez</th><th /></tr></thead>
+            <tbody>
+              {list.map((a) => (
+                <tr class={a.status === 'suspended' || a.status === 'rejected' ? 'blocked' : ''}>
+                  <td><a href={lichessProfile(a.id)} target="_blank" rel="noopener noreferrer"><b>{a.name}</b></a></td>
+                  <td><span class={`acc-status st-${a.status}`}>{STATUS_LABEL[a.status]}</span></td>
+                  <td>
+                    <span class="limit-ctl">
+                      <span>{a.owned}/{a.limit}</span>
+                      <button type="button" class="icon-btn small" aria-label={`Un repertorio menos para ${a.name}`} disabled={a.limit <= 0} onClick={() => onSet(a, { repLimit: a.limit - 1 }, `${a.name}: ${a.limit - 1} repertorios.`)}>−</button>
+                      <button type="button" class="icon-btn small" aria-label={`Un repertorio más para ${a.name}`} disabled={a.limit >= OWN.maxRepertoires} onClick={() => onSet(a, { repLimit: a.limit + 1 }, `${a.name}: ${a.limit + 1} repertorios.`)}>+</button>
+                      {a.customLimit && <button type="button" class="link" onClick={() => onSet(a, { repLimit: null }, `${a.name}: vuelve a ${OWN.repertoires} repertorios.`)}>volver a {OWN.repertoires}</button>}
+                    </span>
+                  </td>
+                  <td>{fmtDay(a.lastSeen)}</td>
+                  <td>
+                    {a.status === 'approved' && <button type="button" class="btn ghost small danger-text" onClick={() => onSet(a, { status: 'suspended' }, `${a.name} queda suspendido.`)}>Suspender</button>}
+                    {a.status === 'suspended' && <button type="button" class="btn ghost small" onClick={() => onSet(a, { status: 'approved' }, `${a.name} vuelve a tener acceso.`)}>Reactivar</button>}
+                    {(a.status === 'rejected' || a.status === 'new' || a.status === 'pending') && <button type="button" class="btn ghost small" onClick={() => onSet(a, { status: 'approved' }, `${a.name} ya puede entrar.`)}>Aprobar</button>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ---------------- what happened in a repertoire ---------------- */
+
+function ActivityPanel({ token, world, onAuthFail }: { token: string; world: AdminWorld; onAuthFail(e: unknown): boolean }) {
+  const [events, setEvents] = useState<{ at: string; by: string; name: string; text: string }[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const load = () => { setErr(null); api.admin.log(token, world.id).then(setEvents).catch((e) => { if (!onAuthFail(e)) setErr(e.message); }); };
+  useEffect(load, [world.id, world.lineCount, world.owner, world.deletedAt, world.name]);
+  const when = (iso: string) => new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const shown = events ? (all ? events : events.slice(0, 12)) : [];
+  return (
+    <section class="panel">
+      <div class="panel-head">
+        <h2 class="section-title">Actividad</h2>
+        <button type="button" class="btn ghost small" onClick={load}><Icon name="refresh" size={14} />Actualizar</button>
+      </div>
+      {err && <p class="notice bad">{err}</p>}
+      {!events && !err && <div class="loading"><div class="spinner" />Cargando…</div>}
+      {events && events.length === 0 && <p class="help">Todavía no hay cambios registrados.</p>}
+      {shown.length > 0 && (
+        <ol class="activity">
+          {shown.map((e) => (
+            <li><span class="act-when">{when(e.at)}</span><span class={`act-who ${e.by === 'master' ? 'master' : ''}`}>{e.name}</span><span class="act-text">{e.text}</span></li>
+          ))}
+        </ol>
+      )}
+      {events && events.length > 12 && <button type="button" class="link" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todo (${events.length})`}</button>}
+    </section>
   );
 }

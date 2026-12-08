@@ -102,6 +102,7 @@ const S = (o: Partial<Streak>): Streak => ({ cur: 0, best: 0, last: '', truces: 
   };
   const w1 = await mk('Benko', 'benko-camp'), w2 = await mk('Benko 2', 'benko-camp2');
   const ut = ((await call('POST', '/api/auth/lichess', { code: 'Camp', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
+  await call('PATCH', '/api/admin/accounts/camp', { status: 'approved' }, admin);   // new accounts wait for the master
   const t1 = ((await call('POST', '/api/enter', { password: 'benko-camp' }, undefined, ut)).body as any).entries[0].token;
   const t2 = ((await call('POST', '/api/enter', { password: 'benko-camp2' }, undefined, ut)).body as any).entries[0].token;
   const guest = ((await call('POST', '/api/enter', { password: 'benko-camp', name: 'Invitado' })).body as any).entries[0].token;
@@ -135,6 +136,7 @@ const S = (o: Partial<Streak>): Streak => ({ cur: 0, best: 0, last: '', truces: 
   check((await kv.get(`tr:cp:${w1}:camp`)) === null && (await kv.get(`tr:cp:${w2}:camp`)) === null && (await kv.get('tr:ns:camp')) === null && (await kv.get('tr:nc:camp')) === null, 'campaign: removed with the account');
   // deleting a repertoire deletes its Campaigns
   const ut2 = ((await call('POST', '/api/auth/lichess', { code: 'Otro', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
+  await call('PATCH', '/api/admin/accounts/otro', { status: 'approved' }, admin);   // new accounts wait for the master
   const t3 = ((await call('POST', '/api/enter', { password: 'benko-camp' }, undefined, ut2)).body as any).entries[0].token;
   await call('POST', '/api/campaign', { finish: { day, result: 'draw', moves: 50, resigned: false, rival: 'GM Q', nota: 70 } }, t3, ut2);
   check(!!(await kv.get(`tr:cp:${w1}:otro`)), 'campaign: saved for another account');

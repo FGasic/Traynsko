@@ -4,6 +4,8 @@ Entrenador de repertorio de ajedrez. Repites una línea de tu repertorio con el 
 
 ## Entrar y entrenar
 
+- **Solo con cuentas aprobadas.** Quien entra con Lichess por primera vez envía una solicitud (con un mensaje opcional) y espera a que el maestro la apruebe en la Sala. Hasta entonces solo ve el estado de su solicitud. Las cuentas que ya existían antes de las aprobaciones quedan aprobadas.
+- **Mis repertorios**: cada cuenta aprobada crea sus propios repertorios (7 por cuenta, ampliable por el maestro a cuentas concretas; hasta 50 líneas cada uno) y entra a ellos sin clave. Ver «Repertorios propios».
 - **Portada** (pulsando el título): solo los repertorios que ya abriste en este dispositivo. Para otro, basta su clave: la clave dice a qué repertorio (o repertorios) da acceso, así que la portada nunca muestra el catálogo.
 - **Biblioteca**: las líneas del repertorio abierto y, debajo, los demás repertorios visibles (se abren con su clave).
   - Cada jugador elige qué líneas entrena (por línea, por conjunto o por capítulo) y las agrupa en **conjuntos** propios: se crean, renombran, ordenan, pliegan (queda solo el título) y se llenan arrastrando cada línea por su asa (ratón o dedo, con desplazamiento automático) o desde su menú ⋯.
@@ -38,6 +40,18 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - **Colección de rivales**: cada GM al que ganas o haces tablas queda en el Atlas.
 - La Campaña empezada antes de medianoche cuenta para su día. Todo se guarda en el dispositivo tras cada paso (la partida también) y se puede continuar después de cerrar la app.
 - En Entrenar, mientras la Campaña de hoy esté pendiente, aparece un aviso que lleva a ella. Las partidas de Campaña quedan en el registro marcadas «Campaña».
+
+## Repertorios propios
+
+- **Nuevo repertorio**: nombre y color. Después, **Añadir líneas** (Biblioteca) desde un PGN subido, arrastrado o pegado: cada partida y **cada variante** es una línea, con nombre automático («Benko · Aceptada · 5.e3»).
+- **Vista previa** antes de guardar: cada línea aparece como *Nueva*, *Alarga una línea* (sustituye a la guardada que es su comienzo), *Ya está*, *Sin jugadas tuyas* o *Contradicción*. Hay contradicción cuando en una misma posición (también por transposición) y con tu color al turno dos líneas juegan distinto: se explica con las jugadas y se resuelve con *Elegir esta* (las líneas que la contradicen se dejan fuera o se borran, avisando antes).
+- **En el tablero** (*Añadir líneas › Tablero*): se juegan las jugadas de ambos bandos; unas flechas y unos botones muestran lo que el repertorio ya juega en esa posición (verde: tus jugadas; azul: respuestas del rival), y tocar una jugada de la lista vuelve a ella para ramificar. La línea se comprueba como una importación (nueva, alarga otra y la sustituye, ya está, contradicción) y se le sugiere nombre a partir de la línea de la que sale.
+- **Menú ⋯ de cada línea** (solo el dueño): alargar o *nueva línea desde aquí* (en el tablero), recortar (se toca la última jugada que se conserva), renombrar, mover a otro capítulo o borrar, con *Deshacer* unos segundos. Renombrar conserva emblema y récords; cambiar jugadas hace de ella una línea nueva.
+- **Repertorio** (botón junto a *Añadir líneas*): renombrar, capítulos (hasta 10: crear, renombrar, ordenar, cambiar de color, borrar con sus líneas), **exportar PGN** (una partida por línea, se vuelve a importar tal cual) y borrar el repertorio. Los capítulos vacíos no aparecen al entrenar.
+- Cada cambio guarda el repertorio entero de una vez (`PUT /api/mine/:id`), así que mover una línea o borrar un capítulo nunca queda a medias.
+- El servidor repite todas las comprobaciones: jugadas legales, máximo de 50 líneas, contradicciones y líneas repetidas o contenidas en otra. Solo se comprueban las líneas nuevas o cambiadas, así que un problema antiguo nunca bloquea otra edición. Un cambio hecho a la vez desde otro dispositivo se rechaza y la app se actualiza.
+- Borrar un repertorio lo quita de inmediato; el maestro puede **restaurarlo** durante 30 días.
+- **Sala del maestro**: *Solicitudes* (aprobar o rechazar), *Cuentas* (estado, repertorios propios y su límite, suspender o reactivar), y en cada repertorio su **actividad** (quién cambió qué y cuándo: líneas añadidas, alargadas, recortadas, movidas o borradas, capítulos, dueño, borrado; los últimos 500 cambios) y su **dueño**: el maestro puede dar a un alumno un repertorio que ya existía para que lo edite él (la clave, si tiene, sigue sirviendo a los demás) o devolverlo al maestro. Si una cuenta se borra, sus repertorios pasan al maestro.
 
 ## Acceso por persona (Sala del maestro → Usuarios)
 
@@ -93,17 +107,17 @@ npx esbuild tests/harness/maia-probe.ts --bundle --format=iife --outfile=.dev/ma
 python3 qa_maia_ref.py         # la red en el navegador frente a la referencia en Python (tests/fixtures/maia_ref.json)
 ```
 
-Cuentas y emblemas, con Lichess simulado (el código devuelto se toma como nombre de usuario):
+Cuentas y emblemas, con Lichess simulado (el código devuelto se toma como nombre de usuario; `DEV_AUTO_APPROVE=1` aprueba las cuentas nuevas sin pasar por la Sala):
 
 ```bash
-DEV_FAKE_LICHESS=1 npm run dev
+DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
 python3 tests/e2e_accounts.py /tmp/qa
 ```
 
 Modo Netero y Campaña, con Lichess simulado:
 
 ```bash
-DEV_FAKE_LICHESS=1 npm run dev
+DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
 python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
@@ -113,6 +127,14 @@ Tablas en un final de torres (con `npm run dev` y datos limpios):
 
 ```bash
 python3 tests/e2e_draws.py /tmp/qa
+```
+
+Copia de seguridad de la base (antes de desplegar un cambio que toque datos guardados):
+
+```bash
+vercel env pull .env.local
+node --env-file=.env.local scripts/backup.mjs dump                 # todas las claves tr:* a backup-FECHA.json
+node --env-file=.env.local scripts/backup.mjs restore archivo.json --yes
 ```
 
 ## Estructura
