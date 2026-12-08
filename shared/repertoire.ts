@@ -19,6 +19,12 @@ export const OWN = {
   maxRepertoires: 50,
   /** chapters in a repertoire someone builds */
   chapters: 10,
+  /** people a repertoire is shared with (members and pending invitations) */
+  members: 100,
+  /** invitations one account may send in a day */
+  invitesPerDay: 50,
+  /** keys keep opening their repertoire (with an approved account) for this long after the change */
+  keysDays: 14,
   name: 60,
   message: 140,
   /** a deleted repertoire can be restored by the master for this long */

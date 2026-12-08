@@ -331,7 +331,9 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   const ut = ((await call('POST', '/api/auth/lichess', { code: 'Netero', verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any).token;
   await call('PATCH', '/api/admin/accounts/netero', { status: 'approved' }, admin);   // new accounts wait for the master
   const wt = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ut)).body as any).entries[0].token;
-  const guest = ((await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' })).body as any).entries[0].token;
+  const noAccount = await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' });
+  check(noAccount.status === 401, 'netero: no guests');
+  const guest = wt;   // a repertoire token with no account behind it
   const content = (await call('GET', '/api/content', {}, wt, ut)).body as any;
   const sreps: Repertoire[] = content.reps;
   const today = new Date().toISOString().slice(0, 10);
