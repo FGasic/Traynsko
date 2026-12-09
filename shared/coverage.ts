@@ -17,7 +17,7 @@
  * Pure: the browser fetches the explorer's answers (through the server) and hands them in.
  */
 import { Chess } from 'chess.js';
-import { moveLabel, posKey, START_FEN } from './repertoire';
+import { moveLabel, posKey, START_FEN, traceLine, type TraceStep } from './repertoire';
 import type { Line } from './types';
 
 export type CovDb = 'masters' | 'lichess';
@@ -46,23 +46,13 @@ export interface CovAnswer { masters: CovDbAnswer | null; lichess: CovDbAnswer |
 /** A line to analyse, with its chapter. */
 export interface CovLine { id: string; repId: string; repName: string; color: 'w' | 'b'; line: Pick<Line, 'fen' | 'uci'> }
 
-interface Step { key: string; fen: string; turn: 'w' | 'b'; uci: string; san: string; label: string }
-interface Traced { l: CovLine; start: string; steps: Step[]; endKey: string; endFen: string }
+type Step = TraceStep;
+interface Traced { l: CovLine; li: number; start: string; steps: Step[]; endKey: string; endFen: string }
 
-/** The position before each move of a line, and the one at its end (null if a move is illegal). */
-function trace(l: CovLine): Traced | null {
-  const start = l.line.fen || START_FEN;
-  let c: Chess;
-  try { c = new Chess(start); } catch { return null; }
-  const steps: Step[] = [];
-  for (const u of l.line.uci.trim().split(/\s+/).filter(Boolean)) {
-    const key = posKey(c), fen = c.fen(), turn = c.turn(), no = c.moveNumber();
-    try {
-      const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-      steps.push({ key, fen, turn, uci: u, san: m.san, label: moveLabel(no, turn, m.san) });
-    } catch { return null; }
-  }
-  return { l, start, steps, endKey: posKey(c), endFen: c.fen() };
+/** The position before each move of a line, and the one at its end (null if a move is illegal). `li`: its index. */
+function trace(l: CovLine, li: number): Traced | null {
+  const t = traceLine(l.line);
+  return t ? { l, li, ...t } : null;
 }
 const keyAt = (t: Traced, i: number) => (i < t.steps.length ? t.steps[i].key : t.endKey);
 const fenAt = (t: Traced, i: number) => (i < t.steps.length ? t.steps[i].fen : t.endFen);
@@ -122,7 +112,23 @@ export interface CoveragePlan {
  * Lines → doors and the positions to ask about. `doors` holds the owner's chosen door per colour (a position
  * key), if any.
  */
+const plans: { sig: string; plan: CoveragePlan }[] = [];
+/** What a set of lines and doors gives: equal inputs give the same (read-only) plan. */
+function linesSig(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>): string {
+  return `${doors.w ?? ''}#${doors.b ?? ''}\n${lines.map((l) => `${l.id}|${l.repId}|${l.repName}|${l.color}|${l.line.fen ?? ''}|${l.line.uci}`).join('\n')}`;
+}
+
 export function planCoverage(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>> = {}): CoveragePlan {
+  const sig = linesSig(lines, doors);
+  const hit = plans.find((p) => p.sig === sig);
+  if (hit) return hit.plan;
+  const plan = makePlan(lines, doors);
+  plans.unshift({ sig, plan });
+  plans.length = Math.min(plans.length, 4);
+  return plan;
+}
+
+function makePlan(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>): CoveragePlan {
   const traced = lines.map(trace).filter((t): t is Traced => !!t && t.steps.length > 0);
   const positions: Record<'w' | 'b', Set<string>> = { w: new Set(), b: new Set() };
   for (const t of traced) {
@@ -204,9 +210,9 @@ export function planCoverage(lines: CovLine[], doors: Partial<Record<'w' | 'b', 
  */
 export function doorFrom(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>> = {}): (number | null)[] {
   const plan = planCoverage(lines, doors);
-  const at = new Map(plan.runs.map((r) => [r.t.l, r.from]));
+  const at = new Map(plan.runs.map((r) => [r.t.li, r.from]));
   const hasDoor = new Set(plan.doors.filter((d) => d.key).map((d) => d.color));
-  return lines.map((l) => at.get(l) ?? (hasDoor.has(l.color) ? null : 0));
+  return lines.map((l, i) => at.get(i) ?? (hasDoor.has(l.color) ? null : 0));
 }
 
 /** A short fingerprint of a line of a colour (to tell which lines changed since the last «Depuración»). */

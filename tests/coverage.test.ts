@@ -50,6 +50,8 @@ const deeper = planCoverage(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) });
 check(deeper.doors[0].lines === 1 && deeper.nodes.every((n) => n.depth >= 8), 'door: a deeper door leaves out the lines that do not reach it');
 check(doorFrom(lines).every((f) => f === 6), 'doorFrom: each line from the end of the trunk');
 check(doorFrom([L('ruso', RUSO)]).join() === '0', 'doorFrom: a single line, from the start');
+check(doorFrom(lines.map((l) => ({ ...l, line: { ...l.line } }))).every((f) => f === 6), 'doorFrom: the same with a copy of the lines (the plan is cached)');
+check(planCoverage(lines.map((l) => ({ ...l }))) === planCoverage(lines), 'planCoverage: equal lines give the cached plan');
 check(doorFrom(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) }).map(String).join() === 'null,8,null', 'doorFrom: lines that miss a chosen door are left out');
 const both = planCoverage([...lines, L('w1', 'e4 e5 Nf3 Nc6 Bb5', 'w', 'r2'), L('w2', 'e4 c5 Nf3 d6 d4', 'w', 'r2')]);
 check(both.doors.length === 2 && both.doors.find((d) => d.color === 'w')!.key === keyAfter('e4'), 'door: one per colour');

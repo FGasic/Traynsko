@@ -53,6 +53,37 @@ export function posKey(c: Chess): string {
 
 export const moveLabel = (moveNo: number, turn: 'w' | 'b', san: string) => `${moveNo}${turn === 'w' ? '.' : '...'}${san}`;
 
+/** A line played out: the position before each move (key and FEN), the move, and where it ends. */
+export interface TraceStep { key: string; fen: string; turn: 'w' | 'b'; uci: string; san: string; label: string }
+export interface Trace { start: string; steps: TraceStep[]; endKey: string; endFen: string }
+
+const traces = new Map<string, Trace | null>();
+/**
+ * `line` played out with chess.js, or null if a move is illegal. Cached (read-only result): the same lines are
+ * played again and again (training rules, the Biblioteca's analyses, the «Depuración»), and a repertoire changes
+ * a few lines at a time, so only those cost anything.
+ */
+export function traceLine(line: Pick<Line, 'fen' | 'uci'>): Trace | null {
+  const start = line.fen || START_FEN;
+  const id = `${start}|${line.uci.trim()}`;
+  const hit = traces.get(id);
+  if (hit !== undefined) return hit;
+  let out: Trace | null = null;
+  try {
+    const c = new Chess(start);
+    const steps: TraceStep[] = [];
+    for (const u of line.uci.trim().split(/\s+/).filter(Boolean)) {
+      const key = posKey(c), fen = c.fen(), turn = c.turn(), no = c.moveNumber();
+      const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      steps.push({ key, fen, turn, uci: u, san: m.san, label: moveLabel(no, turn, m.san) });
+    }
+    out = { start, steps, endKey: posKey(c), endFen: c.fen() };
+  } catch { out = null; }
+  if (traces.size >= 4000) traces.clear();
+  traces.set(id, out);
+  return out;
+}
+
 /** The positions a line goes through and the move played from each, or null if a move is illegal. */
 export function walk(line: Pick<Line, 'fen' | 'uci'>): Ply[] | null {
   let c: Chess;

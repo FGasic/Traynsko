@@ -21,8 +21,9 @@ import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
 import { playerKey, type AccountStatus, type CoverageSettings, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
-import { OWN } from '../../shared/repertoire';
-import { DEFAULT_ORDER, orderRules, type OrderSettings } from '../../shared/order';
+import { OWN, traceLine } from '../../shared/repertoire';
+import { DEFAULT_ORDER, orderRules, primeOrder, type OrderAltFn, type OrderSettings } from '../../shared/order';
+import { idleTasks } from '../lib/idle';
 import { doorFrom, type Depuration } from '../../shared/coverage';
 import { covLinesOf } from '../lib/coverage';
 import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depuration';
@@ -641,10 +642,30 @@ export function App() {
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
   const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
   // «Orden indistinto»: the early moves training accepts in this repertoire
-  const orderAlt = useMemo(() => {
-    const lines = covLinesOf(reps0);
-    return orderRules(lines, order ?? DEFAULT_ORDER, doorFrom(lines, coverage?.doors ?? {}));
+  // worked out when the app is idle (or when training first needs it), never while it opens: on a long repertoire it
+  // takes a moment, and the Biblioteca reuses it (the results are cached by lines)
+  const orderAlt = useMemo<OrderAltFn>(() => {
+    let rules: OrderAltFn | null = null;
+    const get = () => {
+      if (!rules) { const lines = covLinesOf(reps0); rules = orderRules(lines, order ?? DEFAULT_ORDER, doorFrom(lines, coverage?.doors ?? {})); }
+      return rules;
+    };
+    const fn: OrderAltFn & { warm?: () => void } = (start, moves, p, uci) => get()(start, moves, p, uci);
+    fn.warm = () => { get(); };
+    return fn;
   }, [reps0, order, coverage?.doors.w, coverage?.doors.b]);
+  useEffect(() => {
+    if (!reps0.length) return;
+    // line by line in idle time (each step is short), then the rules themselves, which by then are quick
+    const lines = covLinesOf(reps0);
+    let from: (number | null)[] = [];
+    return idleTasks([
+      ...lines.map((l) => () => { traceLine(l.line); }),
+      () => { from = doorFrom(lines, coverage?.doors ?? {}); },
+      ...lines.map((l, i) => () => primeOrder(l.color, l.line, from[i] ?? null)),
+      () => (orderAlt as OrderAltFn & { warm?: () => void }).warm?.(),
+    ]);
+  }, [orderAlt]);
   // With a repertoire open, the cover is drawn over it: the game below keeps its place and its clock.
   const inWorld = !!session && view !== 'room';
   const portal = (

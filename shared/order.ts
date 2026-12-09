@@ -9,7 +9,7 @@
  * kept in the repertoire) and the owner has not switched it off.
  */
 import { Chess } from 'chess.js';
-import { moveLabel, posKey, reorder, START_FEN } from './repertoire';
+import { posKey, reorder, traceLine } from './repertoire';
 
 export const ORDER = {
   /** the early move comes at most this many of the player's moves later in the line */
@@ -58,24 +58,68 @@ export interface OrderCand {
  * is not «indistinto» in a Grünfeld) — and `null` leaves the whole line out.
  */
 export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], from?: (number | null)[]): OrderCand[] {
+  const sig = `${from ? from.map((f) => (f === null || f === undefined ? '-' : f)).join(',') : '*'}\n${lines.map((l) => `${l.color}|${l.line.fen ?? ''}|${l.line.uci}`).join('\n')}`;
+  const hit = found.find((f) => f.sig === sig);
+  if (hit) return hit.cands;
+  const cands = findCandidates(lines, from);
+  found.unshift({ sig, cands });
+  found.length = Math.min(found.length, 4);
+  return cands;
+}
+// the last results (read-only): the app, the Biblioteca and the «Depuración» ask for the same lines
+const found: { sig: string; cands: OrderCand[] }[] = [];
+
+const swaps = new Map<string, boolean>();
+/**
+ * From `fen`, the plies `orig` (the player's move first, then rival, own, …) with the player's last move brought
+ * first: legal, and the same position at the end. Cached by position and plies: the lines share their trunk.
+ */
+function swapOk(key: string, fen: string, orig: string[]): boolean {
+  // a move in between that leaves, lands on or captures on the early move's squares makes it another position
+  const m = orig[orig.length - 1], sq = [m.slice(0, 2), m.slice(2, 4)];
+  for (let i = 0; i < orig.length - 1; i++) if (sq.includes(orig[i].slice(0, 2)) || sq.includes(orig[i].slice(2, 4))) return false;
+  const id = `${key}|${orig.join(' ')}`;
+  const hit = swaps.get(id);
+  if (hit !== undefined) return hit;
+  const own = orig.filter((_, i) => i % 2 === 0);
+  const rival = orig.filter((_, i) => i % 2 === 1);
+  const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
+  const slice = orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
+  let ok = false;
+  try {
+    const a = new Chess(fen), b = new Chess(fen);
+    for (const u of orig) a.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    for (const u of slice) b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    ok = posKey(a) === posKey(b);
+  } catch { ok = false; }
+  if (swaps.size >= 20000) swaps.clear();
+  swaps.set(id, ok);
+  return ok;
+}
+
+/** Does a line's share of the work of `orderCandidates` ahead of time (its trace and its checks are cached). */
+export function primeOrder(color: 'w' | 'b', line: { fen?: string; uci: string }, first: number | null): void {
+  if (first === null) return;
+  const t = traceLine(line);
+  if (!t) return;
+  const moves = t.steps.map((x) => x.uci);
+  for (const [i, s] of t.steps.entries()) {
+    if (s.turn !== color || i < first) continue;
+    for (let d = 1; d <= ORDER.window && i + 2 * d < moves.length; d++) if (moves[i + 2 * d] !== moves[i]) swapOk(s.key, s.fen, moves.slice(i, i + 2 * d + 1));
+  }
+}
+
+function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], from?: (number | null)[]): OrderCand[] {
   type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string }> };
   const entries = new Map<string, Entry>();
   const played = new Map<string, Set<string>>();
   for (const [li, { color, line }] of lines.entries()) {
     const first = from ? from[li] : 0;
     if (first === null || first === undefined) continue;
-    const start = line.fen || START_FEN;
-    const moves = line.uci.trim().split(/\s+/).filter(Boolean);
-    let c: Chess;
-    try { c = new Chess(start); } catch { continue; }
-    const steps: { key: string; fen: string; turn: 'w' | 'b'; label: string }[] = [];
-    try {
-      for (const u of moves) {
-        const key = posKey(c), fen = c.fen(), turn = c.turn(), no = c.moveNumber();
-        const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-        steps.push({ key, fen, turn, label: moveLabel(no, turn, m.san) });
-      }
-    } catch { continue; }
+    const t = traceLine(line);
+    if (!t) continue;
+    const steps = t.steps;
+    const moves = steps.map((x) => x.uci);
     for (const [i, s] of steps.entries()) {
       if (s.turn !== color || i < first) continue;
       const e = moves[i];
@@ -89,12 +133,16 @@ export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string;
       for (let d = 1; d <= ORDER.window; d++) {
         const j = i + 2 * d;
         if (j >= moves.length) break;
-        const r = reorder(start, moves, i, moves[j], d);
-        if (!r || r.d !== d) continue;
-        const x = en.ms.get(moves[j]) ?? { n: 0, d, label: steps[j].label };
+        const m = moves[j];
+        if (m === e) continue;
+        // as `reorder`: the same move closer in the window wins (then it is that one's distance, not this one)
+        let closer = false;
+        for (let k = 1; k < d && !closer; k++) if (moves[i + 2 * k] === m && swapOk(s.key, s.fen, moves.slice(i, i + 2 * k + 1))) closer = true;
+        if (closer || !swapOk(s.key, s.fen, moves.slice(i, j + 1))) continue;
+        const x = en.ms.get(m) ?? { n: 0, d, label: steps[j].label };
         x.n++;
         x.d = Math.max(x.d, d);
-        en.ms.set(moves[j], x);
+        en.ms.set(m, x);
       }
     }
   }

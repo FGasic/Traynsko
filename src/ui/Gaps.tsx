@@ -23,7 +23,8 @@ import { useEscape } from './OwnEditor';
 const pct = (x: number) => (x >= 0.995 ? '100 %' : x < 0.01 ? '<1 %' : `${Math.round(x * 100)} %`);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const games = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)} mil` : n.toLocaleString('es-ES'));
-const day = (iso: string) => new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+const DAY = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
+const day = (iso: string) => DAY.format(new Date(iso));
 const SHOWN = 12;
 
 /** «Depuración del repertorio»: its state, the button (owner and master) and the progress of one running here. */
@@ -190,18 +191,8 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
             <ul class="gap-list">{(all ? main : main.slice(0, SHOWN)).map(row)}</ul>
           )}
           {main.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${main.length})`}</button>}
-          {grey.length > 0 && (
-            <details class="gaps-fold">
-              <summary>Transponen o están en otro repertorio ({grey.length})</summary>
-              <ul class="gap-list">{grey.map(row)}</ul>
-            </details>
-          )}
-          {set.length > 0 && (
-            <details class="gaps-fold">
-              <summary>Ignoradas ({set.length})</summary>
-              <ul class="gap-list">{set.map(row)}</ul>
-            </details>
-          )}
+          {grey.length > 0 && <Fold title={`Transponen o están en otro repertorio (${grey.length})`}>{() => <ul class="gap-list">{grey.map(row)}</ul>}</Fold>}
+          {set.length > 0 && <Fold title={`Ignoradas (${set.length})`}>{() => <ul class="gap-list">{set.map(row)}</ul>}</Fold>}
           <p class="gaps-foot hint-text">
             {plural(current.analysed, 'posición analizada', 'posiciones analizadas')}
             {current.withoutData > 0 && <> · {current.withoutData} con muy pocas partidas</>}
@@ -218,6 +209,17 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
       )}
       {view && <GapSheet gap={view} reps={reps} onClose={() => setView(null)} onAnswer={onAnswer && canEdit && !ignored.has(view.id) ? () => { const g = view; setView(null); onAnswer(g); } : undefined} boardTheme={boardTheme} coords={coords} />}
     </section>
+  );
+}
+
+/** A folded list, drawn only once opened (a long one costs nothing while closed). */
+function Fold({ title, children }: { title: string; children: () => preact.ComponentChildren }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details class="gaps-fold" onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary>{title}</summary>
+      {open && children()}
+    </details>
   );
 }
 
