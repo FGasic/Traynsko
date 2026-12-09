@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { OrderAltFn } from '../../shared/order';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import { Chess, SQUARES, type Square } from 'chess.js';
@@ -58,6 +59,8 @@ interface Props {
   goTo(tab: string): void;
   /** A game is running, or finished and not yet saved or discarded: leaving would lose it. */
   onBusy(busy: boolean): void;
+  /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
+  orderAlt: OrderAltFn | null;
   /** today's Campaign is still to be played (a discreet reminder before starting) */
   campaignPending?: boolean;
 }
@@ -208,7 +211,11 @@ export function TrainScreen(p: Props) {
     let maia: Maia | null = null;
     if (bot.human) { try { maia = p.maia(); maia.load().catch(() => {}); } catch { maia = null; } }
     const se = new Session(
-      { line, userColor, bot, elo: settings.elo, baseMs: settings.baseMin * 60_000, incMs: settings.incSec * 1000, botMoveMs: settings.botMoveSec * 1000, startMove },
+      {
+        line, userColor, bot, elo: settings.elo, baseMs: settings.baseMin * 60_000, incMs: settings.incSec * 1000, botMoveMs: settings.botMoveSec * 1000, startMove,
+        // only with the repertoire's colour: the other side's moves are repeated as they come
+        orderAlt: userColor === rep.color ? p.orderAlt : null,
+      },
       engine,
       {
         change: bump,
@@ -224,6 +231,10 @@ export function TrainScreen(p: Props) {
           if (by === 'bot') setTimeout(() => cg.current?.playPremove(), 30);
         },
         wrong() { /* handled in commit */ },
+        alt(a) {
+          setBanner(`✓ Orden indistinto. ${a.text}`);
+          setTimeout(() => setBanner((b) => (b?.startsWith('✓ Orden indistinto') ? null : b)), 3200);
+        },
         phase() {
           sound.phase();
           const b = meta.current?.bot;

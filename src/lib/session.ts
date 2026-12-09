@@ -6,6 +6,7 @@ import type { Maia } from './maia';
 import { traynerMove } from './trayner';
 import { START_FEN, type Line } from './pgn';
 import { botAcceptsDraw, botOffersDraw, EQUAL_CP } from './draws';
+import type { OrderAlt, OrderAltFn } from '../../shared/order';
 
 export type Phase = 'line' | 'bot' | 'over';
 export type Outcome = 'win' | 'loss' | 'draw';
@@ -24,6 +25,8 @@ export interface SessionConfig {
   startMove: number;
   /** The whole line is already on the board: the game starts where it ends (the Campaign). */
   preplayLine?: boolean;
+  /** «Orden indistinto»: one of the player's later moves of the line played first, when accepted */
+  orderAlt?: OrderAltFn | null;
 }
 
 /** A game in progress, as kept on the device: the moves after the line and both clocks. */
@@ -38,6 +41,8 @@ export interface SessionEvents {
   engineError(): void;
   /** The bot turned down the player's offer, or proposed a draw itself. */
   draw(kind: 'declined' | 'offered'): void;
+  /** The player played one of their later moves first and it is the same plan: the line goes on in their order. */
+  alt?(a: OrderAlt): void;
 }
 
 export interface PlayedMove { san: string; uci: string; by: MoveBy; clock: number }
@@ -82,6 +87,8 @@ export class Session {
   hints = 0;
   thinking = false;
   drawOffer: DrawOffer = 'none';
+  /** the last ply of the window of an accepted early move (no other change of order until then) */
+  private swapEnd = -1;
   private equalStreak = 0;
   private lastBotOffer = -1000;
   private lastDeclined = -1000;
@@ -173,7 +180,17 @@ export class Session {
   userMove(uci: string): 'ok' | 'wrong' | 'illegal' {
     if (!this.userTurn) return 'illegal';
     if (this.phase === 'line') {
-      const exp = this.expected!;
+      let exp = this.expected!;
+      // one of the player's later moves, first: the same plan → the line goes on in their order
+      if (uci !== exp && this.cfg.orderAlt && this.lineIdx > this.swapEnd) {
+        const alt = this.cfg.orderAlt(this.startFen, this.lineMoves, this.lineIdx, uci);
+        if (alt) {
+          this.lineMoves = [...this.lineMoves.slice(0, this.lineIdx), ...alt.slice, ...this.lineMoves.slice(this.lineIdx + 2 * alt.d + 1)];
+          this.swapEnd = this.lineIdx + 2 * alt.d;
+          exp = uci;
+          this.ev.alt?.(alt);
+        }
+      }
       if (uci !== exp) {
         // illegal moves never reach here (board only offers legal ones)
         this.mistakes++;

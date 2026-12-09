@@ -6,6 +6,7 @@ import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
 import { COVERAGE, GAP_ID, POS_KEY } from '../shared/coverage';
+import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
 import {
@@ -53,6 +54,8 @@ interface WorldDoc {
   copyable?: boolean;
   /** «Variantes no consideradas»: the door chosen by hand (per colour), replies ignored, and the last count */
   cov?: { doors?: { w?: string; b?: string }; ignored?: string[]; sum?: { ver: number; brechas: number; grietas: number; at: string } };
+  /** «Orden indistinto»: accept the checked ones (missing: yes), those switched off, and Stockfish's checks */
+  order?: Partial<OrderSettings>;
 }
 interface WorldStats { players: Record<string, PlayerStats> }
 type NeteroDoc = Omit<NeteroState, 'tops'>;
@@ -475,6 +478,11 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w', copyable: !!w.copyable,
     // brechas from the last analysis, while it is about the current lines
     ...(w.cov?.sum && w.cov.sum.ver === (w.ver ?? 0) ? { gaps: w.cov.sum.brechas } : {}),
+  });
+
+  /** «Orden indistinto» of a repertoire: everyone who trains it follows the same rules. */
+  const orderOf = (w: WorldDoc): OrderSettings => ({
+    on: w.order?.on ?? DEFAULT_ORDER.on, off: [...(w.order?.off ?? [])], checked: { ...(w.order?.checked ?? {}) },
   });
 
   /** «Variantes no consideradas» as the owner (or the master) sees its settings. */
@@ -1144,6 +1152,47 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { coverage: coverageOf(w) } };
     }
 
+    /* «Orden indistinto» of the open repertoire: accept or not, switch one off or on, Stockfish's checks (owner or master) */
+    if (a === 'order' && !b && M === 'POST') {
+      const s = await auth(kv, req);
+      if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
+      const wa = s as WorldAuth;
+      const w = await loadWorld(kv, wa.world.id);
+      if (!wa.session.adm && !(wa.account && w.owner === wa.account)) fail(403, 'not_owner', 'Solo su dueño puede cambiar esto.');
+      await limit(kv, 'order', req.ip, 300, 600);
+      const p = req.body ?? {};
+      const o = orderOf(w);
+      if (p.on !== undefined) o.on = p.on === true;
+      for (const field of ['off', 'restore'] as const) {
+        if (p[field] === undefined) continue;
+        const id = String(p[field]);
+        if (id.length > 120 || !ORDER_ID.test(id)) fail(400, 'invalid', 'Jugada no válida.');
+        const set = new Set(o.off);
+        if (field === 'off') {
+          if (!set.has(id) && set.size >= ORDER.maxOff) fail(400, 'too_many', `Como máximo ${ORDER.maxOff}.`);
+          set.add(id);
+        } else set.delete(id);
+        o.off = [...set];
+      }
+      if (p.checked !== undefined) {
+        if (!Array.isArray(p.checked) || p.checked.length > 100) fail(400, 'invalid', 'Comprobaciones no válidas.');
+        for (const c of p.checked as any[]) {
+          const id = String(c?.id ?? '');
+          if (id.length > 120 || !ORDER_ID.test(id)) fail(400, 'invalid', 'Jugada no válida.');
+          const diff = Number(c?.diff), depth = Number(c?.depth);
+          if (typeof c?.ok !== 'boolean' || !isFinite(diff) || !isFinite(depth)) fail(400, 'invalid', 'Comprobación no válida.');
+          delete o.checked[id];
+          o.checked[id] = { ok: c.ok, diff: Math.round(Math.min(10000, Math.abs(diff))), depth: Math.round(Math.min(99, Math.max(0, depth))) };
+        }
+        // the oldest checks go first when there are too many
+        const ids = Object.keys(o.checked);
+        for (const id of ids.slice(0, Math.max(0, ids.length - ORDER.maxChecked))) delete o.checked[id];
+      }
+      w.order = o;
+      await kv.set(K.world(w.id), w);
+      return { status: 200, body: { order: orderOf(w) } };
+    }
+
     if (a === 'content' && M === 'GET') {
       const s = await auth(kv, req);
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
@@ -1165,7 +1214,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         share = { ownerName, copyable: !!w.copyable };
       }
       const coverage = own || wa.session.adm ? coverageOf(w) : undefined;
-      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), ...(coverage ? { coverage } : {}) } };
+      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), ...(coverage ? { coverage } : {}), order: orderOf(w) } };
     }
 
     if (a === 'games' && !b && M === 'POST') {
