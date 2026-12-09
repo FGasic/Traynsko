@@ -30,6 +30,8 @@ export interface CovProgress {
   total: number;
   /** Lichess asked to wait: the next batch goes in a minute */
   waiting: boolean;
+  /** another «Depuración» is asking Lichess: this one waits its turn (a few seconds) */
+  queued?: boolean;
 }
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -51,6 +53,7 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
     const batch = todo.slice(0, BATCH);
     const r = await api.explorerBatch(batch.map((n) => n.fen), token);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+    if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
     let got = 0;
     r.answers.forEach((a, i) => {
       if (!a) return;
@@ -60,6 +63,11 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
       got++;
     });
     if (got) { empty = 0; continue; }
+    if (r.queued) {
+      onProgress({ done: alive.length - todo.length, total: alive.length, waiting: false, queued: true });
+      await sleep(4_000, signal);
+      continue;
+    }
     if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
     onProgress({ done: alive.length - todo.length, total: alive.length, waiting: r.busy });
     await sleep(r.busy ? 60_000 : 3_000, signal);

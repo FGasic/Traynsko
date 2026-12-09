@@ -96,7 +96,7 @@ export const api = {
   explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
   /** Many positions at once (null: not asked yet, ask again; `busy`: Lichess asked to wait). */
   explorerBatch: (fens: string[], token: string | null) =>
-    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}) }),
+    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}) }),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
@@ -146,7 +146,8 @@ export const api = {
   finishCampaign: (t: string, finish: CampaignFinish) => call<CampaignView & { outcome: CampaignOutcome }>('POST', 'campaign', { finish }, t),
 
   admin: {
-    login: (password: string) => call<{ token: string }>('POST', 'admin/login', { password }).then((r) => r.token),
+    /** `linked`: the Lichess account signed in on this device became the master's (the first time). */
+    login: (password: string) => call<{ token: string; linked?: string }>('POST', 'admin/login', { password }),
     overview: (t: string) => call<{ worlds: AdminWorld[] }>('GET', 'admin/overview', undefined, t).then((r) => r.worlds),
     enter: (t: string, world: string) => call<{ token: string; world: PublicWorld }>('POST', 'admin/enter', { world }, t),
     createWorld: (t: string, w: WorldInput) => call<{ world: PublicWorld }>('POST', 'admin/worlds', w, t).then((r) => r.world),
@@ -167,7 +168,9 @@ export const api = {
     members: (t: string, world: string) => call<MemberList>('GET', `admin/worlds/${world}/members`, undefined, t),
     invite: (t: string, world: string, users: string[]) => call<InviteResult>('POST', `admin/worlds/${world}/members`, { users }, t),
     removeMember: (t: string, world: string, user: string) => call<MemberList>('DELETE', `admin/worlds/${world}/members/${encodeURIComponent(user)}`, undefined, t),
-    config: (t: string) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null }>('GET', 'admin/config', undefined, t),
+    config: (t: string) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null; linked?: string }>('GET', 'admin/config', undefined, t),
+    /** This month's use of what everyone shares: positions Lichess answered (total, top accounts) and depurations. */
+    usage: (t: string) => call<{ month: string; lichess: number; depurations: number; perDay: number; top: { id: string; name: string; n: number }[] }>('GET', 'admin/usage', undefined, t),
     /** The master's own Lichess account (null: none): with it they have the master's say in every repertoire's analyses. */
     setMasterAccount: (t: string, masterAccount: string | null) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null }>('PATCH', 'admin/config', { masterAccount }, t),
     /** Until when the old keys open their repertoire (a past date ends them now). */

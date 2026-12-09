@@ -19,6 +19,12 @@ export interface KV {
   srem(key: string, member: string): Promise<void>;
   /** increment and set the TTL on first increment; returns the new value */
   hit(key: string, ttlSec: number): Promise<number>;
+  /** add `by` and set the TTL when the key is new; returns the new value */
+  incrby(key: string, by: number, ttlSec: number): Promise<number>;
+  /** set only if the key does not exist (a lease, expiring after ttlMs); true if it was set */
+  setnx(key: string, value: unknown, ttlMs: number): Promise<boolean>;
+  /** add `by` to a numeric field of a hash; returns the new value */
+  hincrby(key: string, field: string, by: number): Promise<number>;
   /** hash of JSON values (one field per member) */
   hget<T>(key: string, field: string): Promise<T | null>;
   hset(key: string, field: string, value: unknown): Promise<void>;
@@ -61,6 +67,28 @@ export function memoryKV(): KV {
       if (n === 1) ttl.set(k, Date.now() + ttlSec * 1000);
       return n;
     },
+    async incrby(k, by, ttlSec) {
+      alive(k);
+      const isNew = !data.has(k);
+      const n = ((data.get(k) as number) ?? 0) + by;
+      data.set(k, n);
+      if (isNew) ttl.set(k, Date.now() + ttlSec * 1000);
+      return n;
+    },
+    async setnx(k, v, ttlMs) {
+      alive(k);
+      if (data.has(k)) return false;
+      data.set(k, clone(v));
+      ttl.set(k, Date.now() + ttlMs);
+      return true;
+    },
+    async hincrby(k, f, by) {
+      if (!hashes.has(k)) hashes.set(k, new Map());
+      const h = hashes.get(k)!;
+      const n = (Number(parse<number>(h.get(f) ?? '0')) || 0) + by;
+      h.set(f, JSON.stringify(n));
+      return n;
+    },
     async hget<T>(k: string, f: string) { const v = hashes.get(k)?.get(f); return v === undefined ? null : parse<T>(v); },
     async hset(k, f, v) { if (!hashes.has(k)) hashes.set(k, new Map()); hashes.get(k)!.set(f, JSON.stringify(v)); },
     async hgetall<T>(k: string) { const out: Record<string, T> = {}; for (const [f, v] of hashes.get(k) ?? []) out[f] = parse<T>(v); return out; },
@@ -98,6 +126,13 @@ export async function redisKV(): Promise<KV> {
       if (n === 1) await r.expire(k, ttlSec);
       return n;
     },
+    async incrby(k, by, ttlSec) {
+      const n = await r.incrby(k, by);
+      if (n === by) await r.expire(k, ttlSec);
+      return n;
+    },
+    async setnx(k, v, ttlMs) { return (await r.set(k, v, { nx: true, px: ttlMs })) === 'OK'; },
+    async hincrby(k, f, by) { return await r.hincrby(k, f, by); },
     async hget<T>(k: string, f: string) { const v = await r.hget(k, f); return v === null || v === undefined ? null : parse<T>(v); },
     async hset(k, f, v) { await r.hset(k, { [f]: JSON.stringify(v) }); },
     async hgetall<T>(k: string) {

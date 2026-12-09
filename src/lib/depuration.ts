@@ -18,7 +18,7 @@ export interface DepJob {
   worldName: string;
   state: 'run' | 'saving' | 'done' | 'error';
   /** «Variantes no consideradas»: positions answered of those to ask; `waiting`: Lichess asked to wait */
-  cov: { done: number; total: number; waiting: boolean; finished: boolean };
+  cov: { done: number; total: number; waiting: boolean; queued?: boolean; finished: boolean };
   /** «Orden indistinto»: candidates checked by Stockfish of those to check */
   ord: { done: number; total: number; finished: boolean };
   /** the score of each line's last position (Stockfish), for «Más fuerte» */
@@ -131,7 +131,7 @@ async function run(inp: DepInput) {
     const colors = [...new Set(lines.map((l) => l.color))];
     const elsewhere = inp.account ? await loadElsewhere(colors, inp.worldId).catch(() => ({ map: new Map<string, string>(), sig: '' })) : { map: new Map<string, string>(), sig: '' };
     const answers = plan.nodes.length
-      ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; emit(); }, signal)
+      ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal)
       : new Map();
     j.cov.finished = true;
     emit();

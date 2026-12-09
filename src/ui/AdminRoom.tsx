@@ -33,14 +33,17 @@ export function AdminRoom(p: Props) {
   const [focus, setFocus] = useState<string | null>(null);   // person whose games to show when opening a repertoire from a profile
   const [creating, setCreating] = useState(false);
   const [keys, setKeys] = useState<{ keysUntil: string; keysActive: boolean; masterAccount?: string | null } | null>(null);
+  const [usage, setUsage] = useState<Awaited<ReturnType<typeof api.admin.usage>> | null>(null);
 
   const load = async () => {
     setErr(null);
     try {
-      const [w, a, c] = await Promise.all([api.admin.overview(p.token), api.admin.accounts(p.token), api.admin.config(p.token)]);
+      const [w, a, c, u] = await Promise.all([api.admin.overview(p.token), api.admin.accounts(p.token), api.admin.config(p.token), api.admin.usage(p.token).catch(() => null)]);
       setWorlds(w);
       setAccounts(a);
       setKeys(c);
+      setUsage(u);
+      if (c.linked) p.toast(`Tu cuenta de Lichess (${c.linked}) queda como la del maestro: con ella depuras cualquier repertorio sin pasar por la Sala.`, 'good');
     }
     catch (e: any) { if (!p.onAuthFail(e)) setErr(e.message); }
   };
@@ -104,6 +107,7 @@ export function AdminRoom(p: Props) {
             </header>
             {keys && <KeysBanner keys={keys} onSet={(iso, ok) => guard(() => api.admin.setKeysUntil(p.token, iso), ok)} />}
             {keys && <MasterAccount current={keys.masterAccount ?? null} onSet={(id, ok) => guard(() => api.admin.setMasterAccount(p.token, id), ok)} />}
+            {usage && <UsagePanel usage={usage} />}
             {worlds.length === 0 && (
               <div class="empty"><h2>Todavía no hay repertorios</h2><p>Crea el primero, por ejemplo «Benko», y compártelo con tus alumnos.</p></div>
             )}
@@ -430,6 +434,21 @@ function MasterAccount({ current, onSet }: { current: string | null; onSet(id: s
         {current && <button type="button" class="btn ghost small" onClick={() => { setName(current); setEditing(false); }}>Cancelar</button>}
       </span>
     </form>
+  );
+}
+
+/** This month's use of what everyone shares (Lichess, the database): what the master may need to restrict. */
+function UsagePanel({ usage }: { usage: Awaited<ReturnType<typeof api.admin.usage>> }) {
+  const month = new Date(usage.month + '-01T12:00:00Z').toLocaleDateString('es-ES', { month: 'long' });
+  const n = (x: number) => x.toLocaleString('es-ES');
+  return (
+    <section class="notice usage-panel" aria-label="Consumo del mes">
+      <span>
+        <b>Consumo de {month}</b>: {n(usage.lichess)} {usage.lichess === 1 ? 'posición nueva consultada' : 'posiciones nuevas consultadas'} a Lichess · {n(usage.depurations)} {usage.depurations === 1 ? 'depuración' : 'depuraciones'}.
+        {' '}Cada cuenta puede consultar {n(usage.perDay)} posiciones nuevas al día (tú, sin límite); lo que ya está en caché no cuenta, y Lichess atiende una depuración a la vez.
+      </span>
+      {usage.top.length > 0 && <span class="usage-top">{usage.top.map((t) => `${t.name}: ${n(t.n)}`).join(' · ')}</span>}
+    </section>
   );
 }
 

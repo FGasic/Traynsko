@@ -1,7 +1,7 @@
 // «Variantes no consideradas»: the door, coverage with transpositions, Brecha / Grieta, reach, pruning,
 // and the server's batch explorer, settings and the lines of other repertoires.
 import { Chess } from 'chess.js';
-import { createApp } from '../server/core';
+import { createApp, SHARED } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
@@ -185,6 +185,26 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   r = await call('POST', '/api/explorer/batch', { fens: F, token: 'lip_ana' });
   check(r.status === 401, 'batch: only for Traynsko accounts');
 
+  /* what everyone shares: one depuration asks Lichess at a time, and a daily quota per account */
+  await kv.setnx('tr:lx:lease', 'otra', 15000);
+  calls.length = 0;
+  r = await call('POST', '/api/explorer/batch', { fens: [F[0], fenAfter('g3')], token: 'lip_ana' }, undefined, ana.token);
+  b = r.body as any;
+  check(r.status === 200 && b.queued && b.answers[0] && b.answers[1] === null && calls.length === 0, 'shared: while another depuration asks Lichess, cached answers only and its turn later');
+  await kv.del('tr:lx:lease');
+  const already = ((await kv.get<number>(`tr:lxq:ana:${new Date().toISOString().slice(0, 10)}`)) ?? 0);
+  check(already === 4, 'shared: the positions Lichess answered today are counted (the three first, then e4)');
+  SHARED.perDay = already + 1;
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('g3'), fenAfter('b3'), fenAfter('f4')], token: 'lip_ana' }, undefined, ana.token);
+  b = r.body as any;
+  check(b.quota === true && b.answers.filter(Boolean).length === 1 && calls.length === 2, 'shared: the daily quota stops new positions (cached ones stay free)');
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('b3')], token: 'lip_ana' }, undefined, ana.token);
+  check((r.body as any).quota === true && calls.length === 2, 'shared: over the quota, nothing more is asked today');
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('g3')], token: 'lip_ana' }, undefined, ana.token);
+  check((r.body as any).answers[0] && !(r.body as any).quota, 'shared: what is cached is still answered over the quota');
+  SHARED.perDay = 2000;
+  check(await kv.get('tr:lx:lease') === null, 'shared: the turn is given back after each request');
+
   /* the owner's settings */
   const w = ((await call('POST', '/api/mine', { name: 'Grünfeld', color: 'b' }, undefined, ana.token)).body as any).world;
   const put1 = await call('PUT', `/api/mine/${w.id}/reps/new`, { ver: 0, lines: lines.map((l, i) => ({ id: 'l' + i, event: '', white: l.id, black: '', uci: l.line.uci })) }, undefined, ana.token);
@@ -283,6 +303,23 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   check(r.status === 200 && (r.body as any).masterAccount === null, 'master account: removed');
   r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
   check(r.status === 403, 'master account: without it, a member again');
+
+  /* the first time the master opens the Sala signed in with Lichess, that account becomes the master's */
+  r = await call('GET', '/api/admin/config', {}, adm, bob.token);
+  check((r.body as any).masterAccount === 'bob' && (r.body as any).linked === 'Bob', 'master account: linked on its own from the Sala');
+  content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
+  check(content.coverage.canEdit === true, 'master account: depurates with the normal Lichess account');
+  r = await call('POST', '/api/admin/login', { password: 'Maestra-123' }, undefined, ana.token);
+  check(!(r.body as any).linked && ((await call('GET', '/api/admin/config', {}, adm)).body as any).masterAccount === 'bob', 'master account: never replaced on its own');
+  await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
+  r = await call('POST', '/api/admin/login', { password: 'Maestra-123' }, undefined, bob.token);
+  check((r.body as any).linked === 'Bob', 'master account: linked on logging in to the Sala too');
+  await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
+  r = await call('GET', '/api/admin/usage', {}, adm);
+  b = r.body as any;
+  check(r.status === 200 && b.lichess >= 3 && b.depurations >= 1 && b.top[0]?.name === 'Ana' && b.perDay === 2000, 'usage: this month in the Sala');
+  r = await call('GET', '/api/admin/usage', {}, enter.token, ana.token);
+  check(r.status !== 200, 'usage: only for the master');
 
   /* other repertoires of the same colour */
   const w2 = ((await call('POST', '/api/mine', { name: 'Anti-Grünfeld', color: 'b' }, undefined, bob.token)).body as any).world;
