@@ -1,7 +1,7 @@
 // «Orden indistinto»: reordering a line, contradictions that are only another order, the candidates, the rules,
 // Netero and Entrenar going on in the player's order, and the server's settings.
 import { Chess } from 'chess.js';
-import { planImport, problems, reorder, sameOrder, START_FEN, type Entry } from '../shared/repertoire';
+import { planImport, problems, reorder, sameOrder, START_FEN, traceLine, type Entry } from '../shared/repertoire';
 import { accepted, DEFAULT_ORDER, orderCandidates, orderRules, type OrderSettings } from '../shared/order';
 import { NeteroRun, ANIM_MS, type Plan } from '../src/lib/netero';
 import { lineKey } from '../shared/picks';
@@ -63,6 +63,21 @@ check(!orderCandidates([{ color: 'b', line: a }]).some((c) => c.color === 'w'), 
 const fromDoor = orderCandidates([{ color: 'w', line: a }], [4]);
 check(!fromDoor.some((c) => c.id === id('', 'd2d4', 'c2c4')) && fromDoor.some((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3')), 'candidates: not before the door (1.c4 for 1.d4), yes after it');
 check(orderCandidates([{ color: 'w', line: a }], [null]).length === 0, 'candidates: a line left out by the door gives none');
+check(orderCandidates([{ color: 'w', line: a }]).length === one.length, 'candidates: cached apart from those with a door (no mix-up after [null])');
+check(orderCandidates([{ color: 'w', line: { ...a } }]) === orderCandidates([{ color: 'w', line: a }]), 'candidates: equal lines give the cached result');
+// the quick filter and the cache agree with `reorder`, position by position, on a longer line with captures and castling
+{
+  const long = L('long', 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d4 exd4 cxd4 Bb4+ Bd2 Bxd2+ Nbxd2 d5 exd5 Nxd5 Qb3 Na5 Qa4+ c6 Bxd5 Qxd5 O-O O-O');
+  const mv = long.uci.split(' ');
+  const got = new Set(orderCandidates([{ color: 'w', line: long }]).map((c) => `${c.e}|${c.m}|${c.d}`));
+  const want = new Set<string>();
+  for (let i = 0; i < mv.length; i += 2) for (let d = 1; d <= 2; d++) {
+    const r = i + 2 * d < mv.length ? reorder(START_FEN, mv, i, mv[i + 2 * d], d) : null;
+    if (r && r.d === d) want.add(`${mv[i]}|${mv[i + 2 * d]}|${d}`);
+  }
+  check(got.size > 3 && got.size === want.size && [...want].every((x) => got.has(x)), 'candidates: the same as reorder move by move');
+}
+check(traceLine({ uci: 'e2e4 e7e5 e4e5' }) === null && traceLine({ uci: 'e2e4' })!.steps[0].san === 'e4', 'traceLine: null with an illegal move, the moves otherwise');
 
 /* ---------- acceptance ---------- */
 const S = (o: Partial<OrderSettings>): OrderSettings => ({ ...DEFAULT_ORDER, ...o });

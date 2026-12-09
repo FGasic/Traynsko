@@ -6,6 +6,7 @@ import { Chess } from 'chess.js';
 import type { Line, Repertoire } from '../../shared/types';
 import { lineKey, type LineSet, type Picks } from '../../shared/picks';
 import { START_FEN } from './pgn';
+import { traceLine } from '../../shared/repertoire';
 
 export { lineKey, emptyPicks, cleanPicks, type Picks, type LineSet } from '../../shared/picks';
 
@@ -38,11 +39,14 @@ export function buildIndex(reps: Repertoire[]): Map<string, LineView[]> {
     const views: LineView[] = rep.lines.map((line, index) => {
       const fen = line.fen ?? START_FEN;
       const parts = fen.split(' ');
-      let sans: string[] = [];
-      try {
-        const c = new Chess(fen);
-        for (const u of line.uci.split(' ').filter(Boolean)) sans.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san);
-      } catch { sans = sans.length ? sans : []; }
+      let sans: string[] = traceLine(line)?.steps.map((x) => x.san) ?? [];
+      if (!sans.length && line.uci.trim()) {
+        // an illegal move somewhere: the moves up to it
+        try {
+          const c = new Chess(fen);
+          for (const u of line.uci.split(' ').filter(Boolean)) sans.push(c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san);
+        } catch { sans = sans.length ? sans : []; }
+      }
       return { rep, line, key: lineKey(line), index, sans, startNo: Number(parts[5]) || 1, startTurn: parts[1] === 'b' ? 'b' : 'w', diverge: 0 };
     });
     // the moves that tell a line apart: compare each one with its neighbours in move order
