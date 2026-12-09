@@ -863,7 +863,11 @@ export function App() {
       {masterGate && (
         <MasterGate
           onClose={() => setMasterGate(false)}
-          onOk={(t) => { prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false); guard(() => setView('room'), 'Abrir la Sala del maestro'); }}
+          onOk={(t, linked) => {
+            prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false);
+            if (linked) toast(`Tu cuenta de Lichess (${linked}) queda como la del maestro: con ella depuras cualquier repertorio sin pasar por la Sala.`, 'good');
+            guard(() => setView('room'), 'Abrir la Sala del maestro');
+          }}
         />
       )}
 

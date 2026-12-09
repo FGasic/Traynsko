@@ -136,6 +136,12 @@ const K = {
   explorer: (db: string, pos: string) => `tr:ex:${db}:${pos}`,
   /** a repertoire's last «Depuración»: variantes no consideradas and what it was about (everyone with access reads it) */
   dep: (worldId: string) => `tr:dep:${worldId}`,
+  /** new positions an account had Lichess answer today (the daily quota of the «Depuración») */
+  lxDay: (userId: string, day: string) => `tr:lxq:${userId}:${day}`,
+  /** who is asking Lichess for a «Depuración» right now (one at a time, for everyone) */
+  lxLease: 'tr:lx:lease',
+  /** this month's use of what everyone shares: Lichess positions (total and per account) and depurations */
+  use: (month: string) => `tr:use:${month}`,
 };
 
 interface LogEvent { at: string; by: string; name: string; text: string }
@@ -200,6 +206,12 @@ const EMBLEMS: Emblem[] = ['knight', 'rook', 'bishop', 'queen', 'king', 'pawn'];
 /** «Variantes no consideradas»: positions per request, and how long one request may spend asking Lichess */
 const EXPLORER_BATCH = 40;
 const EXPLORER_BUDGET_MS = 8000;
+/**
+ * What everyone shares (Lichess's patience, the database): one «Depuración» asks Lichess at a time, and an account
+ * has Lichess answer at most `perDay` new positions a day (cached ones are free; the master has no quota). The
+ * line builder's guide never waits for this.
+ */
+export const SHARED = { perDay: 2000, leaseMs: 15_000 };
 /** the most lines of other repertoires sent to find replies covered elsewhere */
 const ELSEWHERE_LINES = 2000;
 /** the largest «Depuración» kept (bytes of JSON) and the most replies in it */
@@ -504,6 +516,22 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     return wa.account === (await masterAccount(kv));
   }
 
+  /**
+   * The master's own Lichess account, the first time the master (who just proved it with the master key) does so
+   * on a device signed in with Lichess and none is set yet: from then on that account has the master's say in every
+   * repertoire's analyses without going through the Sala. Returns the account's name when it links it.
+   */
+  async function linkMaster(kv: KV, req: Req): Promise<string | null> {
+    if (await masterAccount(kv)) return null;
+    let u: UserDoc | null = null;
+    try { u = await userOf(kv, req, false, true); } catch { return null; }
+    if (!u) return null;
+    const cfg = (await kv.get<Record<string, unknown>>(K.cfg)) ?? {};
+    cfg.masterAccount = u.id;
+    await kv.set(K.cfg, cfg);
+    return u.name;
+  }
+
   /** Brechas and grietas of the last «Depuración», without the ignored ones (for «Mis repertorios»). */
   async function recount(kv: KV, w: WorldDoc) {
     const dep = await kv.get<{ ver: number; coverage?: { gaps?: { id: string; level: string }[] } | null }>(K.dep(w.id));
@@ -777,7 +805,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const pw = str(req.body?.password, 200, 'la clave maestra');
       if (!verifySecret(pw, masterHash!)) fail(401, 'wrong_password', 'Clave maestra incorrecta.');
       const token = signToken({ k: 'a', iat: Date.now(), exp: Date.now() + 30 * 864e5 }, keys!.sign);
-      return { status: 200, body: { token } };
+      const linked = await linkMaster(kv, req);
+      return { status: 200, body: { token, ...(linked ? { linked } : {}) } };
     }
 
     /* ---------- Lichess account ---------- */
@@ -876,29 +905,48 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && f.lichess ? f : null));
       const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
       const tokenOk = !!t && t.length <= 200 && /^[\w.-]+$/.test(t) && !!lichess.explore;
-      let busy = false;
-      const started = Date.now();
-      for (const [i, p] of poss.entries()) {
-        if (out[i] || busy) continue;
-        if (!tokenOk) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
-        if (Date.now() - started > EXPLORER_BUDGET_MS) break;
-        const got = { ...found[i] };
-        let answered = true;
-        for (const db of dbs) {
-          if (got[db]) continue;
-          try {
-            got[db] = await lichess.explore!(db, `${p} 0 1`, t);
-            await kv.set(K.explorer(db, p), got[db], db === 'masters' ? 30 * 86400 : 7 * 86400);
-          } catch (e) {
-            const status = e instanceof LichessError ? e.status : 502;
-            if (status === 401 || status === 403) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
-            if (status === 429) { busy = true; answered = false; break; }
-            // a database that fails is left without data this time (the other one may be enough)
-          }
-        }
-        if (answered) out[i] = { masters: got.masters ?? null, lichess: got.lichess ?? null };
+      if (out.every(Boolean)) return { status: 200, body: { answers: out, busy: false } };
+      if (!tokenOk) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
+      // what everyone shares: the daily quota (not for the master), then the turn to ask Lichess
+      const day = new Date().toISOString().slice(0, 10);
+      const exempt = u.id === (await masterAccount(kv));
+      const used = exempt ? 0 : (await kv.get<number>(K.lxDay(u.id, day))) ?? 0;
+      if (used >= SHARED.perDay) return { status: 200, body: { answers: out, busy: false, quota: true } };
+      if (!(await kv.setnx(K.lxLease, u.id, SHARED.leaseMs)) && (await kv.get<string>(K.lxLease)) !== u.id) {
+        return { status: 200, body: { answers: out, busy: false, queued: true } };
       }
-      return { status: 200, body: { answers: out, busy } };
+      let busy = false, asked = 0;
+      const started = Date.now();
+      try {
+        for (const [i, p] of poss.entries()) {
+          if (out[i] || busy) continue;
+          if (Date.now() - started > EXPLORER_BUDGET_MS || used + asked >= SHARED.perDay) break;
+          const got = { ...found[i] };
+          let answered = true;
+          for (const db of dbs) {
+            if (got[db]) continue;
+            try {
+              got[db] = await lichess.explore!(db, `${p} 0 1`, t);
+              await kv.set(K.explorer(db, p), got[db], db === 'masters' ? 30 * 86400 : 7 * 86400);
+            } catch (e) {
+              const status = e instanceof LichessError ? e.status : 502;
+              if (status === 401 || status === 403) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
+              if (status === 429) { busy = true; answered = false; break; }
+              // a database that fails is left without data this time (the other one may be enough)
+            }
+          }
+          if (answered) { out[i] = { masters: got.masters ?? null, lichess: got.lichess ?? null }; asked++; }
+        }
+      } finally {
+        await kv.del(K.lxLease);
+        if (asked) {
+          if (!exempt) await kv.incrby(K.lxDay(u.id, day), asked, 2 * 86400);
+          const month = day.slice(0, 7);
+          await kv.hincrby(K.use(month), 'lichess', asked);
+          await kv.hincrby(K.use(month), 'u:' + u.id, asked);
+        }
+      }
+      return { status: 200, body: { answers: out, busy, ...(!exempt && used + asked >= SHARED.perDay ? { quota: true } : {}) } };
     }
 
     if (a === 'me' && !b && M === 'GET') {
@@ -1218,6 +1266,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       };
       if (JSON.stringify(doc).length > DEP_BYTES) fail(400, 'too_big', 'La depuración es demasiado grande.');
       await kv.set(K.dep(w.id), doc);
+      await kv.hincrby(K.use(doc.at.slice(0, 7)), 'depurations', 1);
       await recount(kv, w);
       await kv.set(K.world(w.id), w);
       return { status: 200, body: { depuration: doc } };
@@ -1725,8 +1774,24 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           }
           await kv.set(K.cfg, cfg);
         }
+        const linked = M === 'GET' ? await linkMaster(kv, req) : null;
         const until = await keysUntil(kv);
-        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString(), masterAccount: await masterAccount(kv) } };
+        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString(), masterAccount: await masterAccount(kv), ...(linked ? { linked } : {}) } };
+      }
+
+      /* ---------- this month's use of what everyone shares ---------- */
+      if (b === 'usage' && !c && M === 'GET') {
+        const month = new Date().toISOString().slice(0, 7);
+        const all = await kv.hgetall<number>(K.use(month));
+        const top = Object.entries(all).filter(([f]) => f.startsWith('u:')).map(([f, n]) => ({ id: f.slice(2), n: Number(n) || 0 })).sort((x, y) => y.n - x.n).slice(0, 5);
+        const users = await kv.mget<UserDoc>(top.map((t) => K.user(t.id)));
+        return {
+          status: 200,
+          body: {
+            month, lichess: Number(all.lichess) || 0, depurations: Number(all.depurations) || 0, perDay: SHARED.perDay,
+            top: top.map((t, i) => ({ ...t, name: users[i]?.name ?? t.id })),
+          },
+        };
       }
 
       /* ---------- accounts: approvals, limits, suspensions ---------- */

@@ -1643,3 +1643,7 @@ a.mb-name:hover { text-decoration: underline; }
 /* the word only when there is room: the tabs keep their names and the badge its */
 @media (max-width: 1500px) { .dep-chip-text { display: none; } }
 @media (max-width: 720px) { .dep-chip { padding: 4px 8px; } }
+
+/* Sala › consumo del mes */
+.usage-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.usage-top { font-size: 13px; color: var(--text-mute); }

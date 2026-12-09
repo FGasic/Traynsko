@@ -63,6 +63,7 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
           <span>
             {job.state === 'saving' ? 'Guardando…'
               : job.cov.waiting ? 'Lichess pide esperar un momento; sigue en un minuto…'
+              : job.cov.queued ? 'En cola: otra depuración está consultando Lichess; sigue en unos segundos…'
               : `Variantes: ${job.cov.finished ? 'hechas' : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : `${job.ord.done} de ${job.ord.total}`}`}
           </span>
           <span class="gaps-bar"><i style={{ width: `${depProgress(job) * 100}%` }} /></span>
