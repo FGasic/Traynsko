@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
+import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
+import type { Gap } from '../../shared/coverage';
 import { GameList, fmtPts, scoreLine } from './GameList';
 import { GameViewer } from './GameViewer';
 import { Icon } from './parts';
 import { LineManager } from './LineManager';
 import type { Picks } from '../lib/picks';
-import { api } from '../lib/api';
+import { api, type CoveragePatch } from '../lib/api';
 import { gamesToPgn } from '../lib/pgnOut';
 import { Emblem } from './Emblem';
 import { MemberTools, ShareSheet } from './Sharing';
 import { LineBoardSheet, LineEditSheet, OwnTools, withLines, type LineAction, type SaveAll } from './OwnEditor';
+import { GapsPanel, answerLine } from './Gaps';
 
 /* ---------------- Partidas: the player's log ---------------- */
 
@@ -82,7 +84,7 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, account }: {
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
@@ -93,8 +95,15 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   onAuthError(e: unknown): boolean;
   boardTheme: string; coords: boolean;
   autoImport: boolean; onAutoImportDone(): void;
+  /** «Variantes no consideradas» (the owner and the master only) */
+  coverage: CoverageSettings | null; onCoverage(patch: CoveragePatch): Promise<boolean>;
+  /** signed in with Lichess (to compare with the player's other repertoires) */
+  account: boolean;
 }) {
   const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
+  const [answer, setAnswer] = useState<Gap | null>(null);
+  const answerRep = answer ? reps.find((r) => answer.repIds.includes(r.id) && r.color === answer.color) ?? reps.find((r) => r.color === answer.color) : undefined;
+  const hasLines = reps.some((r) => r.lines.length > 0);
   const [undo, setUndo] = useState<{ repId: string; lines: Line[]; title: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   useEffect(() => { if (!undo) return; const t = setTimeout(() => setUndo(null), 12000); return () => clearTimeout(t); }, [undo]);
@@ -140,6 +149,14 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
             onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} />
         )}
       </section>
+      {coverage && loaded && hasLines && (
+        <GapsPanel worldId={world.id} reps={reps} settings={coverage} onSettings={onCoverage} account={account}
+          onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} />
+      )}
+      {answer && answerRep && own && (
+        <LineBoardSheet mode={{ kind: 'answer', rep: answerRep, line: { ...answerLine(answer), white: `Respuesta a ${answer.label}` } }} reps={reps} own={own}
+          onClose={() => setAnswer(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
+      )}
       {edit && editRep && editLine && own && (edit.action === 'extend' || edit.action === 'branch') && (
         <LineBoardSheet mode={{ kind: edit.action, rep: editRep, line: editLine }} reps={reps} own={own} onClose={() => setEdit(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
       )}

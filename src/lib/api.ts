@@ -1,4 +1,4 @@
-import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, ShareInfo, SharedWorld } from '../../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, ShareInfo, SharedWorld } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
@@ -44,6 +44,12 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
 /** The answer to an invitation: who got it now, who gets it at their first sign-in, unknown names, already in; and the list after it. */
 export type InviteResult = MemberList & { added: string[]; waiting: string[]; unknown: string[]; already: string[] };
 
+export type CoveragePatch =
+  | { door: { color: 'w' | 'b'; key: string | null } }
+  | { ignore: string }
+  | { restore: string }
+  | { summary: { ver: number; brechas: number; grietas: number } };
+
 export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date'>;
 export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean };
 
@@ -61,7 +67,10 @@ export const api = {
   /** Enter with only the key: every active repertoire it opens. */
   enterWithKey: (password: string, name?: string) => call<{ entries: { token: string; world: PublicWorld }[] }>('POST', 'enter', { password, name }).then((r) => r.entries),
   session: (t: string) => call<{ role: string; world?: PublicWorld }>('GET', 'session', undefined, t),
-  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo }>('GET', 'content', undefined, t),
+  /** `coverage`: «Variantes no consideradas» settings, for the owner and the master */
+  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo; coverage?: CoverageSettings }>('GET', 'content', undefined, t),
+  /** Change «Variantes no consideradas» in the open repertoire (owner or master): door, ignore/restore a reply, count. */
+  coverage: (t: string, patch: CoveragePatch) => call<{ coverage: CoverageSettings }>('POST', 'coverage', patch, t).then((r) => r.coverage),
   saveGame: (t: string, player: string, game: NewGame) => call<{ game: GameSummary }>('POST', 'games', { player, game }, t).then((r) => r.game),
   myGames: (t: string, player: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ player }), undefined, t).then((r) => r.games),
   game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
@@ -72,6 +81,9 @@ export const api = {
   revokeLichess: (token: string) => call('POST', 'auth/lichess/revoke', { token }),
   /** What masters and Lichess players play in a position (with the player's Lichess token; cached by the server). */
   explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
+  /** Many positions at once (null: not asked yet, ask again; `busy`: Lichess asked to wait). */
+  explorerBatch: (fens: string[], token: string | null) =>
+    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}) }),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
@@ -94,6 +106,8 @@ export const api = {
     invite: (id: string, users: string[]) => call<InviteResult>('POST', `mine/${id}/members`, { users }),
     /** Take someone out (or cancel a waiting invitation). */
     removeMember: (id: string, user: string) => call<MemberList>('DELETE', `mine/${id}/members/${encodeURIComponent(user)}`),
+    /** Lines of the account's other repertoires (own and shared) of one colour, but `except`. */
+    positions: (color: 'w' | 'b', except: string) => call<{ repertoires: { id: string; name: string; lines: { fen?: string; uci: string }[] }[] }>('GET', 'mine/positions' + q({ color, except })).then((r) => r.repertoires),
     /** A new repertoire of one's own with the chosen lines (`pick`: chapter id → line ids). */
     copy: (from: string, name: string, pick: Record<string, string[]>) => call<{ world: OwnWorld }>('POST', 'mine/copy', { from, name, pick }).then((r) => r.world),
   },

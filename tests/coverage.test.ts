@@ -1,0 +1,237 @@
+// «Variantes no consideradas»: the door, coverage with transpositions, Brecha / Grieta, reach, pruning,
+// and the server's batch explorer, settings and the lines of other repertoires.
+import { Chess } from 'chess.js';
+import { createApp } from '../server/core';
+import { memoryKV } from '../server/kv';
+import { hashSecret } from '../server/crypto';
+import { LichessError, type ExplorerData } from '../server/lichess';
+import { analyseCoverage, baseOf, countGaps, coverageSignature, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { posKey } from '../shared/repertoire';
+
+let ok = 0, bad = 0;
+const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
+
+const uciOf = (sans: string, fen?: string) => { const c = new Chess(fen); return sans.split(' ').filter(Boolean).map((s) => { const m = c.move(s); return m.from + m.to + (m.promotion ?? ''); }).join(' '); };
+const keyAfter = (sans: string) => { const c = new Chess(); sans.split(' ').filter(Boolean).forEach((s) => c.move(s)); return posKey(c); };
+const fenAfter = (sans: string) => { const c = new Chess(); sans.split(' ').filter(Boolean).forEach((s) => c.move(s)); return c.fen(); };
+const L = (id: string, sans: string, color: 'w' | 'b' = 'b', repId = 'r1'): CovLine => ({ id, repId, repName: 'Grünfeld', color, line: { uci: uciOf(sans) } });
+/** an explorer answer from SAN → games (all draws: only the totals matter here) */
+const db = (fen: string, moves: Record<string, number>): CovAnswer['masters'] => {
+  const c = new Chess(fen);
+  const ms = Object.entries(moves).map(([san, g]) => { const m = new Chess(fen).move(san); return { uci: m.from + m.to + (m.promotion ?? ''), san: m.san, white: 0, draws: g, black: 0 }; });
+  void c;
+  const t = ms.reduce((s, m) => s + m.draws, 0);
+  return { white: 0, draws: t, black: 0, moves: ms };
+};
+
+const TRUNK = 'd4 Nf6 c4 g6 Nc3 d5';
+const RUSO = `${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7 Qxb7 Nc6`;
+const CAMBIO = `${TRUNK} cxd5 Nxd5 e4 Nxc3 bxc3 Bg7`;
+const AF4 = `${TRUNK} Bf4 Bg7 e3 c5`;
+const lines = [L('ruso', RUSO), L('cambio', CAMBIO), L('af4', AF4)];
+
+/* ---------- the door ---------- */
+let plan = planCoverage(lines);
+check(plan.doors.length === 1 && plan.doors[0].key === keyAfter(TRUNK) && !plan.doors[0].manual, 'door: the end of the trunk all lines share');
+check(plan.doors[0].labels.join(' ') === '1.d4 1...Nf6 2.c4 2...g6 3.Nc3 3...d5', 'door: its moves');
+check(!plan.nodes.some((n) => n.key === keyAfter('') || n.key === keyAfter('d4 Nf6')), 'door: nothing before it is asked (no 1.e4, no 2.Nf3)');
+check(plan.nodes[0].key === keyAfter(TRUNK) && plan.nodes[0].covered.size === 3, 'nodes: the door position first, with the three replies covered');
+check(plan.nodes.every((n) => n.fen.split(' ')[1] === 'w'), 'nodes: only positions where the opponent moves');
+check(plan.nodes.length === 8, 'nodes: one per opponent position inside the lines');
+check(!plan.nodes.some((n) => n.key === keyAfter(RUSO)), 'nodes: nothing past the end of a line');
+
+const single = planCoverage([L('ruso', RUSO)]);
+check(single.doors[0].key === null && single.nodes.length === 0, 'door: a single line has no trunk to deduce');
+const manual = planCoverage([L('ruso', RUSO)], { b: keyAfter(`${TRUNK} Nf3 Bg7`) });
+check(manual.doors[0].manual && manual.doors[0].key === keyAfter(`${TRUNK} Nf3 Bg7`) && manual.nodes[0].key === keyAfter(`${TRUNK} Nf3 Bg7`), 'door: chosen by hand');
+const lost = planCoverage(lines, { b: keyAfter('e4 e5') });
+check(lost.doors[0].lost && !lost.doors[0].manual && lost.doors[0].key === keyAfter(TRUNK), 'door: a chosen door no line reaches falls back to the trunk');
+const deeper = planCoverage(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) });
+check(deeper.doors[0].lines === 1 && deeper.nodes.every((n) => n.depth >= 8), 'door: a deeper door leaves out the lines that do not reach it');
+const both = planCoverage([...lines, L('w1', 'e4 e5 Nf3 Nc6 Bb5', 'w', 'r2'), L('w2', 'e4 c5 Nf3 d6 d4', 'w', 'r2')]);
+check(both.doors.length === 2 && both.doors.find((d) => d.color === 'w')!.key === keyAfter('e4'), 'door: one per colour');
+
+/* ---------- the example: 8.Qb3 against 8.Qxb7 ---------- */
+const A = new Map<string, CovAnswer>();
+const put = (sans: string, masters: Record<string, number>, lichess: Record<string, number> = {}) =>
+  A.set(keyAfter(sans), { masters: db(fenAfter(sans), masters), lichess: Object.keys(lichess).length ? db(fenAfter(sans), lichess) : { white: 0, draws: 0, black: 0, moves: [] } });
+put(TRUNK, { cxd5: 400, Nf3: 300, Bf4: 150, Bg5: 100, e3: 50 });
+put(`${TRUNK} Nf3 Bg7`, { Qb3: 200, Bf4: 300, cxd5: 200, Bg5: 50 });
+put(`${TRUNK} Nf3 Bg7 Qb3 dxc4`, { Qxc4: 200 });
+put(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6`, { 'Qb5+': 30 });
+put(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7`, { Qb3: 20, Qxb7: 8, Qa4: 2 });
+put(`${TRUNK} cxd5 Nxd5`, { e4: 300, Nf3: 40, g3: 30 });
+put(`${TRUNK} cxd5 Nxd5 e4 Nxc3`, { bxc3: 300 });
+put(`${TRUNK} Bf4 Bg7`, { e3: 140, Rc1: 10 });
+const res = analyseCoverage(plan, A);
+const byLabel = (l: string) => res.gaps.find((g) => g.label === l);
+const qb3 = byLabel('8.Qb3');
+check(!!qb3 && qb3.level === 'brecha', 'example: 8.Qb3 is a Brecha (the most played, and more than 8.Qxb7)');
+check(!!qb3 && qb3.base === 'masters' && Math.abs(qb3.share - 20 / 30) < 1e-9 && qb3.covered[0].label === '8.Qxb7', 'example: its share and what is covered instead');
+check(!!qb3 && qb3.labels.slice(qb3.doorAt).join(' ') === '4.Nf3 4...Bg7 5.Qb3 5...dxc4 6.Qxc4 6...Be6 7.Qb5+ 7...Bd7', 'example: the way from the door');
+check(!byLabel('8.Qa4'), 'relevance: a reply under 10 % is not shown');
+const bg5 = byLabel('4.Bg5');
+check(!!bg5 && bg5.level === 'grieta', 'level: relevant, but less played than every covered reply → Grieta');
+check(!byLabel('4.e3'), 'relevance: 5 % is not enough');
+check(byLabel('5.Bf4')?.level === 'brecha', 'level: more played than the covered 5.Qb3 → Brecha');
+check(res.gaps.findIndex((g) => g.level === 'grieta') > res.gaps.findIndex((g) => g.level === 'brecha'), 'order: brechas before grietas');
+const brechas = res.gaps.filter((g) => g.level === 'brecha');
+check(brechas.every((g, i) => i === 0 || brechas[i - 1].reach >= g.reach), 'order: by reach within a level');
+check(Math.abs(byLabel('5.Bf4')!.reach - 0.3 * (300 / 750)) < 1e-9, 'reach: the opponent\'s choices on the way × the share');
+check(Math.abs(qb3!.reach - 0.3 * (200 / 750) * 1 * 1 * (20 / 30)) < 1e-9, 'reach: deep in a line');
+const counts = countGaps(res.gaps, new Set([qb3!.id]));
+check(counts.brechas === brechas.length - 1, 'count: ignored replies do not count');
+
+/* ---------- transpositions ---------- */
+const A2 = new Map(A);
+A2.set(keyAfter(TRUNK), { masters: db(fenAfter(TRUNK), { cxd5: 400, Nf3: 300, Bf4: 150, Qb3: 120 }), lichess: null });
+const t2 = analyseCoverage(plan, A2);
+check(t2.gaps.find((g) => g.label === '4.Qb3')?.level === 'transpone', 'transposition: 4.Qb3 Bg7 5.Nf3 comes back to the Russian System');
+// a reply that lands straight in a position of the repertoire is covered: with 4.Bf4 Bg7 5.Nf3 in it, 4.Nf3 Bg7 5.Bf4 is
+const plan2 = planCoverage([...lines, L('af4b', `${TRUNK} Bf4 Bg7 Nf3 c5`)]);
+check(!analyseCoverage(plan2, A).gaps.some((g) => g.label === '5.Bf4'), 'transposition: a reply into a known position is covered');
+const elsewhere = new Map([[keyAfter(`${TRUNK} Bg5`), 'Anti-Grünfeld']]);
+const el = analyseCoverage(plan, A, elsewhere).gaps.find((g) => g.label === '4.Bg5');
+check(el?.level === 'elsewhere' && el.where === 'Anti-Grünfeld', 'elsewhere: covered in another repertoire of the same colour');
+
+/* ---------- databases and pruning ---------- */
+check(baseOf({ masters: db(fenAfter(TRUNK), { cxd5: 5 }), lichess: db(fenAfter(TRUNK), { cxd5: 60 }) }) === 'lichess', 'base: Lichess when masters have too few games');
+check(baseOf({ masters: db(fenAfter(TRUNK), { cxd5: 5 }), lichess: db(fenAfter(TRUNK), { cxd5: 20 }) }) === null, 'base: none when both have too few');
+const sparse = new Map(A);
+sparse.set(keyAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4`), { masters: db(fenAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4`), { Qxc4: 4 }), lichess: null });
+check(!nodeAlive(plan, keyAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7`), sparse), 'pruning: past a position the databases barely know');
+check(nodeAlive(plan, keyAfter(`${TRUNK} cxd5 Nxd5 e4 Nxc3`), sparse), 'pruning: other lines are not affected');
+check(nodeAlive(plan, keyAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7`), new Map()), 'pruning: nothing answered yet rules nothing out');
+const sp = analyseCoverage(plan, sparse);
+check(sp.withoutData === 1, 'pruning: the barely known position is counted');
+
+/* ---------- castling as the explorer writes it ---------- */
+const castleLines = [L('c1', 'e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6', 'b'), L('c2', 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 d6', 'b')];
+const cp = planCoverage(castleLines);
+const cf = fenAfter('e4 e5 Nf3 Nc6 Bc4 Bc5');
+const cA = new Map<string, CovAnswer>([[keyAfter('e4 e5 Nf3 Nc6 Bc4 Bc5'), {
+  masters: { white: 0, draws: 100, black: 0, moves: [{ uci: 'e1h1', san: 'O-O', white: 0, draws: 50, black: 0 }, { uci: 'c2c3', san: 'c3', white: 0, draws: 30, black: 0 }, { uci: 'd2d3', san: 'd3', white: 0, draws: 20, black: 0 }] },
+  lichess: null,
+}]]);
+void cf;
+const cg = analyseCoverage(cp, cA).gaps;
+check(cg.length === 1 && cg[0].uci === 'e1g1' && cg[0].label === '4.O-O' && cg[0].level === 'brecha', 'castling: e1h1 from the explorer is O-O (e1g1)');
+
+/* ---------- signature ---------- */
+check(coverageSignature(lines, {}) === coverageSignature([...lines].reverse(), {}), 'signature: the order of lines does not matter');
+check(coverageSignature(lines, {}) !== coverageSignature(lines, { b: keyAfter(TRUNK) }), 'signature: a chosen door changes it');
+
+/* ---------- the server ---------- */
+const kv = memoryKV();
+const calls: string[] = [];
+let mode: 'ok' | 'busy' | 'token' = 'ok';
+const answer = (dbName: string): ExplorerData => ({ white: 1, draws: 1, black: 1, moves: [{ uci: 'e2e4', san: 'e4', white: 1, draws: 1, black: 1 }], opening: null, ...(dbName ? {} : {}) });
+const fakeLichess = {
+  identify: async (code: string) => ({ id: code.toLowerCase(), username: code, token: 'lip_' + code.toLowerCase() }),
+  user: async (name: string) => ({ id: name.toLowerCase(), username: name }),
+  explore: async (dbName: 'masters' | 'lichess', fen: string, token: string) => {
+    calls.push(`${dbName} ${token} ${fen}`);
+    if (mode === 'busy' && calls.length > 2) throw new LichessError('busy', 429);
+    if (mode === 'token') throw new LichessError('token', 401);
+    return answer(dbName);
+  },
+};
+const app = createApp(async () => kv, hashSecret('Maestra-123', 1 << 12), { lichess: fakeLichess, autoApprove: true });
+const call = (method: string, path: string, body: any = {}, auth?: string, user?: string) => {
+  const u = new URL('http://x' + path);
+  return app({ method, path: u.pathname, query: u.searchParams, auth: auth ? 'Bearer ' + auth : undefined, user, body, ip: '1.1.1.1' });
+};
+const login = async (code: string) => ((await call('POST', '/api/auth/lichess', { code, verifier: 'v'.repeat(64), redirectUri: 'https://traynsko.vercel.app/' })).body as any);
+
+(async () => {
+  const ana = await login('Ana');
+  const F = [fenAfter(TRUNK), fenAfter(`${TRUNK} Nf3 Bg7`), fenAfter(`${TRUNK} cxd5 Nxd5`)];
+
+  /* batch explorer */
+  let r = await call('POST', '/api/explorer/batch', { fens: F, token: 'lip_ana' }, undefined, ana.token);
+  let b = r.body as any;
+  check(r.status === 200 && b.answers.length === 3 && b.answers.every((x: any) => x?.masters && x?.lichess) && !b.busy, 'batch: every position, both databases');
+  check(calls.length === 6 && calls.every((c) => c.includes('lip_ana')), 'batch: one request per database and position, with the player\'s token');
+  r = await call('POST', '/api/explorer/batch', { fens: F }, undefined, ana.token);
+  check(r.status === 200 && calls.length === 6, 'batch: cached positions need no token and no request');
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('e4')] }, undefined, ana.token);
+  check(r.status === 401 && (r.body as any).error === 'lichess_token', 'batch: a new position without a token asks to connect');
+  mode = 'busy'; calls.length = 0;
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('e4'), fenAfter('d4'), fenAfter('c4')], token: 'lip_ana' }, undefined, ana.token);
+  b = r.body as any;
+  check(r.status === 200 && b.busy && b.answers[0] && b.answers[1] === null && b.answers[2] === null, 'batch: Lichess asks to wait → the rest comes back for later');
+  mode = 'token';
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('Nf3')], token: 'lip_ana' }, undefined, ana.token);
+  check(r.status === 401 && (r.body as any).error === 'lichess_token', 'batch: a token Lichess refuses asks to connect again');
+  mode = 'ok';
+  r = await call('POST', '/api/explorer/batch', { fens: Array(41).fill(F[0]), token: 'lip_ana' }, undefined, ana.token);
+  check(r.status === 400, 'batch: at most 40 positions');
+  r = await call('POST', '/api/explorer/batch', { fens: ['nada'], token: 'lip_ana' }, undefined, ana.token);
+  check(r.status === 400, 'batch: positions must be valid');
+  r = await call('POST', '/api/explorer/batch', { fens: F, token: 'lip_ana' });
+  check(r.status === 401, 'batch: only for Traynsko accounts');
+
+  /* the owner's settings */
+  const w = ((await call('POST', '/api/mine', { name: 'Grünfeld', color: 'b' }, undefined, ana.token)).body as any).world;
+  const put1 = await call('PUT', `/api/mine/${w.id}/reps/new`, { ver: 0, lines: lines.map((l, i) => ({ id: 'l' + i, event: '', white: l.id, black: '', uci: l.line.uci })) }, undefined, ana.token);
+  check(put1.status === 200, 'setup: a repertoire with three lines');
+  const enter = (await call('POST', '/api/enter', { world: w.id }, undefined, ana.token)).body as any;
+  let content = (await call('GET', '/api/content', {}, enter.token, ana.token)).body as any;
+  check(content.coverage && content.coverage.ignored.length === 0 && content.coverage.ver === 1, 'settings: the owner sees them with the content');
+  const doorKey = keyAfter(`${TRUNK} Nf3 Bg7`);
+  r = await call('POST', '/api/coverage', { door: { color: 'b', key: doorKey } }, enter.token, ana.token);
+  check(r.status === 200 && (r.body as any).coverage.doors.b === doorKey, 'settings: a door chosen by hand');
+  r = await call('POST', '/api/coverage', { door: { color: 'b', key: 'no es una posición' } }, enter.token, ana.token);
+  check(r.status === 400, 'settings: the door must be a position');
+  const gapId = `${keyAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7`)}|b5b3`;
+  r = await call('POST', '/api/coverage', { ignore: gapId }, enter.token, ana.token);
+  check(r.status === 200 && (r.body as any).coverage.ignored.includes(gapId), 'settings: ignore a reply');
+  r = await call('POST', '/api/coverage', { ignore: 'x|y' }, enter.token, ana.token);
+  check(r.status === 400, 'settings: only real replies');
+  r = await call('POST', '/api/coverage', { summary: { ver: 1, brechas: 3, grietas: 2 } }, enter.token, ana.token);
+  let mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
+  check(mine.worlds[0].gaps === 3, 'summary: the brechas show in «Mis repertorios»');
+  r = await call('POST', '/api/coverage', { restore: gapId, door: { color: 'b', key: null } }, enter.token, ana.token);
+  check(r.status === 200 && !(r.body as any).coverage.ignored.length && !(r.body as any).coverage.doors.b, 'settings: restore and back to the deduced door');
+  // the lines change: the old count no longer shows
+  await call('PUT', `/api/mine/${w.id}/reps/${content.reps[0].id}`, { ver: 1, lines: lines.slice(0, 2).map((l, i) => ({ id: 'l' + i, event: '', white: l.id, black: '', uci: l.line.uci })) }, undefined, ana.token);
+  mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
+  check(mine.worlds[0].gaps === undefined, 'summary: a count of older lines is not shown');
+  r = await call('POST', '/api/coverage', { summary: { ver: 1, brechas: 9, grietas: 0 } }, enter.token, ana.token);
+  mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
+  check(mine.worlds[0].gaps === undefined, 'summary: one about older lines is not kept');
+
+  /* members don't see them nor change them */
+  const bob = await login('Bob');
+  await call('POST', `/api/mine/${w.id}/members`, { users: ['Bob'] }, undefined, ana.token);
+  const bEnter = (await call('POST', '/api/enter', { world: w.id }, undefined, bob.token)).body as any;
+  content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
+  check(content.reps && !content.coverage, 'members: no «Variantes no consideradas»');
+  r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
+  check(r.status === 403, 'members: cannot change them');
+
+  /* the master, in any repertoire */
+  const adm = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
+  const mEnter = (await call('POST', '/api/admin/enter', { world: w.id }, adm)).body as any;
+  content = (await call('GET', '/api/content', {}, mEnter.token)).body as any;
+  check(!!content.coverage, 'master: sees them');
+  r = await call('POST', '/api/coverage', { ignore: gapId }, mEnter.token);
+  check(r.status === 200, 'master: can change them');
+
+  /* other repertoires of the same colour */
+  const w2 = ((await call('POST', '/api/mine', { name: 'Anti-Grünfeld', color: 'b' }, undefined, bob.token)).body as any).world;
+  await call('PUT', `/api/mine/${w2.id}/reps/new`, { ver: 0, lines: [{ id: 'x', event: '', white: 'Ag5', black: '', uci: uciOf(`${TRUNK} Bg5 Ne4`) }] }, undefined, bob.token);
+  const w3 = ((await call('POST', '/api/mine', { name: 'Con blancas', color: 'w' }, undefined, bob.token)).body as any).world;
+  await call('PUT', `/api/mine/${w3.id}/reps/new`, { ver: 0, lines: [{ id: 'y', event: '', white: 'e4', black: '', uci: uciOf('e4 e5 Nf3') }] }, undefined, bob.token);
+  r = await call('GET', `/api/mine/positions?color=b&except=${w2.id}`, {}, undefined, bob.token);
+  b = r.body as any;
+  check(r.status === 200 && b.repertoires.length === 1 && b.repertoires[0].name === 'Grünfeld', 'elsewhere: shared repertoires of the colour, not the open one');
+  r = await call('GET', `/api/mine/positions?color=b&except=${w.id}`, {}, undefined, bob.token);
+  b = r.body as any;
+  check(b.repertoires.length === 1 && b.repertoires[0].name === 'Anti-Grünfeld' && b.repertoires[0].lines[0].uci === uciOf(`${TRUNK} Bg5 Ne4`), 'elsewhere: own repertoires of the colour');
+  r = await call('GET', `/api/mine/positions?color=w`, {}, undefined, bob.token);
+  check((r.body as any).repertoires.map((x: any) => x.name).join() === 'Con blancas', 'elsewhere: by colour');
+
+  console.log(`coverage: ${ok} ok, ${bad} failed`);
+  if (bad) process.exit(1);
+})().catch((e) => { console.error(e); process.exit(1); });

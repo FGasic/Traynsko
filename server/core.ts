@@ -1,10 +1,11 @@
 import type { KV } from './kv';
 import { decrypt, deriveKeys, encrypt, newId, normPassword, readToken, sameText, signToken, verifySecret } from './crypto';
-import type { AccountInfo, AccountStatus, AdminWorld, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta, ShareInfo, SharedWorld } from '../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta, ShareInfo, SharedWorld } from '../shared/types';
 import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
+import { COVERAGE, GAP_ID, POS_KEY } from '../shared/coverage';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
 import {
@@ -50,6 +51,8 @@ interface WorldDoc {
   ver?: number;
   /** its members may copy it to their own repertoires and export its PGN */
   copyable?: boolean;
+  /** «Variantes no consideradas»: the door chosen by hand (per colour), replies ignored, and the last count */
+  cov?: { doors?: { w?: string; b?: string }; ignored?: string[]; sum?: { ver: number; brechas: number; grietas: number; at: string } };
 }
 interface WorldStats { players: Record<string, PlayerStats> }
 type NeteroDoc = Omit<NeteroState, 'tops'>;
@@ -189,6 +192,11 @@ export function describeChanges(prev: Chapter[], next: Chapter[]): string[] {
 }
 
 const EMBLEMS: Emblem[] = ['knight', 'rook', 'bishop', 'queen', 'king', 'pawn'];
+/** «Variantes no consideradas»: positions per request, and how long one request may spend asking Lichess */
+const EXPLORER_BATCH = 40;
+const EXPLORER_BUDGET_MS = 8000;
+/** the most lines of other repertoires sent to find replies covered elsewhere */
+const ELSEWHERE_LINES = 2000;
 const UCI_LINE = /^[a-h][1-8][a-h][1-8][qrbn]?( [a-h][1-8][a-h][1-8][qrbn]?)*$/;
 const RESULTS = new Set(['1-0', '0-1', '1/2-1/2']);
 
@@ -463,7 +471,14 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     return (docs.filter((w) => !!w && w.owner === userId && !w.deletedAt) as WorldDoc[]).sort((x, y) => x.createdAt.localeCompare(y.createdAt));
   }
 
-  const ownView = (w: WorldDoc): OwnWorld => ({ ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w', copyable: !!w.copyable });
+  const ownView = (w: WorldDoc): OwnWorld => ({
+    ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w', copyable: !!w.copyable,
+    // brechas from the last analysis, while it is about the current lines
+    ...(w.cov?.sum && w.cov.sum.ver === (w.ver ?? 0) ? { gaps: w.cov.sum.brechas } : {}),
+  });
+
+  /** «Variantes no consideradas» as the owner (or the master) sees its settings. */
+  const coverageOf = (w: WorldDoc): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0 });
 
   /** Lines a repertoire may hold now: 50, or what it has if the master gave it with more. */
   const lineLimit = (w: WorldDoc) => Math.max(OWN.lines, w.reps.reduce((n, r) => n + r.lineCount, 0));
@@ -804,6 +819,51 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { fen: pos, masters: out.masters ?? null, lichess: out.lichess ?? null } };
     }
 
+    /*
+     * «Variantes no consideradas»: many positions at once. Cached answers come back at once; missing ones are
+     * asked from Lichess one request at a time, within a time budget. Positions left for later come back as null
+     * (`busy`: Lichess asked to wait).
+     */
+    if (a === 'explorer' && b === 'batch' && !c && M === 'POST') {
+      const u = await userOf(kv, req, true);
+      await limit(kv, 'explorer-batch', 'u:' + u.id, 300, 600);
+      const raw = req.body?.fens;
+      if (!Array.isArray(raw) || !raw.length || raw.length > EXPLORER_BATCH) fail(400, 'invalid', `Envía entre 1 y ${EXPLORER_BATCH} posiciones.`);
+      const poss = (raw as unknown[]).map((f) => {
+        try { return new Chess(str(f, 100, 'la posición')).fen().split(' ').slice(0, 4).join(' '); }
+        catch { return fail(400, 'invalid', 'Posición no válida.'); }
+      });
+      const dbs: ExplorerDb[] = ['masters', 'lichess'];
+      const hits = await kv.mget<ExplorerData>(poss.flatMap((p) => dbs.map((db) => K.explorer(db, p))));
+      const found = poss.map((_, i) => ({ masters: hits[2 * i], lichess: hits[2 * i + 1] }));
+      const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && f.lichess ? f : null));
+      const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+      const tokenOk = !!t && t.length <= 200 && /^[\w.-]+$/.test(t) && !!lichess.explore;
+      let busy = false;
+      const started = Date.now();
+      for (const [i, p] of poss.entries()) {
+        if (out[i] || busy) continue;
+        if (!tokenOk) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
+        if (Date.now() - started > EXPLORER_BUDGET_MS) break;
+        const got = { ...found[i] };
+        let answered = true;
+        for (const db of dbs) {
+          if (got[db]) continue;
+          try {
+            got[db] = await lichess.explore!(db, `${p} 0 1`, t);
+            await kv.set(K.explorer(db, p), got[db], db === 'masters' ? 30 * 86400 : 7 * 86400);
+          } catch (e) {
+            const status = e instanceof LichessError ? e.status : 502;
+            if (status === 401 || status === 403) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
+            if (status === 429) { busy = true; answered = false; break; }
+            // a database that fails is left without data this time (the other one may be enough)
+          }
+        }
+        if (answered) out[i] = { masters: got.masters ?? null, lichess: got.lichess ?? null };
+      }
+      return { status: 200, body: { answers: out, busy } };
+    }
+
     if (a === 'me' && !b && M === 'GET') {
       const u = await userOf(kv, req, true, true);
       const status = statusOf(u);
@@ -1044,6 +1104,46 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: s.role === 'world' ? { role: 'world', world: toPublic(s.world) } : { role: 'admin' } };
     }
 
+    /* «Variantes no consideradas» of the open repertoire: the door chosen by hand, ignored replies, the count */
+    if (a === 'coverage' && !b && M === 'POST') {
+      const s = await auth(kv, req);
+      if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
+      const wa = s as WorldAuth;
+      const w = await loadWorld(kv, wa.world.id);
+      if (!wa.session.adm && !(wa.account && w.owner === wa.account)) fail(403, 'not_owner', 'Solo su dueño puede cambiar esto.');
+      await limit(kv, 'coverage', req.ip, 300, 600);
+      const p = req.body ?? {};
+      const cov = { ...(w.cov ?? {}) };
+      if (p.door !== undefined) {
+        const color = p.door?.color === 'w' || p.door?.color === 'b' ? p.door.color as 'w' | 'b' : fail(400, 'invalid', 'Falta el color.');
+        const key = p.door?.key;
+        const doors = { ...(cov.doors ?? {}) };
+        if (key === null) delete doors[color as 'w' | 'b'];
+        else if (typeof key === 'string' && key.length <= 100 && POS_KEY.test(key)) doors[color as 'w' | 'b'] = key;
+        else fail(400, 'invalid', 'Posición no válida.');
+        cov.doors = doors;
+      }
+      if (p.ignore !== undefined || p.restore !== undefined) {
+        const id = String(p.ignore ?? p.restore);
+        if (id.length > 110 || !GAP_ID.test(id)) fail(400, 'invalid', 'Jugada no válida.');
+        const set = new Set(cov.ignored ?? []);
+        if (p.ignore !== undefined) {
+          if (!set.has(id) && set.size >= COVERAGE.ignoredMax) fail(400, 'too_many', `Como máximo ${COVERAGE.ignoredMax} jugadas ignoradas.`);
+          set.add(id);
+        } else set.delete(id);
+        cov.ignored = [...set];
+      }
+      if (p.summary !== undefined) {
+        const n = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10000 ? v : fail(400, 'invalid', 'Resumen no válido.')) as number;
+        const ver = n(p.summary?.ver);
+        // a summary of other lines than the current ones is of no use
+        if (ver === (w.ver ?? 0)) cov.sum = { ver, brechas: n(p.summary?.brechas), grietas: n(p.summary?.grietas), at: new Date().toISOString() };
+      }
+      w.cov = cov;
+      await kv.set(K.world(w.id), w);
+      return { status: 200, body: { coverage: coverageOf(w) } };
+    }
+
     if (a === 'content' && M === 'GET') {
       const s = await auth(kv, req);
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
@@ -1064,7 +1164,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const ownerName = w.owner ? (await kv.get<UserDoc>(K.user(w.owner)))?.name ?? w.owner : 'tu entrenador';
         share = { ownerName, copyable: !!w.copyable };
       }
-      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}) } };
+      const coverage = own || wa.session.adm ? coverageOf(w) : undefined;
+      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), ...(coverage ? { coverage } : {}) } };
     }
 
     if (a === 'games' && !b && M === 'POST') {
@@ -1184,6 +1285,29 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const w = await createOwn(name, color as 'w' | 'b', n);
         await logEvents(kv, w.id, u, [`Creó el repertorio «${w.name}» (${colorWord(w.color!)})`]);
         return { status: 200, body: { world: ownView(w) } };
+      }
+      if (b === 'positions' && !c && M === 'GET') {
+        // the lines of the account's other repertoires (own and shared with it) of one colour, so the analysis of
+        // «Variantes no consideradas» can tell a reply that another repertoire already covers
+        await limit(kv, 'positions', 'u:' + u.id, 120, 600);
+        const color = req.query.get('color') === 'b' ? 'b' : req.query.get('color') === 'w' ? 'w' : fail(400, 'invalid', 'Falta el color.');
+        const except = req.query.get('except') ?? '';
+        const ak = accountKey(u.id);
+        const sharedIds = await kv.smembers(K.shared(u.id));
+        const sharedDocs = (await kv.mget<WorldDoc>(sharedIds.map(K.world))).filter((w): w is WorldDoc => !!w && w.active && !w.deletedAt && w.owner !== u.id);
+        const sharedOk = (await Promise.all(sharedDocs.map((w) => memberOf(kv, w.id, ak)))).map((m) => !!m && !m.blocked);
+        const worlds = [...(await ownedWorlds(kv, u.id)), ...sharedDocs.filter((_, i) => sharedOk[i])].filter((w) => w.id !== except);
+        const out: { id: string; name: string; lines: { fen?: string; uci: string }[] }[] = [];
+        let room = ELSEWHERE_LINES;
+        for (const w of worlds) {
+          const reps = w.reps.filter((r) => r.color === color && r.lineCount > 0);
+          if (!reps.length || room <= 0) continue;
+          const docs = await kv.mget<{ lines: Line[] }>(reps.map((r) => K.rep(r.id)));
+          const lines = docs.flatMap((d) => d?.lines ?? []).slice(0, room).map((l) => (l.fen ? { fen: l.fen, uci: l.uci } : { uci: l.uci }));
+          room -= lines.length;
+          if (lines.length) out.push({ id: w.id, name: w.name, lines });
+        }
+        return { status: 200, body: { repertoires: out } };
       }
       if (b === 'copy' && !c && M === 'POST') {
         // a copy of a repertoire shared with the account (if its owner allows it), or of one of its own
