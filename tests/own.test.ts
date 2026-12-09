@@ -121,7 +121,7 @@ const BENKO = `[Event "Benko"]
   check(r.status === 200, 'own: the owner enters without a key');
   const wt = (r.body as any).token;
   r = await call('GET', '/api/content', {}, wt, ana.token);
-  check(r.status === 200 && (r.body as any).own?.ver === 0 && (r.body as any).own.limit === 50 && (r.body as any).own.color === 'b', 'own: the owner gets what editing needs');
+  check(r.status === 200 && (r.body as any).own?.ver === 0 && (r.body as any).own.limit === OWN.lines && (r.body as any).own.color === 'b', 'own: the owner gets what editing needs');
   r = await call('POST', '/api/enter', { world: mine }, undefined, old.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'own: nobody else enters');
   r = await call('GET', '/api/content', {}, wt, old.token); check(r.status === 403, 'own: the owner\'s token is no use to another account');
   r = await call('GET', '/api/content', {}, wt); check(r.status === 401 && (r.body as any).error === 'account_required', 'own: nor without an account');
@@ -160,17 +160,17 @@ const BENKO = `[Event "Benko"]
   check((r.body as any).reps[0].lines.length === 2 && (r.body as any).own.ver === 4, 'edit: content follows');
   r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 4, lines: trimmed.slice(1) }, undefined, old.token);
   check(r.status === 404, 'edit: only the owner');
-  // at most 50 lines
+  // at most OWN.lines (70) lines
   const many: Line[] = [];
   const firsts = new Chess().moves();
   for (const w1 of firsts) {
     const c = new Chess(); c.move(w1); c.move('Nc6');
-    for (const w2 of c.moves().slice(0, 3)) many.push(L('m' + many.length, `L${many.length}`, `${w1} Nc6 ${w2}`));
+    for (const w2 of c.moves().slice(0, 4)) many.push(L('m' + many.length, `L${many.length}`, `${w1} Nc6 ${w2}`));
   }
-  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 4, lines: many.slice(0, 50) }, undefined, ana.token);
-  check(r.status === 200, 'limit: 50 lines fit');
-  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 5, lines: many.slice(0, 51) }, undefined, ana.token);
-  check(r.status === 400 && (r.body as any).error === 'too_many_lines', 'limit: 51 lines do not');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 4, lines: many.slice(0, OWN.lines) }, undefined, ana.token);
+  check(OWN.lines === 70 && r.status === 200, 'limit: 70 lines fit');
+  r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 5, lines: many.slice(0, OWN.lines + 1) }, undefined, ana.token);
+  check(r.status === 400 && (r.body as any).error === 'too_many_lines', 'limit: 71 lines do not');
   r = await call('PATCH', `/api/mine/${mine}`, { name: 'Benko de Ana' }, undefined, ana.token);
   check(r.status === 200 && (r.body as any).world.name === 'Benko de Ana', 'own: renamed');
 
@@ -218,7 +218,7 @@ const BENKO = `[Event "Benko"]
   check((r.body as any).worlds.some((w: any) => w.id === wk && w.color === 'b'), 'owner: in their list');
   r = await call('POST', '/api/enter', { world: wk }, undefined, old.token); check(r.status === 200, 'owner: enters without the key');
   const ot = (r.body as any).token;
-  r = await call('GET', '/api/content', {}, ot, old.token); check((r.body as any).own?.limit === 50, 'owner: can edit');
+  r = await call('GET', '/api/content', {}, ot, old.token); check((r.body as any).own?.limit === OWN.lines, 'owner: can edit');
   r = await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ana.token); check(r.status === 200, 'owner: the key still works for the others');
   r = await call('POST', '/api/enter', { password: 'benko-2026', name: 'Invitado' });
   check(r.status === 401 && (r.body as any).error === 'account_required', 'owner: no guests');
@@ -419,7 +419,7 @@ const BENKO = `[Event "Benko"]
     r = await call('POST', `/api/mine/${sid}/members`, { users: ['alumno'] }, undefined, profe.token);
     check((r.body as any).added.join() === 'Alumno', 'remove: invited again');
     r = await call('GET', '/api/content', {}, at, alu.token); check(r.status === 200, 'remove: back in');
-    // copy: up to 50 lines, only if the owner allows it
+    // copy: up to OWN.lines, only if the owner allows it
     const ids = (await kv.get<any>(`tr:rep:${chapter}`)).lines.map((l: Line) => l.id);
     r = await call('POST', '/api/mine/copy', { from: sid, name: 'Mi Benko', pick: { [chapter]: ids.slice(0, 2) } }, undefined, alu.token);
     b = r.body as any;

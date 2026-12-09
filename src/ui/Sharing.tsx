@@ -227,7 +227,7 @@ export function MemberTools({ share, worldName, reps, room, onCopy, onLeave }: {
   );
 }
 
-/** Choose lines (up to 50) for a new repertoire of one's own. */
+/** Choose lines (up to `OWN.lines`) for a new repertoire of one's own. */
 function CopySheet({ worldName, reps, room, onClose, onCopy }: {
   worldName: string; reps: Repertoire[]; room: boolean; onClose(): void;
   onCopy(name: string, pick: Record<string, string[]>): Promise<boolean>;
