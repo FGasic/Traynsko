@@ -5,7 +5,7 @@ import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '.
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
-import { COVERAGE, GAP_ID, POS_KEY, STAT_MAX_CP } from '../shared/coverage';
+import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, type Depuration } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
@@ -208,8 +208,8 @@ const EXPLORER_BATCH = 40;
 const EXPLORER_BUDGET_MS = 8000;
 /**
  * What everyone shares (Lichess's patience, the database): one «Depuración» asks Lichess at a time, and an account
- * has Lichess answer at most `perDay` new positions a day (cached ones are free; the master has no quota). The
- * line builder's guide never waits for this.
+ * has Lichess answer at most `perDay` new positions a day (cached ones are free). The line builder's guide never
+ * waits for this.
  */
 export const SHARED = { perDay: 2000, leaseMs: 15_000 };
 /** the most lines of other repertoires sent to find replies covered elsewhere */
@@ -505,31 +505,13 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
   /** «Variantes no consideradas» settings, as everyone with access reads them (`canEdit`: the owner or the master). */
   const coverageOf = (w: WorldDoc, canEdit = false): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0, canEdit });
 
-  /** The master's own Lichess account, if the master named it in the Sala. */
-  const masterAccount = async (kv: KV) => ((await kv.get<{ masterAccount?: string }>(K.cfg)) ?? {}).masterAccount ?? null;
-
-  /** Who may change «Variantes no consideradas» and «Orden indistinto» and depurate: the owner, or the master (Sala or their account). */
-  async function canManage(kv: KV, wa: WorldAuth, w: WorldDoc): Promise<boolean> {
-    if (wa.session.adm) return true;
-    if (!wa.account) return false;
-    if (w.owner === wa.account) return true;
-    return wa.account === (await masterAccount(kv));
-  }
-
   /**
-   * The master's own Lichess account, the first time the master (who just proved it with the master key) does so
-   * on a device signed in with Lichess and none is set yet: from then on that account has the master's say in every
-   * repertoire's analyses without going through the Sala. Returns the account's name when it links it.
+   * Who may change «Variantes no consideradas» and «Orden indistinto» and depurate: the account that owns the
+   * repertoire, or the master from the Sala. The master is the master key, never a Lichess account.
    */
-  async function linkMaster(kv: KV, req: Req): Promise<string | null> {
-    if (await masterAccount(kv)) return null;
-    let u: UserDoc | null = null;
-    try { u = await userOf(kv, req, false, true); } catch { return null; }
-    if (!u) return null;
-    const cfg = (await kv.get<Record<string, unknown>>(K.cfg)) ?? {};
-    cfg.masterAccount = u.id;
-    await kv.set(K.cfg, cfg);
-    return u.name;
+  async function canManage(_kv: KV, wa: WorldAuth, w: WorldDoc): Promise<boolean> {
+    if (wa.session.adm) return true;
+    return !!wa.account && w.owner === wa.account;
   }
 
   /** Brechas and grietas of the last «Depuración», without the ignored ones (for «Mis repertorios»). */
@@ -805,8 +787,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const pw = str(req.body?.password, 200, 'la clave maestra');
       if (!verifySecret(pw, masterHash!)) fail(401, 'wrong_password', 'Clave maestra incorrecta.');
       const token = signToken({ k: 'a', iat: Date.now(), exp: Date.now() + 30 * 864e5 }, keys!.sign);
-      const linked = await linkMaster(kv, req);
-      return { status: 200, body: { token, ...(linked ? { linked } : {}) } };
+      return { status: 200, body: { token } };
     }
 
     /* ---------- Lichess account ---------- */
@@ -909,8 +890,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (!tokenOk) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
       // what everyone shares: the daily quota (not for the master), then the turn to ask Lichess
       const day = new Date().toISOString().slice(0, 10);
-      const exempt = u.id === (await masterAccount(kv));
-      const used = exempt ? 0 : (await kv.get<number>(K.lxDay(u.id, day))) ?? 0;
+      const used = (await kv.get<number>(K.lxDay(u.id, day))) ?? 0;
       if (used >= SHARED.perDay) return { status: 200, body: { answers: out, busy: false, quota: true } };
       if (!(await kv.setnx(K.lxLease, u.id, SHARED.leaseMs)) && (await kv.get<string>(K.lxLease)) !== u.id) {
         return { status: 200, body: { answers: out, busy: false, queued: true } };
@@ -940,13 +920,13 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       } finally {
         await kv.del(K.lxLease);
         if (asked) {
-          if (!exempt) await kv.incrby(K.lxDay(u.id, day), asked, 2 * 86400);
+          await kv.incrby(K.lxDay(u.id, day), asked, 2 * 86400);
           const month = day.slice(0, 7);
           await kv.hincrby(K.use(month), 'lichess', asked);
           await kv.hincrby(K.use(month), 'u:' + u.id, asked);
         }
       }
-      return { status: 200, body: { answers: out, busy, ...(!exempt && used + asked >= SHARED.perDay ? { quota: true } : {}) } };
+      return { status: 200, body: { answers: out, busy, ...(used + asked >= SHARED.perDay ? { quota: true } : {}) } };
     }
 
     if (a === 'me' && !b && M === 'GET') {
@@ -1265,6 +1245,12 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         ...(stats ? { stats } : {}),
       };
       if (JSON.stringify(doc).length > DEP_BYTES) fail(400, 'too_big', 'La depuración es demasiado grande.');
+      // only when something changed since the last one (or it was left incomplete)
+      const prev = await kv.get<Depuration>(K.dep(w.id));
+      if (prev && depurationComplete(prev) && (prev.doorKeys?.w ?? '') === (doc.doorKeys.w ?? '') && (prev.doorKeys?.b ?? '') === (doc.doorKeys.b ?? '')
+        && prev.lines.length === doc.lines.length && (() => { const set = new Set(prev.lines); return (doc.lines as string[]).every((f) => set.has(f)); })()) {
+        fail(409, 'up_to_date', 'Ya está depurado: no hay cambios desde la última depuración.');
+      }
       await kv.set(K.dep(w.id), doc);
       await kv.hincrby(K.use(doc.at.slice(0, 7)), 'depurations', 1);
       await recount(kv, w);
@@ -1757,26 +1743,12 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
             if (typeof v !== 'string' || isNaN(Date.parse(v))) fail(400, 'invalid', 'Fecha no válida.');
             cfg.keysUntil = new Date(v).toISOString();
           }
-          // the master's own Lichess account: with it they have the master's say in every repertoire's analyses
-          if (req.body?.masterAccount !== undefined) {
-            const raw = req.body.masterAccount;
-            if (raw === null || raw === '') delete cfg.masterAccount;
-            else {
-              const id = str(raw, 40, 'la cuenta').toLowerCase();
-              if (!LICHESS_ID.test(id)) fail(400, 'invalid', 'Usuario de Lichess no válido.');
-              const known = await kv.get<UserDoc>(K.user(id));
-              if (!known) {
-                const found = lichess.user ? await lichess.user(id).catch(() => null) : null;
-                if (!found) fail(404, 'unknown_account', 'Esa cuenta no existe en Lichess.');
-              }
-              cfg.masterAccount = id;
-            }
-          }
+          // the master is the master key: a Lichess account saved for it before no longer counts
+          delete cfg.masterAccount;
           await kv.set(K.cfg, cfg);
         }
-        const linked = M === 'GET' ? await linkMaster(kv, req) : null;
         const until = await keysUntil(kv);
-        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString(), masterAccount: await masterAccount(kv), ...(linked ? { linked } : {}) } };
+        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString() } };
       }
 
       /* ---------- this month's use of what everyone shares ---------- */

@@ -280,16 +280,29 @@ export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<s
 }
 
 /** Whether the repertoire is depurated: never, up to date, or with lines (or a door) changed since. */
-export function depurationState(dep: Depuration | null, lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>): { state: 'none' | 'ok' | 'pending'; changed: number; doorChanged: boolean } {
-  if (!dep) return { state: 'none', changed: 0, doorChanged: false };
+/** A «Depuración» with everything a new one would add: Lichess's answers and every line's chance and score. */
+export const depurationComplete = (dep: Pick<Depuration, 'coverage' | 'stats' | 'lines'>) =>
+  !!dep.coverage && !!dep.stats && dep.lines.every((f) => !!dep.stats![f]);
+
+/**
+ * `incomplete`: the last one is up to date but lacks something a new one adds (Lichess could not be asked, or it is
+ * from before the lines' chance and score): one more «Depuración» is worth it.
+ */
+export function depurationState(dep: Depuration | null, lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>): { state: 'none' | 'ok' | 'pending'; changed: number; doorChanged: boolean; incomplete: boolean } {
+  if (!dep) return { state: 'none', changed: 0, doorChanged: false, incomplete: false };
   const now = new Set(lines.map((l) => lineFp(l.color, l.line)));
   const then = new Set(dep.lines);
   let changed = 0;
   for (const f of now) if (!then.has(f)) changed++;
   for (const f of then) if (!now.has(f)) changed++;
   const doorChanged = (doors.w ?? '') !== (dep.doorKeys?.w ?? '') || (doors.b ?? '') !== (dep.doorKeys?.b ?? '');
-  return { state: changed || doorChanged ? 'pending' : 'ok', changed, doorChanged };
+  const incomplete = !depurationComplete(dep);
+  return { state: changed || doorChanged || incomplete ? 'pending' : 'ok', changed, doorChanged, incomplete };
 }
+
+/** Whether a «Depuración» would change anything: never done, lines or doors changed, or the last one incomplete. */
+export const needsDepuration = (dep: Depuration | null, lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>) =>
+  depurationState(dep, lines, doors).state !== 'ok';
 
 const total = (d: CovDbAnswer | null | undefined) => (d ? d.white + d.draws + d.black : 0);
 const gamesOf = (m: { white: number; draws: number; black: number }) => m.white + m.draws + m.black;

@@ -146,8 +146,7 @@ export const api = {
   finishCampaign: (t: string, finish: CampaignFinish) => call<CampaignView & { outcome: CampaignOutcome }>('POST', 'campaign', { finish }, t),
 
   admin: {
-    /** `linked`: the Lichess account signed in on this device became the master's (the first time). */
-    login: (password: string) => call<{ token: string; linked?: string }>('POST', 'admin/login', { password }),
+    login: (password: string) => call<{ token: string }>('POST', 'admin/login', { password }).then((r) => r.token),
     overview: (t: string) => call<{ worlds: AdminWorld[] }>('GET', 'admin/overview', undefined, t).then((r) => r.worlds),
     enter: (t: string, world: string) => call<{ token: string; world: PublicWorld }>('POST', 'admin/enter', { world }, t),
     createWorld: (t: string, w: WorldInput) => call<{ world: PublicWorld }>('POST', 'admin/worlds', w, t).then((r) => r.world),
@@ -168,11 +167,9 @@ export const api = {
     members: (t: string, world: string) => call<MemberList>('GET', `admin/worlds/${world}/members`, undefined, t),
     invite: (t: string, world: string, users: string[]) => call<InviteResult>('POST', `admin/worlds/${world}/members`, { users }, t),
     removeMember: (t: string, world: string, user: string) => call<MemberList>('DELETE', `admin/worlds/${world}/members/${encodeURIComponent(user)}`, undefined, t),
-    config: (t: string) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null; linked?: string }>('GET', 'admin/config', undefined, t),
+    config: (t: string) => call<{ keysUntil: string; keysActive: boolean }>('GET', 'admin/config', undefined, t),
     /** This month's use of what everyone shares: positions Lichess answered (total, top accounts) and depurations. */
     usage: (t: string) => call<{ month: string; lichess: number; depurations: number; perDay: number; top: { id: string; name: string; n: number }[] }>('GET', 'admin/usage', undefined, t),
-    /** The master's own Lichess account (null: none): with it they have the master's say in every repertoire's analyses. */
-    setMasterAccount: (t: string, masterAccount: string | null) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null }>('PATCH', 'admin/config', { masterAccount }, t),
     /** Until when the old keys open their repertoire (a past date ends them now). */
     setKeysUntil: (t: string, keysUntil: string) => call<{ keysUntil: string; keysActive: boolean }>('PATCH', 'admin/config', { keysUntil }, t),
     /** What happened in a repertoire, newest first. */
