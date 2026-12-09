@@ -2,7 +2,7 @@
 // Netero and Entrenar going on in the player's order, and the server's settings.
 import { Chess } from 'chess.js';
 import { planImport, problems, reorder, sameOrder, START_FEN, traceLine, type Entry } from '../shared/repertoire';
-import { accepted, DEFAULT_ORDER, orderCandidates, orderRules, type OrderSettings } from '../shared/order';
+import { accepted, DEFAULT_ORDER, orderCandidates, orderRules, quietSwap, Swap, swapped, type OrderSettings } from '../shared/order';
 import { NeteroRun, ANIM_MS, type Plan } from '../src/lib/netero';
 import { lineKey } from '../shared/picks';
 import { Session } from '../src/lib/session';
@@ -71,13 +71,50 @@ check(orderCandidates([{ color: 'w', line: { ...a } }]) === orderCandidates([{ c
   const mv = long.uci.split(' ');
   const got = new Set(orderCandidates([{ color: 'w', line: long }]).map((c) => `${c.e}|${c.m}|${c.d}`));
   const want = new Set<string>();
-  for (let i = 0; i < mv.length; i += 2) for (let d = 1; d <= 2; d++) {
-    const r = i + 2 * d < mv.length ? reorder(START_FEN, mv, i, mv[i + 2 * d], d) : null;
-    if (r && r.d === d) want.add(`${mv[i]}|${mv[i + 2 * d]}|${d}`);
+  let loud = 0;
+  const pos = new Chess();
+  for (let i = 0; i < mv.length; i += 2) {
+    for (let d = 1; d <= 2; d++) {
+      const r = i + 2 * d < mv.length ? reorder(START_FEN, mv, i, mv[i + 2 * d], d) : null;
+      if (!r || r.d !== d) continue;
+      if (quietSwap(pos.fen(), mv.slice(i, i + 2 * d + 1), r.slice) === Swap.Quiet) want.add(`${mv[i]}|${mv[i + 2 * d]}|${d}`); else loud++;
+    }
+    pos.move({ from: mv[i].slice(0, 2), to: mv[i].slice(2, 4) });
+    if (mv[i + 1]) pos.move({ from: mv[i + 1].slice(0, 2), to: mv[i + 1].slice(2, 4) });
   }
-  check(got.size > 3 && got.size === want.size && [...want].every((x) => got.has(x)), 'candidates: the same as reorder move by move');
+  check(got.size > 0 && loud > 0 && got.size === want.size && [...want].every((x) => got.has(x)), 'candidates: the same as reorder move by move, the quiet ones');
 }
 check(traceLine({ uci: 'e2e4 e7e5 e4e5' }) === null && traceLine({ uci: 'e2e4' })!.steps[0].san === 'e4', 'traceLine: null with an illegal move, the moves otherwise');
+
+/* ---------- only quiet orders: the rival's moves must still be answers ---------- */
+{
+  // 4.h3 first attacks the bishop on g4: the line's 4...e6 would leave it hanging (it was «accepted» before)
+  const pin = L('pin', 'd4 d5 Nf3 Nf6 e3 Bg4 c4 e6 h3 Bh5');
+  const pm = pin.uci.split(' ');
+  const at = new Chess(); 'd4 d5 Nf3 Nf6 e3 Bg4'.split(' ').forEach((x) => at.move(x));
+  check(quietSwap(at.fen(), pm.slice(6, 9), swapped(pm.slice(6, 9))) === Swap.Loud, 'quiet: 4.h3 e6 5.c4 leaves the bishop to be won on the way');
+  const cs = orderCandidates([{ color: 'w', line: pin }]);
+  check(!cs.some((c) => c.e === 'c2c4' && c.m === 'h2h3'), 'quiet: 4.h3 is not a candidate for 4.c4');
+  const allOk: OrderSettings = { on: true, off: [], checked: Object.fromEntries(cs.map((c) => [c.id, { ok: true, diff: 0, depth: 30 }])) };
+  allOk.checked[`${keyAfter('d4 d5 Nf3 Nf6 e3 Bg4')}|c2c4|h2h3`] = { ok: true, diff: 5, depth: 24 };
+  check(orderRules([{ color: 'w', line: pin }], allOk)(START_FEN, pm, 6, 'h2h3') === null, 'quiet: not taken even with an old «ok» from Stockfish');
+  // a capture brought forward changes the material on the way
+  const cap = L('cap', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Bxc6 dxc6');
+  check(!orderCandidates([{ color: 'w', line: cap }]).some((c) => c.m === 'a4c6'), 'quiet: not a capture brought forward');
+  // the knights' order is quiet
+  const at2 = new Chess(); 'd4 Nf6 c4 e6'.split(' ').forEach((x) => at2.move(x));
+  check(quietSwap(at2.fen(), uciOf('d4 Nf6 c4 e6 Nf3 d5 Nc3').slice(4, 7), uciOf('d4 Nf6 c4 e6 Nc3 d5 Nf3').slice(4, 7)) === Swap.Quiet, 'quiet: 3.Nc3 d5 4.Nf3');
+  check(quietSwap(START_FEN, uciOf('e4 d5 exd5'), swapped(uciOf('e4 d5 exd5'))) === Swap.No, 'quiet: not when a move is not legal yet');
+  // the Grünfeld that let 11...cxd4 come before 11...a6: White castles instead of taking back, so it is not the same plan
+  const gru = L('gru', 'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Be3 c5 Qd2 Qa5 Rc1 Nc6 Nf3 O-O Be2 a6 O-O cxd4 cxd4 Qxd2');
+  const gc = orderCandidates([{ color: 'b', line: gru }]);
+  check(!gc.some((c) => c.m === 'c5d4'), 'quiet: …cxd4 is never brought forward (the material changes on the way)');
+  const gid = `${keyAfter('d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Be3 c5 Qd2 Qa5 Rc1 Nc6 Nf3 O-O Be2')}|a7a6|c5d4`;
+  check(orderRules([{ color: 'b', line: gru }], { on: true, off: [], checked: { [gid]: { ok: true, diff: 10, depth: 22 } } })(START_FEN, gru.uci.split(' '), 21, 'c5d4') === null, 'quiet: in training, …cxd4 for …a6 is a mistake (even with an old «ok»)');
+  // «in the repertoire» means its own other order: a line with 3.Nc3 and another plan does not count
+  const other = orderCandidates([{ color: 'w', line: a }, { color: 'w', line: nimzo }]).find((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3'));
+  check(!!other && other.inRep === false, 'inRep: 3.Nc3 Bb4 is another plan, not the other order');
+}
 
 /* ---------- acceptance ---------- */
 const S = (o: Partial<OrderSettings>): OrderSettings => ({ ...DEFAULT_ORDER, ...o });

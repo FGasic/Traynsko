@@ -5,7 +5,7 @@
  * device, only for candidates never checked), side by side, then keeps the result in the repertoire for everyone
  * with access. One at a time.
  */
-import { analyseCoverage, doorFrom, lineChances, lineFp, lineTheory, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { analyseCoverage, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { ORDER, orderCandidates, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
@@ -197,7 +197,7 @@ async function run(inp: DepInput) {
   if (doors.w) doorKeys.w = doors.w;
   if (doors.b) doorKeys.b = doors.b;
   j.result = await api.saveDepuration(inp.worldToken, {
-    v: 1, ver: inp.coverage.ver,
+    v: 1, rules: DEP_RULES, ver: inp.coverage.ver,
     lines: fps,
     doors: plan.doors, doorKeys,
     coverage: { gaps: cov.gaps.slice(0, 400), analysed: cov.analysed, withoutData: cov.withoutData, truncated: cov.truncated },

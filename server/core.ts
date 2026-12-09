@@ -5,7 +5,7 @@ import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '.
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
-import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
+import { COVERAGE, DEP_RULES, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
@@ -1262,8 +1262,9 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           stats[fp] = { p, e, ...(t !== undefined ? { t } : {}), ...(g !== undefined ? { g } : {}) };
         }
       }
+      const rules = Number.isInteger(d.rules) && d.rules >= 1 && d.rules <= DEP_RULES ? d.rules : 1;
       const doc = {
-        v: 1, ver, at: new Date().toISOString(),
+        v: 1, rules, ver, at: new Date().toISOString(),
         by: wa.session.adm ? MASTER.name : (await kv.get<UserDoc>(K.user(wa.account!)))?.name ?? wa.account,
         lines: d.lines, doors: d.doors,
         doorKeys: { ...(typeof d.doorKeys === 'object' && d.doorKeys ? { w: typeof d.doorKeys.w === 'string' ? d.doorKeys.w.slice(0, 100) : undefined, b: typeof d.doorKeys.b === 'string' ? d.doorKeys.b.slice(0, 100) : undefined } : {}) },

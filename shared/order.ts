@@ -4,9 +4,9 @@
  * repertoire's order and goes on in the player's (the postponed move is asked next).
  *
  * A candidate (position, the repertoire's move E, the early move M) must hold in every line of the repertoire that
- * plays E in that position. It is accepted when the repertoire itself plays M there too (two lines in either order:
- * always), or when Stockfish found that both moves are worth the same (checked on the owner's or the master's device,
- * kept in the repertoire) and the owner has not switched it off.
+ * plays E in that position. It is accepted when the repertoire itself has that other order (a line playing M there
+ * and then the same moves: always), or when it is quiet (see `quietSwap`) and Stockfish found that both moves are
+ * worth the same (checked during a depuración, kept in the repertoire) and nobody switched it off.
  */
 import { Chess } from 'chess.js';
 import { posKey, reorder, traceLine } from './repertoire';
@@ -48,7 +48,7 @@ export interface OrderCand {
   mLabel: string;
   /** how many of the player's moves early (the most among the lines) */
   d: number;
-  /** the repertoire also plays M here (another line, in the other order) */
+  /** the repertoire has this other order too (a line playing M here and then the same moves) */
   inRep: boolean;
 }
 
@@ -69,32 +69,83 @@ export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string;
 // the last results (read-only): the app, the Biblioteca and the «Depuración» ask for the same lines
 const found: { sig: string; cands: OrderCand[] }[] = [];
 
-const swaps = new Map<string, boolean>();
-/**
- * From `fen`, the plies `orig` (the player's move first, then rival, own, …) with the player's last move brought
- * first: legal, and the same position at the end. Cached by position and plies: the lines share their trunk.
- */
-function swapOk(key: string, fen: string, orig: string[]): boolean {
-  // a move in between that leaves, lands on or captures on the early move's squares makes it another position
-  const m = orig[orig.length - 1], sq = [m.slice(0, 2), m.slice(2, 4)];
-  for (let i = 0; i < orig.length - 1; i++) if (sq.includes(orig[i].slice(0, 2)) || sq.includes(orig[i].slice(2, 4))) return false;
-  const id = `${key}|${orig.join(' ')}`;
-  const hit = swaps.get(id);
-  if (hit !== undefined) return hit;
+/** The plies `orig` (the player's move first, then rival, own, …) with the player's last move brought first. */
+export function swapped(orig: string[]): string[] {
   const own = orig.filter((_, i) => i % 2 === 0);
   const rival = orig.filter((_, i) => i % 2 === 1);
   const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
-  const slice = orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
-  let ok = false;
+  return orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
+}
+
+/** What a change of order is: not one (illegal, or another position), one that changes the play, or a quiet one. */
+export enum Swap { No = 0, Loud = 1, Quiet = 2 }
+
+const swaps = new Map<string, Swap>();
+/**
+ * From `fen`, `orig` against `swapped(orig)`: legal and the same position at the end, and whether it is quiet.
+ * Cached by position and plies: the lines share their trunk.
+ */
+function swapOf(key: string, fen: string, orig: string[]): Swap {
+  // a move in between that leaves, lands on or captures on the early move's squares makes it another position
+  const m = orig[orig.length - 1], sq = [m.slice(0, 2), m.slice(2, 4)];
+  for (let i = 0; i < orig.length - 1; i++) if (sq.includes(orig[i].slice(0, 2)) || sq.includes(orig[i].slice(2, 4))) return Swap.No;
+  const id = `${key}|${orig.join(' ')}`;
+  const hit = swaps.get(id);
+  if (hit !== undefined) return hit;
+  const r = quietSwap(fen, orig, swapped(orig));
+  if (swaps.size >= 20000) swaps.clear();
+  swaps.set(id, r);
+  return r;
+}
+const swapOk = (key: string, fen: string, orig: string[]) => swapOf(key, fen, orig) !== Swap.No;
+
+/** Piece values, to tell a piece that can be won (a king never captures a defended piece). */
+const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+
+/** How many of `side`'s pieces the other side can win now: attacked and undefended, or attacked by a cheaper piece. */
+function loose(c: Chess, side: 'w' | 'b'): number {
+  const other = side === 'w' ? 'b' : 'w';
+  let n = 0;
+  for (const row of c.board()) for (const x of row) {
+    if (!x || x.color !== side || x.type === 'k') continue;
+    const by = c.attackers(x.square, other);
+    if (!by.length) continue;
+    const cheapest = Math.min(...by.map((s) => VALUE[c.get(s)?.type ?? 'k']));
+    if (cheapest < VALUE[x.type] || !c.isAttacked(x.square, side)) n++;
+  }
+  return n;
+}
+
+const MATERIAL = (c: Chess) => {
+  let n = 0;
+  for (const row of c.board()) for (const x of row) if (x && x.type !== 'k') n += (x.color === 'w' ? 1 : -1) * VALUE[x.type];
+  return n;
+};
+
+/**
+ * Whether the player's order can stand for the repertoire's: legal and the same position at the end (else `No`), and
+ * quiet: at every step on the way, the same material, the same checks and as many pieces of each side left to be won
+ * as in the line. Otherwise the rival's moves stop being answers — a pawn attacks their bishop and they play on as if
+ * nothing happened, or they retreat a piece nobody attacked — and the order is `Loud`: it is not the same plan.
+ */
+export function quietSwap(fen: string, orig: string[], slice: string[]): Swap {
+  const play = (c: Chess, u: string) => c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+  // first the cheap part: legal, and the same position at the end
   try {
     const a = new Chess(fen), b = new Chess(fen);
-    for (const u of orig) a.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-    for (const u of slice) b.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-    ok = posKey(a) === posKey(b);
-  } catch { ok = false; }
-  if (swaps.size >= 20000) swaps.clear();
-  swaps.set(id, ok);
-  return ok;
+    for (const u of orig) play(a, u);
+    for (const u of slice) play(b, u);
+    if (posKey(a) !== posKey(b)) return Swap.No;
+  } catch { return Swap.No; }
+  // then the way there, step by step
+  const a = new Chess(fen), b = new Chess(fen);
+  const me = a.turn(), rival = me === 'w' ? 'b' : 'w';
+  for (let i = 0; i < orig.length - 1; i++) {
+    play(a, orig[i]);
+    play(b, slice[i]);
+    if (MATERIAL(a) !== MATERIAL(b) || a.inCheck() !== b.inCheck() || loose(a, rival) !== loose(b, rival) || loose(a, me) !== loose(b, me)) return Swap.Loud;
+  }
+  return Swap.Quiet;
 }
 
 /** Does a line's share of the work of `orderCandidates` ahead of time (its trace and its checks are cached). */
@@ -105,27 +156,31 @@ export function primeOrder(color: 'w' | 'b', line: { fen?: string; uci: string }
   const moves = t.steps.map((x) => x.uci);
   for (const [i, s] of t.steps.entries()) {
     if (s.turn !== color || i < first) continue;
-    for (let d = 1; d <= ORDER.window && i + 2 * d < moves.length; d++) if (moves[i + 2 * d] !== moves[i]) swapOk(s.key, s.fen, moves.slice(i, i + 2 * d + 1));
+    for (let d = 1; d <= ORDER.window && i + 2 * d < moves.length; d++) if (moves[i + 2 * d] !== moves[i]) swapOf(s.key, s.fen, moves.slice(i, i + 2 * d + 1));
   }
 }
 
 function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], from?: (number | null)[]): OrderCand[] {
-  type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string }> };
+  type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string; quiet: boolean; inRep: boolean }> };
   const entries = new Map<string, Entry>();
-  const played = new Map<string, Set<string>>();
-  for (const [li, { color, line }] of lines.entries()) {
+  // what the repertoire plays from each position, a few plies ahead: is the player's order one of its lines too?
+  const ahead = new Set<string>();
+  const traced = lines.map(({ line }) => traceLine(line));
+  for (const t of traced) {
+    if (!t) continue;
+    const moves = t.steps.map((x) => x.uci);
+    for (const [i, s] of t.steps.entries()) for (let d = 1; d <= ORDER.window && i + 2 * d < moves.length; d++) ahead.add(`${s.key}|${moves.slice(i, i + 2 * d + 1).join(' ')}`);
+  }
+  for (const [li, { color }] of lines.entries()) {
     const first = from ? from[li] : 0;
     if (first === null || first === undefined) continue;
-    const t = traceLine(line);
+    const t = traced[li];
     if (!t) continue;
     const steps = t.steps;
     const moves = steps.map((x) => x.uci);
     for (const [i, s] of steps.entries()) {
       if (s.turn !== color || i < first) continue;
       const e = moves[i];
-      let p = played.get(s.key);
-      if (!p) played.set(s.key, (p = new Set()));
-      p.add(e);
       const id = `${s.key}|${e}`;
       let en = entries.get(id);
       if (!en) entries.set(id, (en = { key: s.key, fen: s.fen, color, labels: steps.slice(0, i).map((x) => x.label), e, eLabel: s.label, lines: 0, ms: new Map() }));
@@ -138,10 +193,15 @@ function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: st
         // as `reorder`: the same move closer in the window wins (then it is that one's distance, not this one)
         let closer = false;
         for (let k = 1; k < d && !closer; k++) if (moves[i + 2 * k] === m && swapOk(s.key, s.fen, moves.slice(i, i + 2 * k + 1))) closer = true;
-        if (closer || !swapOk(s.key, s.fen, moves.slice(i, j + 1))) continue;
-        const x = en.ms.get(m) ?? { n: 0, d, label: steps[j].label };
+        if (closer) continue;
+        const orig = moves.slice(i, j + 1);
+        const kind = swapOf(s.key, s.fen, orig);
+        if (kind === Swap.No) continue;
+        const x = en.ms.get(m) ?? { n: 0, d, label: steps[j].label, quiet: true, inRep: true };
         x.n++;
         x.d = Math.max(x.d, d);
+        x.quiet &&= kind === Swap.Quiet;
+        x.inRep &&= ahead.has(`${s.key}|${swapped(orig).join(' ')}`);
         en.ms.set(m, x);
       }
     }
@@ -150,9 +210,10 @@ function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: st
   for (const en of entries.values()) {
     for (const [m, x] of en.ms) {
       if (x.n < en.lines) continue;   // not in every line that plays E here
+      if (!x.inRep && !x.quiet) continue;   // the rival's moves would stop being answers: another plan
       out.push({
         id: `${en.key}|${en.e}|${m}`, key: en.key, fen: en.fen, color: en.color, labels: en.labels,
-        e: en.e, m, eLabel: en.eLabel, mLabel: x.label, d: x.d, inRep: !!played.get(en.key)?.has(m),
+        e: en.e, m, eLabel: en.eLabel, mLabel: x.label, d: x.d, inRep: x.inRep,
       });
     }
   }

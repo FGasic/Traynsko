@@ -226,9 +226,17 @@ export function lineFp(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>): strin
   return h1.toString(36) + h2.toString(36);
 }
 
+/**
+ * The rules a depuración follows (how the order candidates are found, what it adds per line). A depuración from
+ * older rules is incomplete: one more is allowed, and worth it. 2: only quiet changes of order (`quietSwap`).
+ */
+export const DEP_RULES = 2;
+
 /** What the last «Depuración» is about, kept on the server for everyone with access. */
 export interface Depuration {
   v: 1;
+  /** `DEP_RULES` when it was made (missing: 1) */
+  rules?: number;
   /** content version, when, and who */
   ver: number;
   at: string;
@@ -313,8 +321,8 @@ export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<s
 
 /** Whether the repertoire is depurated: never, up to date, or with lines (or a door) changed since. */
 /** A «Depuración» with everything a new one would add: Lichess's answers and every line's chance and score. */
-export const depurationComplete = (dep: Pick<Depuration, 'coverage' | 'stats' | 'lines'>) =>
-  !!dep.coverage && !!dep.stats && dep.lines.every((f) => !!dep.stats![f] && dep.stats![f].t !== undefined);
+export const depurationComplete = (dep: Pick<Depuration, 'coverage' | 'stats' | 'lines' | 'rules'>) =>
+  (dep.rules ?? 1) >= DEP_RULES && !!dep.coverage && !!dep.stats && dep.lines.every((f) => !!dep.stats![f] && dep.stats![f].t !== undefined);
 
 /**
  * `incomplete`: the last one is up to date but lacks something a new one adds (Lichess could not be asked, or it is
