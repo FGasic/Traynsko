@@ -65,6 +65,7 @@ Las dos revisiones de abajo (*Variantes no consideradas* y *Orden indistinto*) n
 - **En segundo plano**: se puede seguir usando Traynsko (entrenar, otras pestañas, otro repertorio); arriba se ve «Depurando N %» y al terminar avisa con las brechas y grietas. Corre en el dispositivo de quien la pulsa: una a la vez, y se pierde si se cierra la app.
 - **Incremental**: las posiciones ya consultadas vuelven de la caché del servidor al momento y las candidatas de orden ya comprobadas no se recalculan, así que depurar tras añadir una línea solo trabaja lo nuevo.
 - **Estado**: «Sin depurar», «Depurado el …» o, si desde entonces cambiaron líneas o la puerta, «… · N líneas nuevas o cambiadas» (por huella de cada línea). El resultado se guarda en el servidor (`GET`/`POST /api/depuration`, `tr:dep:<repertorio>`, hasta 400 respuestas) con quién y cuándo; las brechas que no están ignoradas se cuentan en «Mis repertorios».
+- **Ordenar la Biblioteca**: con los datos de la última depuración, la lista se puede ver como *Mi orden* (la de siempre, con conjuntos), *Más probable* (el producto de los porcentajes de las jugadas del rival desde la puerta hasta el final de la línea, en maestros o, si tienen pocas partidas, en Lichess) o *Más fuerte* (Stockfish, 1 s en el dispositivo de quien depura, sobre la posición final, desde tu lado). Es solo una vista: no se arrastra ni cambia conjuntos ni el orden de entrenamiento; las líneas nuevas o cambiadas desde la depuración van al final con «—». La puntuación de las líneas que no cambian se reutiliza en la siguiente depuración.
 
 ## Variantes no consideradas
 
@@ -107,8 +108,8 @@ Una jugada tuya adelantada una o dos jugadas no es error si se llega exactamente
 - **Stockfish** puntúa esas jugadas dos veces: a poca profundidad (lo que esa persona ve sobre el tablero: 4 jugadas a 1800, 10 a 2800) y en profundidad (la verdad). Los errores visibles impropios del nivel (dejar una pieza, no ver un mate corto) se descartan; lo que no se ve apenas pesa en niveles bajos, así que a veces cae en una táctica profunda o no la encuentra, como una persona. Por encima de ~2350 el motor pesa cada vez más.
 - El tiempo de reflexión depende de la posición: poco en una recaptura o una jugada obvia, más cuando hay varias opciones, algo más al salir de la línea; con poco reloj, rápido. El ajuste «Tiempo del bot» es la media.
 - Escala: el nivel del deslizador (tipo FIDE) se pasa a la escala de Lichess blitz de Maia con `maiaElo()` en `src/lib/maia.ts`, el punto que hay que ajustar si se siente fuerte o débil.
-- Todo corre en el dispositivo: la red (12 MB, `assets/maia/`) y ONNX Runtime Web (wasm) se descargan una vez en segundo plano y quedan en la caché del navegador. Si el dispositivo no puede cargarla, Trayner juega con Stockfish y la pestaña Bots lo indica.
-- Los ajustes antiguos pasan a Trayner una vez (versión 3 de los ajustes); los demás bots se pueden volver a activar en Bots.
+- Todo corre en el dispositivo: la red (12 MB, `assets/maia/`) y ONNX Runtime Web (wasm) se descargan una vez en segundo plano y quedan en la caché del navegador. Si el dispositivo no puede cargarla, Trayner juega con Stockfish y Ajustes › Rival lo indica.
+- Los ajustes antiguos pasan a Trayner una vez (versión 3 de los ajustes); los demás bots se pueden volver a activar en Ajustes › Rival › *Otros bots*.
 
 ## Tablas contra el bot
 

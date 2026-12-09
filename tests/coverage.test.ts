@@ -5,7 +5,7 @@ import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, countGaps, coverageSignature, depurationState, doorFrom, lineFp, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 
 let ok = 0, bad = 0;
@@ -69,6 +69,15 @@ put(`${TRUNK} cxd5 Nxd5`, { e4: 300, Nf3: 40, g3: 30 });
 put(`${TRUNK} cxd5 Nxd5 e4 Nxc3`, { bxc3: 300 });
 put(`${TRUNK} Bf4 Bg7`, { e3: 140, Rc1: 10 });
 const res = analyseCoverage(plan, A);
+
+/* ---------- each line's chance from the door (for «Más probable») ---------- */
+const ch = lineChances(plan, lines, A);
+const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-4;
+check(near(ch[0], 0.3 * (200 / 750) * 1 * 1 * (8 / 30)), 'chances: the Russian, 4.Nf3 × 5.Qb3 × … × 8.Qxb7');
+check(near(ch[1], 0.4 * (300 / 370)) && near(ch[2], 0.15 * (140 / 150)), 'chances: the Exchange and 4.Bf4');
+check(ch[1]! > ch[2]! && ch[2]! > ch[0]!, 'chances: the Exchange is the likeliest');
+check(lineChances(plan, lines, new Map()).every((x) => x === null), 'chances: none without data');
+check(lineChances(planCoverage(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) }), lines, A).map((x) => x === null).join() === 'true,false,true', 'chances: none for lines out of the analysis');
 const byLabel = (l: string) => res.gaps.find((g) => g.label === l);
 const qb3 = byLabel('8.Qb3');
 check(!!qb3 && qb3.level === 'brecha', 'example: 8.Qb3 is a Brecha (the most played, and more than 8.Qxb7)');
@@ -199,6 +208,17 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   const depDoc = (ver: number, gaps = res1.gaps) => ({ v: 1, ver, lines: lines.map((l) => lineFp(l.color, l.line)), doors: plan1.doors, doorKeys: {}, coverage: { gaps, analysed: res1.analysed, withoutData: 0, truncated: false } });
   r = await call('GET', '/api/depuration', {}, enter.token, ana.token);
   check(r.status === 200 && (r.body as any).depuration === null, 'depuration: none yet');
+  {
+    const fp0 = lineFp(lines[0].color, lines[0].line);
+    let x = await call('POST', '/api/depuration', { depuration: { ...depDoc(1), stats: { [fp0]: { p: 0.02, e: 35 } } } }, enter.token, ana.token);
+    check(x.status === 200 && (x.body as any).depuration.stats[fp0].e === 35, 'depuration: each line\'s chance and score are kept');
+    x = await call('POST', '/api/depuration', { depuration: { ...depDoc(1), stats: { nope: { p: 0.5, e: 0 } } } }, enter.token, ana.token);
+    check(x.status === 400, 'depuration: data only for its own lines');
+    x = await call('POST', '/api/depuration', { depuration: { ...depDoc(1), stats: { [fp0]: { p: 2, e: 0 } } } }, enter.token, ana.token);
+    check(x.status === 400, 'depuration: a chance above 1 is refused');
+    x = await call('POST', '/api/depuration', { depuration: { ...depDoc(1), stats: { [fp0]: { p: null, e: 1.5 } } } }, enter.token, ana.token);
+    check(x.status === 400, 'depuration: a score must be whole centipawns');
+  }
   r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, enter.token, ana.token);
   // 8.Qb3 is ignored just above: it does not count
   const brechas1 = res1.gaps.filter((g) => g.level === 'brecha' && g.id !== gapId).length;

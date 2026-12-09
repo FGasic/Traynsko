@@ -37,6 +37,8 @@ interface Props {
   onRename(name: string): void;
   onLeave(): void;
   onMaster(): void;
+  /** Ajustes › Rival (the bots), after the game's settings */
+  rival?: preact.ComponentChildren;
 }
 
 export function SettingsScreen(props: Props) {
@@ -98,6 +100,8 @@ export function SettingsScreen(props: Props) {
         </div>
         <p class="help">El reloj arranca con la primera jugada y sigue corriendo mientras corriges un error de la línea.</p>
       </section>
+
+      {props.rival}
 
       <section class="panel settings">
         <h2 class="section-title">Desde qué jugada empiezas</h2>

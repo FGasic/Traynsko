@@ -5,7 +5,7 @@ import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '.
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
-import { COVERAGE, GAP_ID, POS_KEY } from '../shared/coverage';
+import { COVERAGE, GAP_ID, POS_KEY, STAT_MAX_CP } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
@@ -1195,12 +1195,26 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const cov = d.coverage;
       if (cov !== null && (typeof cov !== 'object' || !Array.isArray(cov.gaps) || cov.gaps.length > DEP_GAPS)) fail(400, 'invalid', 'Variantes no válidas.');
       if (cov && cov.gaps.some((g: any) => !g || typeof g.id !== 'string' || !GAP_ID.test(g.id) || !['brecha', 'grieta', 'transpone', 'elsewhere'].includes(g.level))) fail(400, 'invalid', 'Variantes no válidas.');
+      // per line: chance and score, only for lines of this depuration
+      let stats: Record<string, { p: number | null; e: number | null }> | undefined;
+      if (d.stats !== undefined && d.stats !== null) {
+        if (typeof d.stats !== 'object' || Array.isArray(d.stats)) fail(400, 'invalid', 'Datos de líneas no válidos.');
+        const fps = new Set<string>(d.lines);
+        stats = {};
+        for (const [fp, v] of Object.entries(d.stats as Record<string, any>)) {
+          if (!fps.has(fp) || !v || typeof v !== 'object') fail(400, 'invalid', 'Datos de líneas no válidos.');
+          const p = v.p === null ? null : Number(v.p), e = v.e === null ? null : Number(v.e);
+          if ((p !== null && !(p >= 0 && p <= 1)) || (e !== null && !(Number.isInteger(e) && Math.abs(e) <= STAT_MAX_CP))) fail(400, 'invalid', 'Datos de líneas no válidos.');
+          stats[fp] = { p, e };
+        }
+      }
       const doc = {
         v: 1, ver, at: new Date().toISOString(),
         by: wa.session.adm ? MASTER.name : (await kv.get<UserDoc>(K.user(wa.account!)))?.name ?? wa.account,
         lines: d.lines, doors: d.doors,
         doorKeys: { ...(typeof d.doorKeys === 'object' && d.doorKeys ? { w: typeof d.doorKeys.w === 'string' ? d.doorKeys.w.slice(0, 100) : undefined, b: typeof d.doorKeys.b === 'string' ? d.doorKeys.b.slice(0, 100) : undefined } : {}) },
         coverage: cov ? { gaps: cov.gaps, analysed: Number(cov.analysed) || 0, withoutData: Number(cov.withoutData) || 0, truncated: !!cov.truncated } : null,
+        ...(stats ? { stats } : {}),
       };
       if (JSON.stringify(doc).length > DEP_BYTES) fail(400, 'too_big', 'La depuración es demasiado grande.');
       await kv.set(K.dep(w.id), doc);

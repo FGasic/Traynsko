@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { TrainScreen, type AwardResult, type SaveResult } from './TrainScreen';
-import { BotsScreen } from './BotsScreen';
+import { BotsPanel } from './BotsScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { MyGamesScreen, LibraryScreen } from './WorldScreens';
 import { Portal, MasterGate } from './Portal';
@@ -30,17 +30,17 @@ import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depura
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 
-type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'bots' | 'settings';
+type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'settings';
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'train', label: 'Entrenar', icon: 'train' },
   { id: 'netero', label: 'Netero', icon: 'netero' },
   { id: 'games', label: 'Partidas', icon: 'archive' },
   { id: 'library', label: 'Biblioteca', icon: 'library' },
   { id: 'atlas', label: 'Atlas', icon: 'medal' },
-  { id: 'bots', label: 'Bots', icon: 'bot' },
   { id: 'settings', label: 'Ajustes', icon: 'sliders' },
 ];
-const OLD_TABS: Record<string, Tab> = { reps: 'library' };
+// Bots became Ajustes › Rival
+const OLD_TABS: Record<string, Tab> = { reps: 'library', bots: 'settings' };
 
 interface Toast { id: number; text: string; kind: 'info' | 'good' | 'bad' }
 type View = 'portal' | 'world' | 'room';
@@ -505,6 +505,7 @@ export function App() {
     const ok = startDepuration({
       worldId: session.world.id, worldName: session.world.name, worldToken: session.token,
       lichessToken: user?.lichess?.token ?? null, reps: reps0, coverage, order, account: !!user,
+      prev: dep?.world === session.world.id ? dep.dep : null,
     });
     if (!ok) toast('Ya hay una depuración en marcha: espera a que termine.');
   }
@@ -817,7 +818,6 @@ export function App() {
                 <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} campaign={campaignView} onOpenNetero={() => setTab('netero')} />
               </div>
             )}
-            {tab === 'bots' && <div class="screen page"><BotsScreen settings={settings} onUpdate={updateSettings} maiaState={() => maiaRef.current?.state ?? 'idle'} /></div>}
             {tab === 'games' && (
               <div class="screen page">
                 <MyGamesScreen token={session.token} player={playerName} boardTheme={settings.boardTheme} refreshKey={gamesKey} toast={toast} onAuthError={handleAuth} />
@@ -826,6 +826,7 @@ export function App() {
             {tab === 'settings' && (
               <div class="screen page">
                 <SettingsScreen
+                  rival={<BotsPanel settings={settings} onUpdate={updateSettings} maiaState={() => maiaRef.current?.state ?? 'idle'} />}
                   rewards={campaignView?.streak.rewards ?? []}
                   settings={settings}
                   onUpdate={updateSettings}

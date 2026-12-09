@@ -5,6 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Repertoire } from '../../shared/types';
+import { lineFp, STAT_MAX_CP, type LineStat } from '../../shared/coverage';
 import {
   buildIndex, createSet, deleteSet, emptySetsFor, excerpt, foldSet, layoutChapter, lineTitle, lineSub, matchLine, moveLines,
   moveTokens, nextInOrder, onlyLines, parseQuery, renameSet, setLinesOn, shiftSet, trainingOrder,
@@ -41,11 +42,32 @@ interface Props {
   onEditLine?(action: LineEditAction, view: LineView): void;
   /** there is another chapter to move a line to */
   canMove?: boolean;
+  /** each line's chance and score from the last «Depuración» (by fingerprint), for «Más probable» and «Más fuerte» */
+  stats?: Record<string, LineStat> | null;
+}
+
+type Sort = 'mine' | 'prob' | 'eval';
+
+/** «12 %», «0,4 %», «<0,1 %». */
+function chanceText(p: number): string {
+  const v = p * 100;
+  if (v >= 10) return `${Math.round(v)} %`;
+  if (v >= 0.1) return `${v.toFixed(1).replace('.', ',')} %`;
+  return p > 0 ? '<0,1 %' : '0 %';
+}
+/** «+0,35», «−1,20», «+M5» (a mate in five for the player). */
+function scoreText(e: number): string {
+  if (Math.abs(e) > STAT_MAX_CP - 10000) {
+    const n = Math.max(1, Math.round((STAT_MAX_CP - Math.abs(e)) / 100));
+    return `${e > 0 ? '+' : '−'}M${n}`;
+  }
+  const v = (Math.abs(e) / 100).toFixed(2).replace('.', ',');
+  return e > 0 ? `+${v}` : e < 0 ? `−${v}` : v;
 }
 
 type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove }: Props) {
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats }: Props) {
   const index = useMemo(() => buildIndex(reps), [reps]);
   const repIds = useMemo(() => reps.map((r) => r.id), [reps]);
   const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps]);
@@ -60,6 +82,21 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
     return m;
   }, [q, allViews]);
   const hitKeys = useMemo(() => (hits ? [...new Set([...hits.keys()].map((k) => k.slice(k.indexOf(':') + 1)))] : []), [hits]);
+  // «Más probable» / «Más fuerte»: one list of every line (or the search's), ranked; lines without data go last
+  const [sort, setSortState] = useState<Sort>(() => prefs.libSort(worldId) ?? 'mine');
+  const setSort = (v: Sort) => { setSortState(v); prefs.saveLibSort(worldId, v); };
+  const statOf = useMemo(() => {
+    const m = new Map<LineView, LineStat | undefined>();
+    for (const v of allViews) m.set(v, stats?.[lineFp(v.rep.color, v.line)]);
+    return m;
+  }, [allViews, stats]);
+  const ranked = useMemo(() => {
+    if (sort === 'mine') return null;
+    const pick = (v: LineView) => { const st = statOf.get(v); return sort === 'prob' ? st?.p ?? null : st?.e ?? null; };
+    const shown = hits ? allViews.filter((v) => hits.has(v.rep.id + ':' + v.key)) : allViews;
+    return shown.map((v, i) => ({ v, i, x: pick(v) })).sort((a, b) => (a.x === null ? (b.x === null ? a.i - b.i : 1) : b.x === null ? -1 : b.x - a.x || a.i - b.i));
+  }, [sort, statOf, allViews, hits]);
+  const withData = useMemo(() => allViews.filter((v) => statOf.get(v)).length, [allViews, statOf]);
   const [open, setOpenState] = useState<string[]>(() => prefs.libOpen(worldId) ?? (reps.length === 1 ? [reps[0].id] : []));
   const setOpen = (ids: string[]) => { setOpenState(ids); prefs.saveLibOpen(worldId, ids); };
   const [full, setFull] = useState<string | null>(null);
@@ -131,6 +168,17 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
         {query && <button type="button" class="icon-btn lm-clear" aria-label="Borrar búsqueda" onClick={() => setQuery('')}><Icon name="x" size={18} /></button>}
       </div>
 
+      <div class="lm-sort" role="group" aria-label="Ordenar las líneas">
+        <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: 'Mi orden' }, { value: 'prob', label: 'Más probable' }, { value: 'eval', label: 'Más fuerte' }]} onChange={(v) => setSort(v as Sort)} />
+        {sort !== 'mine' && (
+          <p class="lm-order-text">
+            {sort === 'prob' ? 'Primero las que el rival más juega, desde donde las líneas empiezan a separarse.' : 'Primero las que acaban mejor para ti, según Stockfish.'}
+            {withData === 0 ? ' Aún no hay datos: pulsa «Depuración del repertorio».' : withData < total ? ` Sin datos (al final): ${total - withData}, nuevas o cambiadas desde la última depuración.` : ''}
+            {' '}Es solo una vista: no cambia tus conjuntos ni el orden de entrenamiento.
+          </p>
+        )}
+      </div>
+
       {q && hits && (
         <div class="lm-results" role="status">
           {hitKeys.length === 0
@@ -149,7 +197,19 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
         </div>
       )}
 
-      <ul class="rep-list">
+      {ranked && (
+        <ol class="lm-lines lm-ranked" aria-label={sort === 'prob' ? 'Líneas, de más a menos probable' : 'Líneas, de más a menos fuerte'}>
+          {ranked.map(({ v, x }, i) => (
+            <LineRow v={v} key={v.rep.id + ':' + v.key} rank={i + 1} chapter={reps.length > 1 ? v.rep.name : undefined}
+              stat={x === null ? '—' : sort === 'prob' ? chanceText(x) : scoreText(x)} statKind={x === null ? 'none' : sort === 'eval' ? (x > 40 ? 'good' : x < -80 ? 'bad' : 'even') : 'prob'}
+              on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(v.rep.id + ':' + v.key)} full={full === v.rep.id + ':' + v.key}
+              onFull={() => setFull(full === v.rep.id + ':' + v.key ? null : v.rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))}
+              onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} dragging={false} />
+          ))}
+        </ol>
+      )}
+
+      {!ranked && <ul class="rep-list">
         {reps.map((rep) => {
           const views = index.get(rep.id) ?? [];
           const keys = views.map((v) => v.key);
@@ -230,7 +290,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
             </li>
           );
         })}
-      </ul>
+      </ul>}
 
       {drag.state && <div class="lm-ghost" ref={drag.ghost} aria-hidden="true"><Grip size={16} />{drag.state.title}</div>}
 
@@ -289,9 +349,12 @@ function Moves({ tokens }: { tokens: MoveToken[] }) {
   return <>{tokens.map((t, i) => <>{i > 0 && ' '}{t.num && <span class="mn">{t.num}</span>}{t.hit ? <mark>{t.text}</mark> : t.text}</>)}</>;
 }
 
-function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging, editable }: {
+function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging, editable, rank, chapter, stat, statKind }: {
   v: LineView; on: boolean; next: boolean; hits?: Set<number>; full: boolean; dragging: boolean; editable?: boolean;
-  onFull(): void; onToggle(): void; onMenu(): void; onGrab(e: PointerEvent): void;
+  onFull(): void; onToggle(): void; onMenu(): void;
+  /** without it (a ranked view) the line cannot be dragged: its place shows its rank */
+  onGrab?(e: PointerEvent): void;
+  rank?: number; chapter?: string; stat?: string; statKind?: 'prob' | 'good' | 'bad' | 'even' | 'none';
 }) {
   const title = lineTitle(v.line, v.index);
   const sub = lineSub(v.line);
@@ -302,15 +365,19 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
   const moves = Math.ceil(v.sans.length / 2);
   return (
     <li class={`lm-line ${on ? '' : 'off'} ${dragging ? 'lifted' : ''} ${next ? 'is-next' : ''}`}>
-      <span class="lm-grip" title="Arrastrar a otro conjunto" onPointerDown={(e) => onGrab(e as unknown as PointerEvent)}><Grip /></span>
+      {onGrab
+        ? <span class="lm-grip" title="Arrastrar a otro conjunto" onPointerDown={(e) => onGrab(e as unknown as PointerEvent)}><Grip /></span>
+        : <span class="lm-rank" aria-label={rank ? `Puesto ${rank}` : undefined}>{rank}</span>}
       <Check state={on ? 'on' : 'off'} label={`Entrenar ${title}`} onToggle={onToggle} />
       <button type="button" class="lm-text" aria-expanded={full} onClick={onFull} title={full ? 'Ocultar las jugadas' : 'Ver todas las jugadas'}>
         {next && <span class="lm-next">Siguiente en el orden</span>}
-        {tag && <span class="lm-event">{tag}</span>}
+        {(tag || chapter) && <span class="lm-event">{[chapter, tag].filter(Boolean).join(' · ')}</span>}
         <span class="lm-title"><span class="lm-name">{title}</span>{sub && <span class="lm-sub">{sub}</span>}</span>
         {!full && <span class="lm-moves">{ex.head && '… '}<Moves tokens={ex.tokens} />{ex.tail && ' …'}</span>}
       </button>
-      <span class="lm-len">{moves} jug.</span>
+      {stat !== undefined
+        ? <span class={`lm-stat ${statKind ?? ''}`} title={`${moves} jugadas`}>{stat}</span>
+        : <span class="lm-len">{moves} jug.</span>}
       <button type="button" class="icon-btn lm-more" aria-label={`${editable ? 'Opciones de' : 'Mover'} ${title}`} onClick={onMenu}><Dots /></button>
       {full && <p class="lm-full"><Moves tokens={moveTokens(v, 0, v.sans.length, hits)} /></p>}
     </li>
