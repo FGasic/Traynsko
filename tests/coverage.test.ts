@@ -5,7 +5,7 @@ import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, countGaps, coverageSignature, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, countGaps, coverageSignature, depurationState, doorFrom, lineFp, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 
 let ok = 0, bad = 0;
@@ -48,6 +48,9 @@ const lost = planCoverage(lines, { b: keyAfter('e4 e5') });
 check(lost.doors[0].lost && !lost.doors[0].manual && lost.doors[0].key === keyAfter(TRUNK), 'door: a chosen door no line reaches falls back to the trunk');
 const deeper = planCoverage(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) });
 check(deeper.doors[0].lines === 1 && deeper.nodes.every((n) => n.depth >= 8), 'door: a deeper door leaves out the lines that do not reach it');
+check(doorFrom(lines).every((f) => f === 6), 'doorFrom: each line from the end of the trunk');
+check(doorFrom([L('ruso', RUSO)]).join() === '0', 'doorFrom: a single line, from the start');
+check(doorFrom(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) }).map(String).join() === 'null,8,null', 'doorFrom: lines that miss a chosen door are left out');
 const both = planCoverage([...lines, L('w1', 'e4 e5 Nf3 Nc6 Bb5', 'w', 'r2'), L('w2', 'e4 c5 Nf3 d6 d4', 'w', 'r2')]);
 check(both.doors.length === 2 && both.doors.find((d) => d.color === 'w')!.key === keyAfter('e4'), 'door: one per colour');
 
@@ -188,35 +191,76 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   check(r.status === 200 && (r.body as any).coverage.ignored.includes(gapId), 'settings: ignore a reply');
   r = await call('POST', '/api/coverage', { ignore: 'x|y' }, enter.token, ana.token);
   check(r.status === 400, 'settings: only real replies');
-  r = await call('POST', '/api/coverage', { summary: { ver: 1, brechas: 3, grietas: 2 } }, enter.token, ana.token);
+  /* the «Depuración»: kept for everyone, and the brechas in «Mis repertorios» */
+  const plan1 = planCoverage(lines, {});
+  const res1 = analyseCoverage(plan1, A);
+  const depDoc = (ver: number, gaps = res1.gaps) => ({ v: 1, ver, lines: lines.map((l) => lineFp(l.color, l.line)), doors: plan1.doors, doorKeys: {}, coverage: { gaps, analysed: res1.analysed, withoutData: 0, truncated: false } });
+  r = await call('GET', '/api/depuration', {}, enter.token, ana.token);
+  check(r.status === 200 && (r.body as any).depuration === null, 'depuration: none yet');
+  r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, enter.token, ana.token);
+  // 8.Qb3 is ignored just above: it does not count
+  const brechas1 = res1.gaps.filter((g) => g.level === 'brecha' && g.id !== gapId).length;
+  check(r.status === 200 && (r.body as any).depuration.by === 'Ana' && (r.body as any).depuration.coverage.gaps.length === res1.gaps.length, 'depuration: kept, with who did it');
   let mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
-  check(mine.worlds[0].gaps === 3, 'summary: the brechas show in «Mis repertorios»');
+  check(mine.worlds[0].gaps === brechas1 && brechas1 > 0, 'depuration: the brechas show in «Mis repertorios»');
+  check(res1.gaps.some((g) => g.id === gapId && g.level === 'brecha'), 'depuration: 8.Qb3 is a brecha');
+  const qb3Id = res1.gaps.find((g) => g.level === 'brecha' && g.id !== gapId)!.id;
+  r = await call('POST', '/api/coverage', { ignore: qb3Id }, enter.token, ana.token);
+  mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
+  check(mine.worlds[0].gaps === brechas1 - 1, 'depuration: an ignored brecha no longer counts');
+  r = await call('POST', '/api/depuration', { depuration: { ...depDoc(1), ver: 5 } }, enter.token, ana.token);
+  check(r.status === 400, 'depuration: not of a version that does not exist');
+  r = await call('POST', '/api/depuration', { depuration: depDoc(1, [{ ...res1.gaps[0], level: 'otra' } as any]) }, enter.token, ana.token);
+  check(r.status === 400, 'depuration: replies must be well formed');
+  r = await call('POST', '/api/coverage', { restore: qb3Id }, enter.token, ana.token);
   r = await call('POST', '/api/coverage', { restore: gapId, door: { color: 'b', key: null } }, enter.token, ana.token);
   check(r.status === 200 && !(r.body as any).coverage.ignored.length && !(r.body as any).coverage.doors.b, 'settings: restore and back to the deduced door');
   // the lines change: the old count no longer shows
   await call('PUT', `/api/mine/${w.id}/reps/${content.reps[0].id}`, { ver: 1, lines: lines.slice(0, 2).map((l, i) => ({ id: 'l' + i, event: '', white: l.id, black: '', uci: l.line.uci })) }, undefined, ana.token);
   mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
-  check(mine.worlds[0].gaps === undefined, 'summary: a count of older lines is not shown');
-  r = await call('POST', '/api/coverage', { summary: { ver: 1, brechas: 9, grietas: 0 } }, enter.token, ana.token);
-  mine = (await call('GET', '/api/mine', {}, undefined, ana.token)).body as any;
-  check(mine.worlds[0].gaps === undefined, 'summary: one about older lines is not kept');
+  check(mine.worlds[0].gaps === undefined, 'depuration: a count of older lines is not shown');
+  const dep1 = (await call('GET', '/api/depuration', {}, enter.token, ana.token)).body as any;
+  const st = depurationState(dep1.depuration, lines.slice(0, 2), {});
+  check(st.state === 'pending' && st.changed === 1, 'depuration: one line changed since (pending)');
+  check(depurationState(dep1.depuration, lines, {}).state === 'ok' && depurationState(null, lines, {}).state === 'none', 'depuration: up to date, or never');
+  check(depurationState(dep1.depuration, lines, { b: doorKey }).doorChanged, 'depuration: a door chosen since is pending too');
 
-  /* members don't see them nor change them */
+  /* members see them, read-only */
   const bob = await login('Bob');
   await call('POST', `/api/mine/${w.id}/members`, { users: ['Bob'] }, undefined, ana.token);
   const bEnter = (await call('POST', '/api/enter', { world: w.id }, undefined, bob.token)).body as any;
   content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
-  check(content.reps && !content.coverage, 'members: no «Variantes no consideradas»');
+  check(content.coverage && content.coverage.canEdit === false, 'members: they see them, read-only');
+  r = await call('GET', '/api/depuration', {}, bEnter.token, bob.token);
+  check(r.status === 200 && (r.body as any).depuration?.coverage, 'members: they see the last depuration');
   r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
   check(r.status === 403, 'members: cannot change them');
+  r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, bEnter.token, bob.token);
+  check(r.status === 403, 'members: cannot depurate');
 
   /* the master, in any repertoire */
   const adm = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
   const mEnter = (await call('POST', '/api/admin/enter', { world: w.id }, adm)).body as any;
   content = (await call('GET', '/api/content', {}, mEnter.token)).body as any;
-  check(!!content.coverage, 'master: sees them');
+  check(!!content.coverage && content.coverage.canEdit, 'master: sees and changes them');
   r = await call('POST', '/api/coverage', { ignore: gapId }, mEnter.token);
   check(r.status === 200, 'master: can change them');
+  r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, mEnter.token);
+  check(r.status === 200 && (r.body as any).depuration.by === 'Maestro', 'master: can depurate');
+
+  /* the master's own Lichess account: the master's say without the Sala */
+  r = await call('PATCH', '/api/admin/config', { masterAccount: 'Bob' }, adm);
+  check(r.status === 200 && (r.body as any).masterAccount === 'bob', 'master account: named in the Sala');
+  content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
+  check(content.coverage.canEdit === true, 'master account: may change them in a repertoire it is a member of');
+  r = await call('POST', '/api/coverage', { restore: gapId }, bEnter.token, bob.token);
+  check(r.status === 200, 'master account: changes them');
+  r = await call('PATCH', '/api/admin/config', { masterAccount: 'no valido!' }, adm);
+  check(r.status === 400, 'master account: a valid username');
+  r = await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
+  check(r.status === 200 && (r.body as any).masterAccount === null, 'master account: removed');
+  r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
+  check(r.status === 403, 'master account: without it, a member again');
 
   /* other repertoires of the same colour */
   const w2 = ((await call('POST', '/api/mine', { name: 'Anti-Grünfeld', color: 'b' }, undefined, bob.token)).body as any).world;

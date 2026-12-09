@@ -1,78 +1,35 @@
 /**
- * Biblioteca › «Orden indistinto» (the owner and the master): which of the player's later moves training accepts
- * first. Every candidate is found from the lines (the same position after one or two of the player's moves, in
- * every line that plays the repertoire's move there); Stockfish on this device checks that both moves are worth
- * the same, and the result is kept in the repertoire for everyone who trains it. Each one can be switched off.
+ * Biblioteca › «Orden indistinto»: which of the player's later moves training accepts first. The candidates come from
+ * the lines (the same position after one or two of the player's moves, in every line that plays the repertoire's move
+ * there), only from the door on: before it, the order of the moves is what defines the opening. Stockfish checks them
+ * during the «Depuración del repertorio»; everyone sees the list, the owner and the master switch them off or on.
  */
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Repertoire } from '../../shared/types';
-import { accepted, DEFAULT_ORDER, ORDER, orderCandidates, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
+import { useMemo, useState } from 'preact/hooks';
+import type { CoverageSettings, Repertoire } from '../../shared/types';
+import { accepted, DEFAULT_ORDER, ORDER, orderCandidates, type OrderCand, type OrderSettings } from '../../shared/order';
+import { doorFrom } from '../../shared/coverage';
 import type { OrderPatch } from '../lib/api';
-import { Engine } from '../lib/engine';
-import { pathText } from '../lib/coverage';
+import { covLinesOf, pathText } from '../lib/coverage';
 import { Toggle } from './parts';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const pawns = (cp: number) => (cp / 100).toFixed(2).replace('.', ',');
 const SHOWN = 8;
 
-/** Stockfish's verdict on one candidate: both moves from the position, at the deepest depth both reached. */
-async function checkOne(engine: Engine, c: OrderCand): Promise<OrderCheck> {
-  const a = await engine.analyse(c.fen, ORDER.evalMs, [c.e, c.m]);
-  const de = a.byDepth.get(c.e), dm = a.byDepth.get(c.m);
-  let depth = 0;
-  if (de && dm) for (const d of de.keys()) if (dm.has(d) && d > depth) depth = d;
-  if (!depth) return { ok: false, diff: 0, depth: 0 };
-  const ce = de!.get(depth)!, cm = dm!.get(depth)!;
-  // a mate on either side is never «worth the same» unless both are the same mate
-  const mate = (x: number) => Math.abs(x) > 90000;
-  const diff = mate(ce) || mate(cm) ? (ce === cm ? 0 : 10000) : Math.abs(ce - cm);
-  return { ok: diff <= ORDER.maxDiffCp && depth >= ORDER.minDepth, diff, depth };
-}
-
-export function OrderPanel({ reps, order, onOrder }: {
+export function OrderPanel({ reps, order, coverage, onOrder }: {
   reps: Repertoire[];
   order: OrderSettings | null;
+  coverage: CoverageSettings;
   onOrder(patch: OrderPatch): Promise<boolean>;
 }) {
   const s = order ?? DEFAULT_ORDER;
-  const cands = useMemo(() => orderCandidates(reps.flatMap((r) => r.lines.map((line) => ({ color: r.color, line })))), [reps]);
-  const todo = cands.filter((c) => !c.inRep && !s.checked[c.id]);
-  const [checking, setChecking] = useState<{ done: number; total: number } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const canEdit = coverage.canEdit;
+  const cands = useMemo(() => {
+    const lines = covLinesOf(reps.filter((r) => r.lines.length > 0));
+    return orderCandidates(lines, doorFrom(lines, coverage.doors));
+  }, [reps, coverage.doors.w, coverage.doors.b]);
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const engine = useRef<Engine | null>(null);
-  useEffect(() => () => { engine.current?.destroy(); engine.current = null; }, []);
-
-  // check the new candidates with Stockfish, a few at a time, and keep the results in the repertoire
-  const sRef = useRef(s);
-  sRef.current = s;
-  const candsKey = cands.map((c) => c.id).join(',');
-  useEffect(() => {
-    if (failed) return;
-    let alive = true;
-    (async () => {
-      for (;;) {
-        const list = cands.filter((c) => !c.inRep && !sRef.current.checked[c.id]).slice(0, 5);
-        if (!list.length || !alive) break;
-        try { engine.current ??= new Engine(); await engine.current.ready; } catch { if (alive) setFailed(true); break; }
-        const pending = cands.filter((c) => !c.inRep && !sRef.current.checked[c.id]).length;
-        const batch: { id: string; ok: boolean; diff: number; depth: number }[] = [];
-        for (const c of list) {
-          if (!alive) return;
-          setChecking({ done: cands.filter((x) => !x.inRep).length - pending + batch.length, total: cands.filter((x) => !x.inRep).length });
-          try { batch.push({ id: c.id, ...(await checkOne(engine.current!, c)) }); } catch { /* left for next time */ }
-        }
-        if (!alive) return;
-        if (!batch.length || !(await onOrder({ checked: batch }))) break;
-        // the settings come back with these checks: give them a moment to arrive
-        for (let i = 0; i < 20 && alive && batch.some((x) => !sRef.current.checked[x.id]); i++) await new Promise((r) => setTimeout(r, 50));
-      }
-      if (alive) setChecking(null);
-    })();
-    return () => { alive = false; engine.current?.stop(); setChecking(null); };
-  }, [candsKey, failed]);
 
   async function switchOne(c: OrderCand, on: boolean) {
     setBusy(c.id);
@@ -80,13 +37,13 @@ export function OrderPanel({ reps, order, onOrder }: {
     setBusy(null);
   }
 
-  if (!cands.length) return null;
   const inRep = cands.filter((c) => c.inRep);
   const checked = cands.filter((c) => !c.inRep && s.checked[c.id]);
   const good = checked.filter((c) => s.checked[c.id].ok);
+  const pending = cands.filter((c) => !c.inRep && !s.checked[c.id]).length;
   const shown = [...inRep, ...good, ...checked.filter((c) => !s.checked[c.id].ok)];
   const status = (c: OrderCand) => {
-    if (c.inRep) return { cls: 'st-rep', text: 'Las dos órdenes están en tu repertorio' };
+    if (c.inRep) return { cls: 'st-rep', text: 'Las dos órdenes están en el repertorio' };
     const k = s.checked[c.id];
     if (!k) return { cls: 'st-wait', text: 'Pendiente' };
     if (k.ok) return { cls: 'st-ok', text: `Vale · diferencia ${pawns(k.diff)}` };
@@ -99,45 +56,44 @@ export function OrderPanel({ reps, order, onOrder }: {
       <div class="gaps-top">
         <div class="gaps-title">
           <h2 class="section-title">Orden indistinto</h2>
-          <p class="help">Jugadas tuyas que puedes adelantar una o dos jugadas sin cambiar nada: se llega a la misma posición y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Al entrenar cuentan como acierto y se sigue en tu orden.</p>
+          <p class="help">Jugadas propias que se pueden adelantar una o dos jugadas sin cambiar nada: se llega a la misma posición y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Solo desde donde las líneas empiezan a separarse: antes, el orden define la apertura. Al entrenar cuentan como acierto y se sigue en el orden del jugador.</p>
         </div>
-        <label class="order-switch" for="order-on"><span>Aceptarlas</span><Toggle id="order-on" checked={s.on} label="Aceptar órdenes indistintos" onChange={(v) => onOrder({ on: v })} /></label>
+        {canEdit
+          ? <label class="order-switch" for="order-on"><span>Aceptarlas</span><Toggle id="order-on" checked={s.on} label="Aceptar órdenes indistintos" onChange={(v) => onOrder({ on: v })} /></label>
+          : <span class="hint-text">{s.on ? 'Activado' : 'Desactivado'}</span>}
       </div>
-      {checking && (
-        <div class="gaps-progress" role="status">
-          <div class="spinner" />
-          <span>Stockfish comprueba {checking.done + 1} de {checking.total}…</span>
-          <span class="gaps-bar"><i style={{ width: `${(checking.done / Math.max(1, checking.total)) * 100}%` }} /></span>
-        </div>
+      {!cands.length ? (
+        <p class="hint-text">Las líneas no tienen jugadas que se puedan cambiar de orden.</p>
+      ) : (
+        <>
+          <p class="hint-text">
+            {plural(good.length + inRep.length, 'aceptada', 'aceptadas')}
+            {inRep.length > 0 && <> ({inRep.length} porque el repertorio ya tiene las dos órdenes)</>}
+            {pending > 0 && <> · {plural(pending, 'pendiente', 'pendientes')} de comprobar en la próxima depuración</>}
+            {!s.on && good.length > 0 && <> · las comprobadas por Stockfish no se aceptan mientras esté desactivado</>}
+          </p>
+          <ul class="order-list">
+            {(all ? shown : shown.slice(0, SHOWN)).map((c) => {
+              const st = status(c);
+              return (
+                <li class={`order-row ${st.cls} ${accepted(c, s) ? 'on' : ''}`} key={c.id}>
+                  <div class="order-text">
+                    <span class="order-moves"><b>{c.mLabel}</b> antes que <b>{c.eLabel}</b></span>
+                    <span class="gap-path">{c.labels.length ? `tras ${pathText(c.labels, 8)}` : 'desde la posición inicial'}</span>
+                    <span class={`order-status ${st.cls}`}>{st.text}{s.off.includes(c.id) ? ' · desactivada' : ''}</span>
+                  </div>
+                  {canEdit && !c.inRep && s.checked[c.id]?.ok && (
+                    <button type="button" class="btn ghost small" disabled={busy === c.id} onClick={() => switchOne(c, s.off.includes(c.id))}>
+                      {s.off.includes(c.id) ? 'Activar' : 'Desactivar'}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {shown.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${shown.length})`}</button>}
+        </>
       )}
-      {failed && <p class="notice bad">Stockfish no pudo arrancar en este dispositivo: las que faltan se comprobarán en otro.</p>}
-      <p class="hint-text">
-        {plural(good.length + inRep.length, 'aceptada', 'aceptadas')}
-        {inRep.length > 0 && <> ({inRep.length} porque tu repertorio ya tiene las dos órdenes)</>}
-        {!s.on && good.length > 0 && <> · las comprobadas por Stockfish no se aceptan mientras esté desactivado</>}
-      </p>
-      <ul class="order-list">
-        {(all ? shown : shown.slice(0, SHOWN)).map((c) => {
-          const st = status(c);
-          const on = accepted(c, s);
-          return (
-            <li class={`order-row ${st.cls} ${on ? 'on' : ''}`} key={c.id}>
-              <div class="order-text">
-                <span class="order-moves"><b>{c.mLabel}</b> antes que <b>{c.eLabel}</b></span>
-                <span class="gap-path">{c.labels.length ? `tras ${pathText(c.labels, 8)}` : 'desde la posición inicial'}</span>
-                <span class={`order-status ${st.cls}`}>{st.text}</span>
-              </div>
-              {!c.inRep && s.checked[c.id]?.ok && (
-                <button type="button" class="btn ghost small" disabled={busy === c.id} onClick={() => switchOne(c, s.off.includes(c.id))}>
-                  {s.off.includes(c.id) ? 'Activar' : 'Desactivar'}
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {shown.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${shown.length})`}</button>}
-      {todo.length > 0 && !checking && !failed && <p class="hint-text">{plural(todo.length, 'pendiente', 'pendientes')} de comprobar.</p>}
     </section>
   );
 }

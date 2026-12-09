@@ -4,6 +4,7 @@ import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import type { OrderSettings } from '../../shared/order';
+import type { Depuration } from '../../shared/coverage';
 
 /** What the server says about a finished Netero session. */
 export interface NeteroResult { nota: number; recordable: boolean; isRecord: boolean; prev: NeteroRecord | null; record: NeteroRecord | null }
@@ -54,8 +55,7 @@ export type OrderPatch =
 export type CoveragePatch =
   | { door: { color: 'w' | 'b'; key: string | null } }
   | { ignore: string }
-  | { restore: string }
-  | { summary: { ver: number; brechas: number; grietas: number } };
+  | { restore: string };
 
 export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date'>;
 export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean };
@@ -76,6 +76,10 @@ export const api = {
   session: (t: string) => call<{ role: string; world?: PublicWorld }>('GET', 'session', undefined, t),
   /** `coverage`: «Variantes no consideradas» settings, for the owner and the master */
   content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo; coverage?: CoverageSettings; order?: OrderSettings }>('GET', 'content', undefined, t),
+  /** The last «Depuración del repertorio» of the open repertoire (anyone with access), or null. */
+  depuration: (t: string) => call<{ depuration: Depuration | null }>('GET', 'depuration', undefined, t).then((r) => r.depuration),
+  /** Keep a «Depuración» (owner or master). */
+  saveDepuration: (t: string, d: Omit<Depuration, 'at' | 'by'>) => call<{ depuration: Depuration }>('POST', 'depuration', { depuration: d }, t).then((r) => r.depuration),
   /** «Orden indistinto» of the open repertoire (owner or master): accept or not, switch one off/on, Stockfish's checks. */
   order: (t: string, patch: OrderPatch) => call<{ order: OrderSettings }>('POST', 'order', patch, t).then((r) => r.order),
   /** Change «Variantes no consideradas» in the open repertoire (owner or master): door, ignore/restore a reply, count. */
@@ -163,7 +167,9 @@ export const api = {
     members: (t: string, world: string) => call<MemberList>('GET', `admin/worlds/${world}/members`, undefined, t),
     invite: (t: string, world: string, users: string[]) => call<InviteResult>('POST', `admin/worlds/${world}/members`, { users }, t),
     removeMember: (t: string, world: string, user: string) => call<MemberList>('DELETE', `admin/worlds/${world}/members/${encodeURIComponent(user)}`, undefined, t),
-    config: (t: string) => call<{ keysUntil: string; keysActive: boolean }>('GET', 'admin/config', undefined, t),
+    config: (t: string) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null }>('GET', 'admin/config', undefined, t),
+    /** The master's own Lichess account (null: none): with it they have the master's say in every repertoire's analyses. */
+    setMasterAccount: (t: string, masterAccount: string | null) => call<{ keysUntil: string; keysActive: boolean; masterAccount: string | null }>('PATCH', 'admin/config', { masterAccount }, t),
     /** Until when the old keys open their repertoire (a past date ends them now). */
     setKeysUntil: (t: string, keysUntil: string) => call<{ keysUntil: string; keysActive: boolean }>('PATCH', 'admin/config', { keysUntil }, t),
     /** What happened in a repertoire, newest first. */
