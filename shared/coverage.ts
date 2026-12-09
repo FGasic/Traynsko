@@ -239,6 +239,44 @@ export interface Depuration {
   doorKeys: Partial<Record<'w' | 'b', string>>;
   /** «Variantes no consideradas» (null: Lichess could not be asked) */
   coverage: { gaps: Gap[]; analysed: number; withoutData: number; truncated: boolean } | null;
+  /** per line (by fingerprint): how likely it is and how its last position is worth, for sorting the Biblioteca */
+  stats?: Record<string, LineStat>;
+}
+
+/**
+ * A line's data for the Biblioteca: `p`, how likely the opponent plays it from the door (the product of the shares
+ * of the opponent's moves in it; null without data); `e`, Stockfish's score of its last position from the player's
+ * side, in centipawns (null if it could not be worked out).
+ */
+export interface LineStat { p: number | null; e: number | null }
+
+/** The most a stored score may be (a mate is ±100000 minus the moves to it). */
+export const STAT_MAX_CP = 100000;
+
+/**
+ * How likely each line is, aligned with `lines`: from its door to its end, the product of the share of each of the
+ * opponent's moves in its position (masters, or Lichess games where masters have too few; positions without data
+ * count as certain, a move no one played as 0). Null for a line out of the analysis or without any data.
+ */
+export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<string, CovAnswer>): (number | null)[] {
+  const out: (number | null)[] = lines.map(() => null);
+  for (const { t, from } of plan.runs) {
+    let p = 1, known = false;
+    for (let i = from; i < t.steps.length; i++) {
+      const s = t.steps[i];
+      if (s.turn === t.l.color) continue;
+      const a = answers.get(s.key);
+      const base = baseOf(a);
+      if (!base) continue;
+      const d = a![base]!;
+      const m = d.moves.find((x) => x.uci === s.uci);
+      p *= m ? (m.white + m.draws + m.black) / total(d) : 0;
+      known = true;
+      if (!p) break;
+    }
+    if (known) out[t.li] = Number(p.toPrecision(6));
+  }
+  return out;
 }
 
 /** Whether the repertoire is depurated: never, up to date, or with lines (or a door) changed since. */

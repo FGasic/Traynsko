@@ -151,7 +151,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           own ? null : <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Todavía no hay líneas en este repertorio.'}</p>
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
-            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} />
+            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} />
         )}
       </section>
       {coverage && loaded && hasLines && (

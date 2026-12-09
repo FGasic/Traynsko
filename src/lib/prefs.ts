@@ -100,6 +100,9 @@ export const prefs = {
   /** Chapters unfolded in the Biblioteca, per repertoire. */
   libOpen: (worldId: string) => get<Record<string, string[]>>('libOpen', {})[worldId] ?? null,
   saveLibOpen: (worldId: string, ids: string[]) => put('libOpen', { ...get<Record<string, string[]>>('libOpen', {}), [worldId]: ids }),
+  /** the Biblioteca's order of the lines: the player's, «Más probable» or «Más fuerte» */
+  libSort: (worldId: string) => { const v = get<Record<string, string>>('libSort', {})[worldId]; return v === 'prob' || v === 'eval' || v === 'mine' ? v : null; },
+  saveLibSort: (worldId: string, v: 'mine' | 'prob' | 'eval') => put('libSort', { ...get<Record<string, string>>('libSort', {}), [worldId]: v }),
   /** Trayner's latest rivals on this device, newest first (so a name doesn't come back soon). */
   recentRivals: () => get<string[]>('rivals', []),
   saveRecentRivals: (list: string[]) => put('rivals', list),

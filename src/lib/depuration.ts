@@ -5,7 +5,8 @@
  * device, only for candidates never checked), side by side, then keeps the result in the repertoire for everyone
  * with access. One at a time.
  */
-import { analyseCoverage, doorFrom, lineFp, planCoverage, type Depuration } from '../../shared/coverage';
+import { analyseCoverage, doorFrom, lineChances, lineFp, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { traceLine } from '../../shared/repertoire';
 import { ORDER, orderCandidates, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
 import { api, ApiError } from './api';
@@ -20,6 +21,8 @@ export interface DepJob {
   cov: { done: number; total: number; waiting: boolean; finished: boolean };
   /** «Orden indistinto»: candidates checked by Stockfish of those to check */
   ord: { done: number; total: number; finished: boolean };
+  /** the score of each line's last position (Stockfish), for «Más fuerte» */
+  ev: { done: number; total: number };
   error?: string;
   /** `lichess_token`: the device must connect with Lichess again */
   code?: string;
@@ -28,10 +31,11 @@ export interface DepJob {
 
 let job: DepJob | null = null;
 const listeners = new Set<(j: DepJob | null) => void>();
-const emit = () => { const j = job ? { ...job, cov: { ...job.cov }, ord: { ...job.ord } } : null; listeners.forEach((f) => f(j)); };
+const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord }, ev: { ...x.ev } });
+const emit = () => { const j = job ? copy(job) : null; listeners.forEach((f) => f(j)); };
 
 export const depJob = {
-  get: (): DepJob | null => (job ? { ...job, cov: { ...job.cov }, ord: { ...job.ord } } : null),
+  get: (): DepJob | null => (job ? copy(job) : null),
   subscribe(f: (j: DepJob | null) => void) { listeners.add(f); return () => { listeners.delete(f); }; },
   /** A finished job (done or failed) leaves the screen. */
   clear() { if (job && job.state !== 'run' && job.state !== 'saving') { job = null; emit(); } },
@@ -40,8 +44,8 @@ export const depJob = {
 
 /** The share of the work done (0..1). */
 export function depProgress(j: DepJob): number {
-  const total = j.cov.total + j.ord.total;
-  return total ? Math.min(1, (j.cov.done + j.ord.done) / total) : 0;
+  const total = j.cov.total + j.ord.total + j.ev.total;
+  return total ? Math.min(1, (j.cov.done + j.ord.done + j.ev.done) / total) : 0;
 }
 
 /** Stockfish's verdict on one candidate: both moves from the position, at the deepest depth both reached. */
@@ -70,14 +74,19 @@ export interface DepInput {
   order: OrderSettings;
   /** signed in with Lichess (to compare with the player's other repertoires) */
   account: boolean;
+  /** the last «Depuración» (the scores of the lines that did not change are kept) */
+  prev: Depuration | null;
 }
+
+/** Stockfish's time for the last position of each line. */
+const EVAL_MS = 1000;
 
 /** Starts a «Depuración» (false: another one is running). */
 export function startDepuration(inp: DepInput): boolean {
   if (depJob.running()) return false;
   job = {
     worldId: inp.worldId, worldName: inp.worldName, state: 'run',
-    cov: { done: 0, total: 0, waiting: false, finished: false }, ord: { done: 0, total: 0, finished: false },
+    cov: { done: 0, total: 0, waiting: false, finished: false }, ord: { done: 0, total: 0, finished: false }, ev: { done: 0, total: 0 },
   };
   emit();
   run(inp).catch((e) => {
@@ -96,8 +105,23 @@ async function run(inp: DepInput) {
   const doors = inp.coverage.doors;
   const plan = planCoverage(lines, doors);
   const cands = orderCandidates(lines, doorFrom(lines, doors)).filter((c) => !c.inRep && !inp.order.checked[c.id]);
+  // «Más fuerte»: the last position of each line (once per position), except those scored in the last depuration
+  const fps = lines.map((l) => lineFp(l.color, l.line));
+  const scores = new Map<number, number | null>();
+  const toScore = new Map<string, { fen: string; color: 'w' | 'b'; lines: number[] }>();
+  for (const [i, l] of lines.entries()) {
+    const old = inp.prev?.stats?.[fps[i]];
+    if (old && old.e !== null) { scores.set(i, old.e); continue; }
+    const t = traceLine(l.line);
+    if (!t) { scores.set(i, null); continue; }
+    const k = `${l.color}|${t.endKey}`;
+    const x = toScore.get(k) ?? { fen: t.endFen, color: l.color, lines: [] };
+    x.lines.push(i);
+    toScore.set(k, x);
+  }
   j.cov.total = plan.nodes.length;
   j.ord.total = cands.length;
+  j.ev.total = toScore.size;
   emit();
   const signal = new AbortController().signal;
 
@@ -111,15 +135,29 @@ async function run(inp: DepInput) {
       : new Map();
     j.cov.finished = true;
     emit();
-    return analyseCoverage(plan, answers, elsewhere.map);
+    return { res: analyseCoverage(plan, answers, elsewhere.map), answers };
   })();
 
   // «Orden indistinto»: Stockfish on this device, a few checks at a time kept in the repertoire
   const order = (async () => {
-    if (!cands.length) { j.ord.finished = true; emit(); return; }
+    if (!cands.length && !toScore.size) { j.ord.finished = true; emit(); return; }
     const engine = new Engine();
     try {
       await engine.ready;
+      for (const x of toScore.values()) {
+        let e: number | null = null;
+        try {
+          const a = await engine.analyse(x.fen, EVAL_MS);
+          if (a.cands.length) {
+            const cp = Math.max(...a.cands.map((c) => c.cp));
+            const mine = x.fen.split(' ')[1] === x.color ? cp : -cp;
+            e = Math.max(-STAT_MAX_CP, Math.min(STAT_MAX_CP, Math.round(mine)));
+          }
+        } catch { /* no score this time */ }
+        for (const i of x.lines) scores.set(i, e);
+        j.ev.done++;
+        emit();
+      }
       let batch: { id: string; ok: boolean; diff: number; depth: number }[] = [];
       for (const [i, c] of cands.entries()) {
         try { batch.push({ id: c.id, ...(await checkOne(engine, c)) }); } catch { /* left for the next one */ }
@@ -140,7 +178,10 @@ async function run(inp: DepInput) {
   // both finish (the checks of Stockfish are kept even when Lichess could not be asked)
   const [covDone] = await Promise.allSettled([coverage, order]);
   if (covDone.status === 'rejected') throw covDone.reason;
-  const cov = covDone.value;
+  const cov = covDone.value.res;
+  const chances = lineChances(plan, lines, covDone.value.answers);
+  const stats: Record<string, LineStat> = {};
+  for (const [i, fp] of fps.entries()) stats[fp] = { p: chances[i], e: scores.get(i) ?? null };
   j.state = 'saving';
   emit();
   const doorKeys: Partial<Record<'w' | 'b', string>> = {};
@@ -148,9 +189,10 @@ async function run(inp: DepInput) {
   if (doors.b) doorKeys.b = doors.b;
   j.result = await api.saveDepuration(inp.worldToken, {
     v: 1, ver: inp.coverage.ver,
-    lines: lines.map((l) => lineFp(l.color, l.line)),
+    lines: fps,
     doors: plan.doors, doorKeys,
     coverage: { gaps: cov.gaps.slice(0, 400), analysed: cov.analysed, withoutData: cov.withoutData, truncated: cov.truncated },
+    stats,
   });
   j.state = 'done';
   emit();
