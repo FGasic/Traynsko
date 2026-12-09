@@ -43,17 +43,24 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
   const text = !st ? 'Cargando…'
     : st.state === 'none' ? 'Sin depurar.'
     : st.state === 'ok' ? `Depurado el ${day(dep!.at)}.`
-    : `Depurado el ${day(dep!.at)} · ${st.changed ? plural(st.changed, 'línea nueva o cambiada', 'líneas nuevas o cambiadas') : ''}${st.changed && st.doorChanged ? ' · ' : ''}${st.doorChanged ? 'cambió desde dónde se analiza' : ''}.`;
+    : `Depurado el ${day(dep!.at)} · ${[
+      st.changed ? plural(st.changed, 'línea nueva o cambiada', 'líneas nuevas o cambiadas') : '',
+      st.doorChanged ? 'cambió desde dónde se analiza' : '',
+      !st.changed && !st.doorChanged && st.incomplete ? (dep!.coverage ? 'faltan los datos para ordenar las líneas' : 'Lichess no respondió entonces') : '',
+    ].filter(Boolean).join(' · ')}.`;
+  const upToDate = st?.state === 'ok';
   return (
     <section class={`panel dep-bar ${st?.state === 'pending' || st?.state === 'none' ? 'is-pending' : ''}`} aria-label="Depuración del repertorio">
       <div class="dep-head">
         <div class="dep-id">
           <h2 class="section-title">Depuración del repertorio</h2>
-          <p class="help">{text} {settings.canEdit && !running && st?.state !== 'ok' && 'Cuando termines de subir o cambiar líneas, depúralo: busca las variantes no consideradas y comprueba los órdenes indistintos. Mientras tanto puedes seguir usando Traynsko.'}</p>
+          <p class="help">{text} {settings.canEdit && !running && (upToDate
+            ? 'Está al día: se podrá volver a depurar cuando cambien sus líneas.'
+            : 'Cuando termines de subir o cambiar líneas, depúralo: busca las variantes no consideradas y comprueba los órdenes indistintos. Mientras tanto puedes seguir usando Traynsko.')}</p>
         </div>
         {settings.canEdit && onDepurate && (
-          <button type="button" class={`btn ${st?.state === 'ok' ? 'ghost' : 'primary'}`} disabled={running} onClick={onDepurate}>
-            {running ? 'Depurando…' : 'Depuración del repertorio'}
+          <button type="button" class={`btn ${upToDate ? 'ghost' : 'primary'}`} disabled={running || upToDate || !st} onClick={onDepurate} title={upToDate ? 'Sin cambios desde la última depuración' : undefined}>
+            {running ? 'Depurando…' : upToDate ? 'Al día' : 'Depuración del repertorio'}
           </button>
         )}
       </div>

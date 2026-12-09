@@ -7,6 +7,7 @@ import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
 import { analyseCoverage, baseOf, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
+import { rarities } from '../shared/atlas';
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -69,6 +70,11 @@ put(`${TRUNK} cxd5 Nxd5`, { e4: 300, Nf3: 40, g3: 30 });
 put(`${TRUNK} cxd5 Nxd5 e4 Nxc3`, { bxc3: 300 });
 put(`${TRUNK} Bf4 Bg7`, { e3: 140, Rc1: 10 });
 const res = analyseCoverage(plan, A);
+
+/* ---------- the Atlas: a card's rarity by its line's chance, against the repertoire's other lines ---------- */
+check(rarities([0.5, 0.3, 0.2, 0.1, null]).join() === 'comun,comun,rara,epica,', 'rarity: by rank, none without a chance');
+check(rarities(Array.from({ length: 13 }, (_, i) => 1 / (i + 2))).slice(-1)[0] === 'legendaria' && rarities(Array.from({ length: 13 }, (_, i) => 1 / (i + 2))).filter((r) => r === 'legendaria').length === 1, 'rarity: the rarest 8 % are legendary');
+check(rarities([0.2, 0.2, 0.01]).join() === 'comun,comun,rara', 'rarity: equal chances, equal rarity');
 
 /* ---------- each line's chance from the door (for «Más probable») ---------- */
 const ch = lineChances(plan, lines, A);
@@ -264,7 +270,8 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   const dep1 = (await call('GET', '/api/depuration', {}, enter.token, ana.token)).body as any;
   const st = depurationState(dep1.depuration, lines.slice(0, 2), {});
   check(st.state === 'pending' && st.changed === 1, 'depuration: one line changed since (pending)');
-  check(depurationState(dep1.depuration, lines, {}).state === 'ok' && depurationState(null, lines, {}).state === 'none', 'depuration: up to date, or never');
+  const withStats = { ...dep1.depuration, stats: Object.fromEntries(dep1.depuration.lines.map((f: string) => [f, { p: 0.1, e: 0 }])) };
+  check(depurationState(withStats, lines, {}).state === 'ok' && depurationState(null, lines, {}).state === 'none', 'depuration: up to date, or never');
   check(depurationState(dep1.depuration, lines, { b: doorKey }).doorChanged, 'depuration: a door chosen since is pending too');
 
   /* members see them, read-only */
@@ -290,31 +297,13 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, mEnter.token);
   check(r.status === 200 && (r.body as any).depuration.by === 'Maestro', 'master: can depurate');
 
-  /* the master's own Lichess account: the master's say without the Sala */
+  /* the master is the master key, never a Lichess account: a member stays a member */
   r = await call('PATCH', '/api/admin/config', { masterAccount: 'Bob' }, adm);
-  check(r.status === 200 && (r.body as any).masterAccount === 'bob', 'master account: named in the Sala');
+  check(r.status === 200 && (r.body as any).masterAccount === undefined, 'master: no Lichess account can be named as the master');
   content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
-  check(content.coverage.canEdit === true, 'master account: may change them in a repertoire it is a member of');
-  r = await call('POST', '/api/coverage', { restore: gapId }, bEnter.token, bob.token);
-  check(r.status === 200, 'master account: changes them');
-  r = await call('PATCH', '/api/admin/config', { masterAccount: 'no valido!' }, adm);
-  check(r.status === 400, 'master account: a valid username');
-  r = await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
-  check(r.status === 200 && (r.body as any).masterAccount === null, 'master account: removed');
-  r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
-  check(r.status === 403, 'master account: without it, a member again');
-
-  /* the first time the master opens the Sala signed in with Lichess, that account becomes the master's */
-  r = await call('GET', '/api/admin/config', {}, adm, bob.token);
-  check((r.body as any).masterAccount === 'bob' && (r.body as any).linked === 'Bob', 'master account: linked on its own from the Sala');
-  content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
-  check(content.coverage.canEdit === true, 'master account: depurates with the normal Lichess account');
-  r = await call('POST', '/api/admin/login', { password: 'Maestra-123' }, undefined, ana.token);
-  check(!(r.body as any).linked && ((await call('GET', '/api/admin/config', {}, adm)).body as any).masterAccount === 'bob', 'master account: never replaced on its own');
-  await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
+  check(content.coverage.canEdit === false, 'master: a member cannot depurate, whoever they are');
   r = await call('POST', '/api/admin/login', { password: 'Maestra-123' }, undefined, bob.token);
-  check((r.body as any).linked === 'Bob', 'master account: linked on logging in to the Sala too');
-  await call('PATCH', '/api/admin/config', { masterAccount: null }, adm);
+  check(r.status === 200 && (r.body as any).linked === undefined && ((await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any).coverage.canEdit === false, 'master: opening the Sala links no account');
   r = await call('GET', '/api/admin/usage', {}, adm);
   b = r.body as any;
   check(r.status === 200 && b.lichess >= 3 && b.depurations >= 1 && b.top[0]?.name === 'Ana' && b.perDay === 2000, 'usage: this month in the Sala');
@@ -334,6 +323,22 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   check(b.repertoires.length === 1 && b.repertoires[0].name === 'Anti-Grünfeld' && b.repertoires[0].lines[0].uci === uciOf(`${TRUNK} Bg5 Ne4`), 'elsewhere: own repertoires of the colour');
   r = await call('GET', `/api/mine/positions?color=w`, {}, undefined, bob.token);
   check((r.body as any).repertoires.map((x: any) => x.name).join() === 'Con blancas', 'elsewhere: by colour');
+
+  /* a «Depuración» only when something changed (or the last one was incomplete) */
+  {
+    const full = { ...depDoc(1), stats: Object.fromEntries(lines.map((l) => [lineFp(l.color, l.line), { p: 0.1, e: 0 }])) };
+    r = await call('POST', '/api/depuration', { depuration: full }, enter.token, ana.token);
+    check(r.status === 200, 'up to date: a complete one is kept');
+    r = await call('POST', '/api/depuration', { depuration: full }, enter.token, ana.token);
+    check(r.status === 409 && (r.body as any).error === 'up_to_date', 'up to date: the same lines again are refused');
+    r = await call('POST', '/api/depuration', { depuration: { ...full, doorKeys: { b: keyAfter(`${TRUNK} Nf3 Bg7`) } } }, enter.token, ana.token);
+    check(r.status === 200, 'up to date: another door is a change');
+    const one = lines.slice(0, 2).map((l) => lineFp(l.color, l.line));
+    r = await call('POST', '/api/depuration', { depuration: { ...full, doorKeys: { b: keyAfter(`${TRUNK} Nf3 Bg7`) }, lines: one, stats: Object.fromEntries(one.map((f) => [f, { p: 0.1, e: 0 }])) } }, enter.token, ana.token);
+    check(r.status === 200, 'up to date: other lines are a change');
+    const st = depurationState({ ...full, at: '', by: '', stats: {} } as any, lines, {});
+    check(st.state === 'pending' && st.incomplete && !st.changed, 'up to date: one without the lines\' data still asks for a depuration');
+  }
 
   console.log(`coverage: ${ok} ok, ${bad} failed`);
   if (bad) process.exit(1);

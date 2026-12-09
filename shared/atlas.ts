@@ -51,3 +51,30 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
   const key = `${color}|${start}|${moves}`;
   return cyrb53(key, 1) + cyrb53(key, 7);
 }
+
+/**
+ * A card's rarity in the Atlas: how often the opponent goes into its line (its chance from the repertoire's door,
+ * worked out by the «Depuración»), compared with the other lines of the same repertoire — long lines are all
+ * unlikely in absolute terms, so the tiers go by rank, like a pack of cards: the likeliest half are common, then
+ * a quarter rare, then epic, and the last 8 % legendary. The rarer, the harder to come across, and the more it is
+ * worth having.
+ */
+export type Rarity = 'comun' | 'rara' | 'epica' | 'legendaria';
+export const RARITY: Record<Rarity, { label: string; upTo: number }> = {
+  comun: { label: 'Común', upTo: 0.5 },
+  rara: { label: 'Rara', upTo: 0.75 },
+  epica: { label: 'Épica', upTo: 0.92 },
+  legendaria: { label: 'Legendaria', upTo: 1 },
+};
+export const RARITIES: Rarity[] = ['comun', 'rara', 'epica', 'legendaria'];
+
+/** The rarity of each chance (aligned; null without one: not depurated yet, or out of the analysis). */
+export function rarities(ps: (number | null | undefined)[]): (Rarity | null)[] {
+  const known = ps.filter((p): p is number => typeof p === 'number' && isFinite(p)).sort((a, b) => b - a);
+  return ps.map((p) => {
+    if (typeof p !== 'number' || !isFinite(p)) return null;
+    // the place of the first line as likely as this one (equal chances, equal rarity)
+    const q = known.indexOf(p) / known.length;
+    return RARITIES.find((r) => q < RARITY[r].upTo) ?? 'legendaria';
+  });
+}

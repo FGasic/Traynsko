@@ -24,7 +24,7 @@ import { playerKey, type AccountStatus, type CoverageSettings, type Line, type O
 import { OWN, traceLine } from '../../shared/repertoire';
 import { DEFAULT_ORDER, orderRules, primeOrder, type OrderAltFn, type OrderSettings } from '../../shared/order';
 import { idleTasks } from '../lib/idle';
-import { doorFrom, type Depuration } from '../../shared/coverage';
+import { doorFrom, needsDepuration, type Depuration } from '../../shared/coverage';
 import { covLinesOf } from '../lib/coverage';
 import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depuration';
 import type { ChapterDraft } from './OwnEditor';
@@ -380,7 +380,7 @@ export function App() {
   /* ---------- the player's own repertoires ---------- */
   /** The open repertoire again (after an edit), without starting it over. */
   async function refreshContent() {
-    if (!session) return;
+    if (!session) return null;
     try {
       const r = await api.content(session.token);
       setReps(r.reps);
@@ -393,16 +393,21 @@ export function App() {
       setSession(s);
       const list = prefs.known();
       if (list.some((k) => k.world.id === r.world.id)) setKnown(list.map((k) => (k.world.id === r.world.id ? { ...k, world: r.world } : k)));
-    } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+      return r;
+    } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); return null; }
   }
   async function saveOwnAll(next: ChapterDraft[]): Promise<boolean> {
     if (!session || !own) return false;
     try {
       await api.mine.saveAll(session.world.id, own.ver, next);
-      await refreshContent();
+      const r = await refreshContent();
       loadMine();
-      // once per repertoire and visit: the analyses wait for the button
-      if (!depHinted.current.has(session.world.id) && !depJob.running()) {
+      const last = dep?.world === session.world.id ? dep.dep : undefined;
+      if (r && r.coverage?.canEdit && last === null && !depJob.running()) {
+        // a repertoire never depurated: its first save depurates it, in the background
+        if (depurateWith(r.reps.filter((x) => x.lines.length > 0), r.coverage, r.order ?? DEFAULT_ORDER, null)) toast('Depurando el repertorio en segundo plano: puedes seguir usando Traynsko.');
+      } else if (!depHinted.current.has(session.world.id) && !depJob.running()) {
+        // once per repertoire and visit: later changes wait for the button
         depHinted.current.add(session.world.id);
         toast('¿Terminaste de subir líneas? Depura el repertorio desde la Biblioteca.');
       }
@@ -500,14 +505,18 @@ export function App() {
       end.toast(`No se pudo depurar «${j.worldName}»: ${j.error}`, 'bad');
     }
   }), []);
+  function depurateWith(reps: Repertoire[], cov: CoverageSettings, ord: OrderSettings, prev: Depuration | null): boolean {
+    if (!session || !reps.length) return false;
+    return startDepuration({
+      worldId: session.world.id, worldName: session.world.name, worldToken: session.token,
+      lichessToken: user?.lichess?.token ?? null, reps, coverage: cov, order: ord, account: !!user, prev,
+    });
+  }
   function depurate() {
     if (!session || !coverage || !order) return;
-    const ok = startDepuration({
-      worldId: session.world.id, worldName: session.world.name, worldToken: session.token,
-      lichessToken: user?.lichess?.token ?? null, reps: reps0, coverage, order, account: !!user,
-      prev: dep?.world === session.world.id ? dep.dep : null,
-    });
-    if (!ok) toast('Ya hay una depuración en marcha: espera a que termine.');
+    const prev = dep?.world === session.world.id ? dep.dep : null;
+    if (!needsDepuration(prev, covLinesOf(reps0), coverage.doors)) { toast('Ya está depurado: no hay cambios desde la última depuración.'); return; }
+    if (!depurateWith(reps0, coverage, order, prev)) toast('Ya hay una depuración en marcha: espera a que termine.');
   }
 
   /** «Orden indistinto»: accept or not, switch one off or on, or Stockfish's checks (those quietly). */
@@ -815,7 +824,7 @@ export function App() {
             )}
             {tab === 'atlas' && (
               <div class="screen page">
-                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} campaign={campaignView} onOpenNetero={() => setTab('netero')} />
+                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')} />
               </div>
             )}
             {tab === 'games' && (
@@ -863,11 +872,7 @@ export function App() {
       {masterGate && (
         <MasterGate
           onClose={() => setMasterGate(false)}
-          onOk={(t, linked) => {
-            prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false);
-            if (linked) toast(`Tu cuenta de Lichess (${linked}) queda como la del maestro: con ella depuras cualquier repertorio sin pasar por la Sala.`, 'good');
-            guard(() => setView('room'), 'Abrir la Sala del maestro');
-          }}
+          onOk={(t) => { prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false); guard(() => setView('room'), 'Abrir la Sala del maestro'); }}
         />
       )}
 

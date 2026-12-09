@@ -165,7 +165,7 @@ function AccountBar({ user, signingIn, onLogin, onLogout }: { user: UserSession 
   );
 }
 
-export function MasterGate({ onClose, onOk }: { onClose(): void; onOk(token: string, linked?: string): void }) {
+export function MasterGate({ onClose, onOk }: { onClose(): void; onOk(token: string): void }) {
   const [pw, setPw] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -175,7 +175,7 @@ export function MasterGate({ onClose, onOk }: { onClose(): void; onOk(token: str
     e.preventDefault();
     if (!pw) return;
     setBusy(true); setErr(null);
-    try { const r = await api.admin.login(pw); onOk(r.token, r.linked); }
+    try { onOk(await api.admin.login(pw)); }
     catch (e: any) { setErr(e.message); setBusy(false); ref.current?.select(); }
   }
   return (

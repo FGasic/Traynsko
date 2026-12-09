@@ -1,6 +1,9 @@
-import { useMemo } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PIECE_SVG } from '../generated/pieces';
-import { lineFingerprint, type Medal, type UserInfo } from '../../shared/atlas';
+import { lineFingerprint, rarities, RARITIES, RARITY, type Medal, type Rarity, type UserInfo } from '../../shared/atlas';
+import { lineFp, type Depuration } from '../../shared/coverage';
+import { traceLine } from '../../shared/repertoire';
+import { MiniBoard } from './NeteroScreen';
 import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
 import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign';
 import type { Line, Repertoire } from '../../shared/types';
@@ -141,14 +144,32 @@ interface Props {
   netero: NeteroState | null;
   /** the Campaign (null while loading) */
   campaign: CampaignView | null;
+  /** the last «Depuración» (each line's chance gives its card's rarity; undefined while loading) */
+  dep?: Depuration | null;
   onOpenNetero(): void;
 }
 
 type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
+/** One card: its line, state, rarity (null: not depurated) and chance, and the last position (its picture). */
+interface Card extends Entry { rep: Repertoire; rarity: Rarity | null; p: number | null; fen: string | null; moves: number; labels: string[] }
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
+/** «12 %», «1,4 %», «0,4 %», «<0,1 %». */
+const chance = (p: number) => { const v = p * 100; return v >= 10 ? `el ${Math.round(v)} %` : v >= 0.1 ? `el ${v.toFixed(1).replace('.', ',')} %` : 'menos del 0,1 %'; };
+/** Where a rarity stands among the repertoire's lines. */
+const RANK_TEXT: Record<Rarity, string> = {
+  comun: 'una de las líneas que más te jugarán en este repertorio',
+  rara: 'el rival la juega menos que la mitad de tus líneas',
+  epica: 'una de las que menos te jugarán en este repertorio',
+  legendaria: 'una de las más raras de tu repertorio',
+};
+/** «1.d4 Nf6 2.c4 g6 3.Nc3 d5» from labels («1.d4», «1...Nf6», …). */
+const movesText = (labels: string[]) => labels.map((l, i) => (i > 0 && /^\d+\.\.\./.test(l) ? l.replace(/^\d+\.\.\./, '') : l)).join(' ');
 
-export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, campaign, onOpenNetero }: Props) {
+type Filter = 'all' | 'earned' | 'missing';
+
+export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, campaign, dep, onOpenNetero }: Props) {
   // Netero records belong to the content as it is now: the fingerprint of the repertoire and of each chapter
   const neteroFps = useMemo(() => {
     const fp = (scope: { kind: 'world' | 'rep'; id: string }) => {
@@ -160,38 +181,58 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const chapters = useMemo(() => {
     if (!medals) return [];
     const byFp = new Map(medals.map((m) => [m.fp, m]));
+    // rarity: each line's chance against the others of its colour in the repertoire
+    const chanceOf = new Map<Line, number | null>();
+    const rarityOf = new Map<Line, Rarity | null>();
+    for (const color of ['w', 'b'] as const) {
+      const ls = reps.filter((r) => r.color === color).flatMap((r) => r.lines);
+      const ps = ls.map((l) => dep?.stats?.[lineFp(color, l)]?.p ?? null);
+      ls.forEach((l, i) => chanceOf.set(l, ps[i]));
+      const rs = rarities(ps);
+      ls.forEach((l, i) => rarityOf.set(l, rs[i]));
+    }
     return reps.map((rep) => {
-      const entries: Entry[] = rep.lines.map((line, index) => {
+      const cards: Card[] = rep.lines.map((line, index) => {
+        const t = traceLine(line);
+        const p = chanceOf.get(line) ?? null;
+        const base = { rep, line, index, rarity: rarityOf.get(line) ?? null, p, fen: t?.endFen ?? null, moves: Math.ceil(line.uci.split(' ').filter(Boolean).length / 2), labels: t?.steps.map((x) => x.label) ?? [] };
         const medal = byFp.get(lineFingerprint(rep.color, line));
-        if (medal) return { line, index, state: 'earned', medal };
+        if (medal) return { ...base, state: 'earned', medal };
         // same chapter, same name, different moves: the line was edited after the medal
         const named = !!(line.white.trim() || line.black.trim());
         const old = named ? medals.find((m) => (m.repId === rep.id || m.repName === rep.name) && m.white === line.white && m.black === line.black) : undefined;
-        return old ? { line, index, state: 'stale', medal: old } : { line, index, state: 'hidden' };
+        return old ? { ...base, state: 'stale', medal: old } : { ...base, state: 'hidden' };
       });
-      return { rep, entries, earned: entries.filter((e) => e.state === 'earned').length };
+      return { rep, cards, earned: cards.filter((c) => c.state === 'earned').length };
     });
-  }, [reps, medals]);
+  }, [reps, medals, dep]);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [open, setOpen] = useState<Card | null>(null);
 
-  const total = reps.reduce((n, r) => n + r.lines.length, 0);
-  const earned = chapters.reduce((n, c) => n + c.earned, 0);
-  const stale = chapters.reduce((n, c) => n + c.entries.filter((e) => e.state === 'stale').length, 0);
+  const all = chapters.flatMap((c) => c.cards);
+  const total = all.length;
+  const earned = all.filter((c) => c.state === 'earned').length;
+  const stale = all.filter((c) => c.state === 'stale').length;
+  const rated = all.some((c) => c.rarity);
+  // the rarest card still to get: what the collection is missing most
+  const rarest = all.filter((c) => c.state !== 'earned' && c.p !== null).sort((a, b) => a.p! - b.p!)[0];
+  const doorText = (color: 'w' | 'b') => { const d = dep?.doors.find((x) => x.color === color); return d?.labels.length ? `desde ${d.labels[d.labels.length - 1]}` : 'desde donde las líneas se separan'; };
 
   return (
-    <div class="page-inner">
+    <div class="page-inner atlas">
       <header class="page-head">
         <div>
           <span class="eyebrow">{user ? `Colección de ${user.name}` : 'Tu colección'}</span>
           <h1>Atlas</h1>
-          <p class="lede">Cada línea que completas sin errores desde la jugada 1 se convierte en un emblema. Las que aún no has conquistado siguen ocultas.</p>
+          <p class="lede">Cada línea que completas sin errores desde la jugada 1 se convierte en una carta. Las raras son las que el rival menos juega en este repertorio: por eso cuestan más de conseguir.</p>
         </div>
       </header>
 
       {!user && (
         <div class="empty atlas-gate">
           <MedalBadge state="hidden" color="w" size={48} />
-          <h2>Los emblemas necesitan una cuenta</h2>
-          <p>Entra con tu cuenta de Lichess para guardar tus emblemas y verlos en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta.</p>
+          <h2>Las cartas necesitan una cuenta</h2>
+          <p>Entra con tu cuenta de Lichess para guardar tu colección y verla en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta.</p>
           <button type="button" class="btn primary" onClick={onLogin} disabled={signingIn}><Icon name="login" size={18} />{signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button>
         </div>
       )}
@@ -201,12 +242,68 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
 
       {user && medals && (
         <>
-          <div class="tally">
-            <div><b>{earned}<small> / {total}</small></b><span>emblemas</span></div>
-            <div><b>{total ? Math.floor((earned / total) * 100) : 0}%</b><span>del Atlas</span></div>
-            <div><b>{stale}</b><span>por revalidar</span></div>
-          </div>
-          {campaign && reps.length > 0 && <CampaignPanel view={campaign} onOpen={onOpenNetero} />}
+          {total > 0 && (
+            <section class="atlas-top" aria-label="Progreso">
+              <div class="atlas-card atlas-main">
+                <Ring value={total ? earned / total : 0} size={128} stroke={12} color="var(--gold)">
+                  <b>{total ? Math.floor((earned / total) * 100) : 0}%</b><span>{earned} de {total}</span>
+                </Ring>
+                <div class="atlas-main-text">
+                  <h2>{worldName}</h2>
+                  <p>
+                    {earned === total ? 'Colección completa: todas las líneas, sin errores desde la jugada 1.'
+                      : <>Te faltan {total - earned}.{rarest && <> La más rara por descubrir es <b class={`r-${rarest.rarity}`}>{RARITY[rarest.rarity!].label}</b>: llega a ella {chance(rarest.p!)} de las partidas.</>}</>}
+                    {stale > 0 && <> {stale === 1 ? 'Una carta cambió y espera' : `${stale} cartas cambiaron y esperan`} a que la vuelvas a completar.</>}
+                  </p>
+                  {rated
+                    ? (
+                      <div class="atlas-rarities">
+                        {RARITIES.map((r) => {
+                          const of = all.filter((c) => c.rarity === r);
+                          return of.length ? <span class={`atlas-rpill r-${r}`}>{of.filter((c) => c.state === 'earned').length}/{of.length} {RARITY[r].label}</span> : null;
+                        })}
+                      </div>
+                    )
+                    : <p class="hint-text">La rareza de cada carta aparece al depurar el repertorio (Biblioteca › Depuración del repertorio).</p>}
+                </div>
+              </div>
+              <NeteroCard netero={netero} worldId={worldId} worldName={worldName} fp={neteroFps.world} me={user?.id} onOpen={onOpenNetero} />
+              <StreakCard campaign={campaign} />
+            </section>
+          )}
+
+          {total > 0 && (
+            <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
+              {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`]] as [Filter, string][]).map(([id, label]) => (
+                <button type="button" class={`atlas-chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+              ))}
+            </div>
+          )}
+
+          {total === 0 && <div class="empty"><h2>Aún no hay capítulos</h2><p>Cuando haya líneas en este repertorio, aparecerán aquí como cartas por descubrir.</p></div>}
+
+          {chapters.map(({ rep, cards, earned: got }) => {
+            const shown = cards.filter((c) => filter === 'all' || (filter === 'earned' ? c.state === 'earned' : c.state !== 'earned'));
+            if (!shown.length) return null;
+            return (
+              <section class="atlas-chapter" aria-label={rep.name}>
+                <header class="atlas-head">
+                  <PieceDot color={rep.color} />
+                  <h2>{rep.name}</h2>
+                  <span class="atlas-count">{got} / {cards.length}</span>
+                  <span class="atlas-bar" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={got} aria-label={`${rep.name}: ${got} de ${cards.length}`}>
+                    <i style={{ width: `${cards.length ? (got / cards.length) * 100 : 0}%` }} />
+                  </span>
+                  {got === cards.length && <span class="atlas-set">Set completo</span>}
+                </header>
+                <ul class="acard-grid">
+                  {shown.map((c) => <li><AtlasCard card={c} onOpen={() => setOpen(c)} /></li>)}
+                </ul>
+              </section>
+            );
+          })}
+
+          {reps.length > 0 && campaign && <CampaignPanel view={campaign} onOpen={onOpenNetero} />}
           {reps.length > 0 && (
             <section class="panel nt-atlas" aria-label="Récords Netero">
               <div class="panel-head">
@@ -224,54 +321,163 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
               <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpenNetero}><Icon name="netero" size={16} />Ir a Modo Netero</button></div>
             </section>
           )}
-          {reps.length === 0 && <div class="empty"><h2>Aún no hay capítulos</h2><p>Cuando haya líneas en este repertorio, aparecerán aquí como emblemas por conquistar.</p></div>}
-          {chapters.map(({ rep, entries, earned: got }) => (
-            <section class="atlas-chapter">
-              <header class="atlas-head">
-                <PieceDot color={rep.color} />
-                <h2>{rep.name}</h2>
-                <span class="atlas-count">{got} / {entries.length}</span>
-              </header>
-              <div class="atlas-bar" role="progressbar" aria-valuemin={0} aria-valuemax={entries.length} aria-valuenow={got} aria-label={`${rep.name}: ${got} de ${entries.length}`}>
-                <i style={{ width: `${entries.length ? (got / entries.length) * 100 : 0}%` }} />
-              </div>
-              <ul class="medal-grid">
-                {entries.map((e) => <MedalTile entry={e} color={rep.color} />)}
-              </ul>
-            </section>
-          ))}
         </>
       )}
+
+      {open && <CardSheet card={open} door={doorText(open.rep.color)} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function MedalTile({ entry, color }: { entry: Entry; color: 'w' | 'b' }) {
-  const { line, state, medal } = entry;
-  const moves = Math.ceil(line.uci.split(' ').length / 2);
-  if (state === 'hidden') {
-    return (
-      <li class="medal-tile hidden">
-        <MedalBadge state="hidden" color={color} size={44} />
-        <div class="mt-text">
-          <span class="mt-name">Línea {entry.index + 1}</span>
-          <span class="mt-meta">{moves} jugadas · por descubrir</span>
-        </div>
-      </li>
-    );
-  }
+/** A progress ring with its text inside. */
+function Ring({ value, size, stroke, color, children }: { value: number; size: number; stroke: number; color: string; children: any }) {
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
   return (
-    <li class={`medal-tile ${state}`} title={state === 'stale' ? 'La línea cambió desde que ganaste este emblema: complétala de nuevo sin errores.' : undefined}>
-      <MedalBadge state={state} color={color} size={44} />
-      <div class="mt-text">
-        <span class="mt-name">{line.white.trim() || line.event || `Línea ${entry.index + 1}`}</span>
-        {line.black.trim() && line.black !== '?' && <span class="mt-sub">{line.black}</span>}
-        <span class="mt-meta">
-          {state === 'stale'
-            ? <em class="mt-stale">A revalidar</em>
-            : <>{fmtDate(medal!.first)}{medal!.count > 1 && <> · <b>×{medal!.count}</b></>}</>}
-        </span>
+    <div class="ring" style={{ width: `${size}px`, height: `${size}px` }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,.08)" stroke-width={stroke} />
+        {value > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} stroke-width={stroke} stroke-linecap="round" stroke-dasharray={`${Math.min(1, value) * c} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+      </svg>
+      <div class="ring-text">{children}</div>
+    </div>
+  );
+}
+
+/** The repertoire's Netero record, compact: its nota as a ring, and the place in the Top 3. */
+function NeteroCard({ netero, worldId, worldName, fp, me, onOpen }: { netero: NeteroState | null; worldId: string; worldName: string; fp: string | null; me?: string; onOpen(): void }) {
+  const rec = netero && fp ? recordFor(netero.records, { kind: 'world', id: worldId, name: worldName }, fp).current : null;
+  const top = netero && fp ? netero.tops[topKey('world', fp)] : undefined;
+  const place = top && top.n >= 2 && me ? top.top.findIndex((t) => t.id === me) : -1;
+  return (
+    <div class="atlas-card atlas-mini">
+      <span class="eyebrow">Récord Netero</span>
+      {rec
+        ? (
+          <div class="atlas-mini-row">
+            <Ring value={rec.precision} size={64} stroke={8} color="var(--good)"><b class="small">{notaText(rec.nota)}</b></Ring>
+            <div><b class="atlas-big">{pct(rec.precision)}</b><span class="atlas-small">{place >= 0 ? `precisión · ${place + 1}.º del top 3` : 'de precisión'}</span></div>
+          </div>
+        )
+        : <p class="atlas-small">{netero ? 'Aún sin récord en el repertorio completo.' : 'Cargando…'}</p>}
+      <button type="button" class="btn ghost small" onClick={onOpen}><Icon name="netero" size={16} />Modo Netero</button>
+    </div>
+  );
+}
+
+/** The Campaign's streak, compact. */
+function StreakCard({ campaign }: { campaign: CampaignView | null }) {
+  const st = campaign ? streakToday(campaign.streak, localDay()) : null;
+  return (
+    <div class="atlas-card atlas-mini">
+      <span class="eyebrow">Racha</span>
+      {st
+        ? (
+          <>
+            <div class="atlas-mini-row">
+              <Ring value={st.best ? st.cur / st.best : 0} size={64} stroke={8} color="var(--gold)"><b class="small">{st.cur}</b></Ring>
+              <div><b class="atlas-big">{st.cur} {st.cur === 1 ? 'día' : 'días'}</b><span class="atlas-small">mejor racha: {st.best}</span></div>
+            </div>
+            <span class={`atlas-small ${st.doneToday ? 'good' : ''}`}>{st.doneToday ? 'Hoy: hecha' : 'Hoy: pendiente'}</span>
+          </>
+        )
+        : <p class="atlas-small">Cargando…</p>}
+    </div>
+  );
+}
+
+function cardTitle(c: Card) {
+  return c.state === 'hidden' ? `Línea ${c.index + 1}` : c.line.white.trim() || c.line.event || `Línea ${c.index + 1}`;
+}
+
+/** A card: its rarity, the line's last position, its name and how it was won. Hidden ones keep their moves secret. */
+function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
+  const hidden = c.state === 'hidden';
+  const title = cardTitle(c);
+  const sub = hidden ? 'Por descubrir' : c.line.black.trim() && c.line.black !== '?' ? c.line.black : `${c.moves} jugadas`;
+  const meta = c.state === 'earned' ? <>★ ×{c.medal!.count} · {fmtShort(c.medal!.first)}</> : c.state === 'stale' ? 'A revalidar' : `${c.moves} jugadas`;
+  const inner = (
+    <>
+      <span class="acard-band">
+        <span class="acard-rarity">{c.rarity ? RARITY[c.rarity].label : 'Sin clasificar'}</span>
+        <span class="acard-no">#{c.index + 1}</span>
+      </span>
+      <span class="acard-art">
+        {hidden || !c.fen ? <span class="acard-sil" aria-hidden="true">?</span> : <MiniBoard fen={c.fen} color={c.rep.color} />}
+        {c.state === 'earned' && <i class="acard-foil" aria-hidden="true" />}
+      </span>
+      <span class="acard-text">
+        <span class="acard-name">{title}</span>
+        <span class="acard-sub">{sub}</span>
+        <span class="acard-meta">{meta}</span>
+      </span>
+    </>
+  );
+  const cls = `acard ${c.state} r-${c.rarity ?? 'none'}`;
+  const label = `${c.rarity ? RARITY[c.rarity].label : 'Sin clasificar'}: ${hidden ? `línea ${c.index + 1}, por descubrir` : title}`;
+  return hidden
+    ? <div class={cls} aria-label={label}>{inner}</div>
+    : <button type="button" class={cls} aria-label={`${label}. Ver en grande`} onClick={onOpen}>{inner}</button>;
+}
+
+/**
+ * A card up close: it tilts after the pointer (or the phone's tilt) and its foil follows the light. Shows how rare
+ * the line is, how it was won and its moves.
+ */
+function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClose(): void }) {
+  const [tilt, setTilt] = useState<{ x: number; y: number; on: boolean }>({ x: 0.5, y: 0.5, on: false });
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    // on a phone the card follows its tilt, where the browser gives it without asking
+    const orient = (e: DeviceOrientationEvent) => {
+      if (e.beta === null || e.gamma === null) return;
+      setTilt({ x: Math.min(1, Math.max(0, 0.5 + e.gamma / 60)), y: Math.min(1, Math.max(0, 0.5 + (e.beta - 40) / 60)), on: true });
+    };
+    window.addEventListener('keydown', esc);
+    window.addEventListener('deviceorientation', orient);
+    return () => { window.removeEventListener('keydown', esc); window.removeEventListener('deviceorientation', orient); };
+  }, []);
+  const move = (e: PointerEvent) => {
+    const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setTilt({ x: Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)), on: true });
+  };
+  const ry = tilt.on ? (tilt.x - 0.5) * 22 : -5;
+  const rx = tilt.on ? (0.5 - tilt.y) * 18 : 3;
+  const title = cardTitle(c);
+  const rarity = c.rarity ? RARITY[c.rarity].label : null;
+  return (
+    <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div class="acard-sheet" role="dialog" aria-label={`Carta: ${title}`}>
+        <div
+          class={`acard big ${c.state} r-${c.rarity ?? 'none'}`}
+          style={{ transform: `perspective(1100px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`, transition: `transform ${tilt.on ? '.08s' : '.5s'} ease-out`, '--fx': `${(tilt.x * 100).toFixed(0)}%`, '--fy': `${(tilt.y * 100).toFixed(0)}%` } as any}
+          onPointerMove={move as any} onPointerLeave={() => setTilt({ x: 0.5, y: 0.5, on: false })}
+        >
+          <span class="acard-band">
+            <span class="acard-rarity">{rarity ?? 'Sin clasificar'}</span>
+            <span class="acard-no">#{c.index + 1} · {c.rep.name}</span>
+          </span>
+          <span class="acard-art">
+            {c.fen && <MiniBoard fen={c.fen} color={c.rep.color} />}
+            {c.state === 'earned' && <i class="acard-foil live" aria-hidden="true" />}
+          </span>
+          <span class="acard-text">
+            <span class="acard-name">{title}</span>
+            <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.moves} jugadas</span>
+          </span>
+        </div>
+        <div class="acard-info">
+          <p>
+            {rarity && c.p !== null ? <><b class={`r-${c.rarity}`}>{rarity}</b>: {RANK_TEXT[c.rarity!]} ({door}, el rival llega a ella en {chance(c.p)} de las partidas). </> : 'Sin rareza aún: aparece al depurar el repertorio. '}
+            {c.state === 'earned' && c.medal && <>Ganada el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, completada sin errores <b>{c.medal.count} veces</b></> : ''}.</>}
+            {c.state === 'stale' && 'La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.'}
+          </p>
+          <p class="acard-moves">{movesText(c.labels)}</p>
+          <div class="row-actions"><button ref={ref} type="button" class="btn ghost" onClick={onClose}>Cerrar</button></div>
+        </div>
       </div>
-    </li>
+    </div>
   );
 }
