@@ -80,7 +80,7 @@ export interface OwnEdit {
   ver: number;
   /** colour for a first chapter */
   color: 'w' | 'b';
-  /** most lines this repertoire may hold now (50, or more for one the master gave with more) */
+  /** most lines this repertoire may hold now (`OWN.lines`, or more for one the master gave with more) */
   limit: number;
 }
 

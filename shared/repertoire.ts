@@ -12,7 +12,7 @@ import type { Line } from './types';
 
 export const OWN = {
   /** lines in a repertoire someone builds (the master's own repertoires have no such limit) */
-  lines: 50,
+  lines: 70,
   /** repertoires an account may own, unless the master raises it for that account */
   repertoires: 7,
   /** the most the master can allow one account */

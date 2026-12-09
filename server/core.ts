@@ -546,7 +546,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     w.cov = { ...(w.cov ?? {}), sum: { ver: dep.ver, brechas, grietas, at: new Date().toISOString() } };
   }
 
-  /** Lines a repertoire may hold now: 50, or what it has if the master gave it with more. */
+  /** Lines a repertoire may hold now: `OWN.lines`, or what it has if the master gave it with more. */
   const lineLimit = (w: WorldDoc) => Math.max(OWN.lines, w.reps.reduce((n, r) => n + r.lineCount, 0));
 
   /** Lines sent by an owner: shape only (moves are checked by `problems`). */
