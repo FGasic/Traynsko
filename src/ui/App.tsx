@@ -11,7 +11,7 @@ import { localDay, type NeteroState, type NeteroSummary } from '../../shared/net
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import { Emblem } from './Emblem';
 import { Icon, type IconName } from './parts';
-import { api, ApiError, setPlayerName, setUserToken, type NeteroResult, type NewGame } from '../lib/api';
+import { api, ApiError, setPlayerName, setUserToken, type CoveragePatch, type NeteroResult, type NewGame } from '../lib/api';
 import { prefs, type KnownWorld, type Settings, type UserSession, type WorldSession } from '../lib/prefs';
 import { startLichessLogin, takeLichessReturn } from '../lib/lichess';
 import { LichessLinkContext, type LichessLink } from './MoveGuide';
@@ -20,7 +20,7 @@ import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
-import { playerKey, type AccountStatus, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
+import { playerKey, type AccountStatus, type CoverageSettings, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
 import { OWN } from '../../shared/repertoire';
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
@@ -81,6 +81,8 @@ export function App() {
   const [own, setOwn] = useState<OwnEdit | null>(null);
   /** the open repertoire is shared with the player: whose it is, and whether its lines may be copied */
   const [share, setShare] = useState<ShareInfo | null>(null);
+  /** «Variantes no consideradas» of the open repertoire (its owner and the master) */
+  const [coverage, setCoverage] = useState<CoverageSettings | null>(null);
   const [autoImport, setAutoImport] = useState(false);
   const [gamesKey, setGamesKey] = useState(0);
   const engineRef = useRef<Engine | null>(null);
@@ -319,11 +321,13 @@ export function App() {
     setLoaded(false);
     setOwn(null);
     setShare(null);
+    setCoverage(null);
     api.content(session.token).then((r) => {
       if (!alive) return;
       setReps(r.reps);
       setOwn(r.own ?? null);
       setShare(r.share ?? null);
+      setCoverage(r.coverage ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       // keep the cover's card up to date (name, emblem, counts)
@@ -366,6 +370,7 @@ export function App() {
       setReps(r.reps);
       setOwn(r.own ?? null);
       setShare(r.share ?? null);
+      setCoverage(r.coverage ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       setSession(s);
@@ -439,6 +444,21 @@ export function App() {
       loadMine();
       toast(`Saliste de «${name}».`);
     } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+  }
+  /** «Variantes no consideradas»: the door, ignoring a reply, or the count after an analysis (that one quietly). */
+  async function changeCoverage(patch: CoveragePatch): Promise<boolean> {
+    if (!session) return false;
+    const wid = session.world.id;
+    try {
+      const c = await api.coverage(session.token, patch);
+      if (session.world.id === wid) setCoverage(c);
+      if ('summary' in patch && own) loadMine();
+      return true;
+    } catch (e: any) {
+      if ('summary' in patch) return false;
+      if (!handleAuth(e)) toast(e.message, 'bad');
+      return false;
+    }
   }
   async function renameOwn(name: string): Promise<boolean> {
     if (!session) return false;
@@ -685,6 +705,7 @@ export function App() {
                   share={share} room={!!mine && mine.worlds.length < mine.limit} onCopy={copyShared} onLeave={leaveShared} onAuthError={handleAuth}
                   boardTheme={settings.boardTheme} coords={settings.coords}
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
+                  coverage={coverage} onCoverage={changeCoverage} account={!!user}
                 />
               </div>
             )}

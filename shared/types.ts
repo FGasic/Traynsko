@@ -52,6 +52,18 @@ export interface OwnWorld extends PublicWorld {
   color: 'w' | 'b';
   /** people it is shared with may copy lines from it */
   copyable: boolean;
+  /** brechas found by the last analysis of «Variantes no consideradas» (only while the lines are the same) */
+  gaps?: number;
+}
+
+/** «Variantes no consideradas» of the open repertoire, for its owner and the master. */
+export interface CoverageSettings {
+  /** the door chosen by hand, per colour (a position key); none: the trunk all the lines share */
+  doors: { w?: string; b?: string };
+  /** replies set aside with «Ignorar» (`position|uci`) */
+  ignored: string[];
+  /** the repertoire's content version (the summary sent back says which lines it counted) */
+  ver: number;
 }
 
 /** What the owner needs to edit the open repertoire (sent with its content, only to its owner). */

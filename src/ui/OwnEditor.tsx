@@ -115,6 +115,7 @@ export function MyRepertoires({ worlds, limit, currentId, onOpen, onNew }: {
               <span class="wc-text">
                 <span class="wc-name">{w.name}</span>
                 <span class="wc-meta"><PieceDot color={w.color} /> {w.color === 'w' ? 'Blancas' : 'Negras'} · {plural(w.lineCount, 'línea', 'líneas')}</span>
+                {!!w.gaps && <span class="wc-gaps" title="Variantes no consideradas: respuestas del rival muy jugadas que tu repertorio no cubre">{plural(w.gaps, 'brecha', 'brechas')}</span>}
                 <span class="wc-enter">{w.id === currentId ? 'Continuar' : 'Entrar'}</span>
               </span>
             </button>
@@ -475,7 +476,8 @@ function PgnImport({ reps, own, onClose, onSave }: {
 
 /* ---------------- building a line on the board ---------------- */
 
-export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch'; rep: Repertoire; line: Line };
+/** `answer`: from «Variantes no consideradas», the way to an opponent's reply the repertoire lacks (the line is not saved) */
+export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch' | 'answer'; rep: Repertoire; line: Line };
 
 function destsOf(chess: Chess): Map<Key, Key[]> {
   const dests = new Map<Key, Key[]>();
@@ -561,7 +563,9 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   const plan = useMemo(() => (moves.length ? planImport(saved, [candidate], color, own.limit) : null), [saved, moves.join(' '), color, own.limit]);
   const item = plan?.items[0];
   const titleOf = (id: string) => { const e = saved.find((x) => x.id === id); return e ? lineTitleOf(e.line) : ''; };
-  const canSave = !!item && (item.state === 'new' || item.state === 'extends') && plan!.total <= own.limit;
+  // an answer needs at least one move of yours after the opponent's reply
+  const answered = mode.kind !== 'answer' || moves.length > base!.line.uci.split(' ').filter(Boolean).length;
+  const canSave = !!item && (item.state === 'new' || item.state === 'extends') && plan!.total <= own.limit && answered;
 
   // the board follows the moves
   useEffect(() => {
@@ -626,6 +630,8 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
     ? { cls: 'good', text: `«${justSaved}» guardada. Sigue desde aquí con otra respuesta del rival, o toca cualquier jugada de arriba para seguir desde ella.` }
     : !moves.length
     ? { cls: '', text: hereMoves.length ? 'Juega la primera jugada, o toca una de las que ya tienes.' : 'Juega la primera jugada.' }
+    : !answered
+    ? { cls: '', text: `Juega tu respuesta a ${plies[plies.length - 1]?.label ?? 'esa jugada'}.` }
     : item!.state === 'new' ? { cls: 'good', text: 'Línea nueva.' }
     : item!.state === 'extends' ? { cls: 'gold', text: `Alarga «${titleOf(item!.replaces[0])}»: la sustituye.` }
     : item!.state === 'no_own' ? { cls: '', text: 'Aún no tiene ninguna jugada tuya.' }
@@ -642,6 +648,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
         <div class="builder-side">
           {mode.kind === 'branch' && <p class="help">Toca la jugada desde la que quieres seguir distinto y juega la nueva continuación. La línea original se conserva.</p>}
           {mode.kind === 'extend' && <p class="help">Sigue jugando desde el final de la línea. Al guardar, la línea alargada sustituye a la original.</p>}
+          {mode.kind === 'answer' && <p class="help">Juega tu respuesta y, si quieres, sigue la línea. Se guarda como una línea nueva; la guía muestra qué se juega aquí.</p>}
           {mode.kind === 'new' && reps.length > 1 && (
             <label class="mini-field">Capítulo
               <select class="input small" value={target} onChange={(e) => setTarget((e.target as HTMLSelectElement).value)}>
@@ -686,14 +693,15 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
 
 /** The board for one line, from its ⋯ menu: extend it, or branch off it. */
 export function LineBoardSheet({ mode, reps, own, onClose, onSaveAll, toast, boardTheme, coords }: {
-  mode: Extract<BuildMode, { kind: 'extend' | 'branch' }>; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
+  mode: Extract<BuildMode, { kind: 'extend' | 'branch' | 'answer' }>; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
   boardTheme: string; coords: boolean;
 }) {
   useEscape(onClose);
+  const label = mode.kind === 'extend' ? 'Alargar línea' : mode.kind === 'answer' ? 'Añadir respuesta' : 'Nueva línea desde aquí';
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="sheet gate xwide import-sheet" role="dialog" aria-label={mode.kind === 'extend' ? 'Alargar línea' : 'Nueva línea desde aquí'}>
-        <div class="gate-head"><Icon name={mode.kind === 'extend' ? 'next' : 'plus'} size={26} /><div><span class="eyebrow">{mode.kind === 'extend' ? 'Alargar línea' : 'Nueva línea desde aquí'}</span><h2>{lineTitleOf(mode.line)}</h2></div></div>
+      <div class="sheet gate xwide import-sheet" role="dialog" aria-label={label}>
+        <div class="gate-head"><Icon name={mode.kind === 'extend' ? 'next' : 'plus'} size={26} /><div><span class="eyebrow">{label}</span><h2>{lineTitleOf(mode.line)}</h2></div></div>
         <LineBuilder reps={reps} own={own} mode={mode} onSaveAll={onSaveAll} toast={toast} onDone={onClose} boardTheme={boardTheme} coords={coords} />
       </div>
     </div>

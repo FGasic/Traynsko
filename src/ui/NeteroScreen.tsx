@@ -1025,8 +1025,11 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
 
 const ROLE: Record<string, string> = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
 
-/** A small still board: the position of a failed move, with the right move in green and the one played in red. */
-export function MiniBoard({ fen, color, good, bad }: { fen: string; color: 'w' | 'b'; good: string; bad: string }) {
+/**
+ * A small still board: the position of a failed move, with the right move in green and the one played in red
+ * (or, with `mark`, one move outlined: an opponent's reply in «Variantes no consideradas»).
+ */
+export function MiniBoard({ fen, color, good, bad, mark: marked }: { fen: string; color: 'w' | 'b'; good?: string; bad?: string; mark?: string }) {
   const pieces: { sq: string; role: string; white: boolean }[] = [];
   fen.split(' ')[0].split('/').forEach((row, r) => {
     let f = 0;
@@ -1044,7 +1047,8 @@ export function MiniBoard({ fen, color, good, bad }: { fen: string; color: 'w' |
   const mark = (sq: string, cls: string) => <i class={`mb-mark ${cls}`} style={pos(sq)} />;
   return (
     <div class="mini-board cg-wrap" aria-hidden="true">
-      {mark(good.slice(0, 2), 'good')}{mark(good.slice(2, 4), 'good')}{mark(bad.slice(2, 4), 'bad')}
+      {good && <>{mark(good.slice(0, 2), 'good')}{mark(good.slice(2, 4), 'good')}</>}{bad && mark(bad.slice(2, 4), 'bad')}
+      {marked && <>{mark(marked.slice(0, 2), 'gap')}{mark(marked.slice(2, 4), 'gap')}</>}
       {pieces.map((pc) => <piece class={`${pc.role} ${pc.white ? 'white' : 'black'}`} style={pos(pc.sq)} />)}
     </div>
   );
