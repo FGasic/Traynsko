@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
-import type { Gap } from '../../shared/coverage';
+import type { Depuration, Gap } from '../../shared/coverage';
 import { GameList, fmtPts, scoreLine } from './GameList';
 import { GameViewer } from './GameViewer';
 import { Icon } from './parts';
@@ -11,7 +11,8 @@ import { gamesToPgn } from '../lib/pgnOut';
 import { Emblem } from './Emblem';
 import { MemberTools, ShareSheet } from './Sharing';
 import { LineBoardSheet, LineEditSheet, OwnTools, withLines, type LineAction, type SaveAll } from './OwnEditor';
-import { GapsPanel, answerLine } from './Gaps';
+import { DepurationBar, GapsPanel, answerLine } from './Gaps';
+import type { DepJob } from '../lib/depuration';
 import { OrderPanel } from './OrderPanel';
 import type { OrderSettings } from '../../shared/order';
 
@@ -86,7 +87,7 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, account, order, onOrder }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, order, onOrder, dep, job, onDepurate }: {
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
@@ -97,12 +98,12 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   onAuthError(e: unknown): boolean;
   boardTheme: string; coords: boolean;
   autoImport: boolean; onAutoImportDone(): void;
-  /** «Variantes no consideradas» (the owner and the master only) */
+  /** «Variantes no consideradas» (everyone sees them; `canEdit`: the owner and the master change them) */
   coverage: CoverageSettings | null; onCoverage(patch: CoveragePatch): Promise<boolean>;
-  /** signed in with Lichess (to compare with the player's other repertoires) */
-  account: boolean;
   /** «Orden indistinto» (changed by the owner and the master) */
   order: OrderSettings | null; onOrder(patch: OrderPatch): Promise<boolean>;
+  /** the last «Depuración» (undefined: loading), the one running (if it is this repertoire's), and starting one */
+  dep: Depuration | null | undefined; job: DepJob | null; onDepurate(): void;
 }) {
   const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
   const [answer, setAnswer] = useState<Gap | null>(null);
@@ -154,10 +155,13 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         )}
       </section>
       {coverage && loaded && hasLines && (
-        <GapsPanel worldId={world.id} reps={reps} settings={coverage} onSettings={onCoverage} account={account}
-          onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} />
+        <>
+          <DepurationBar reps={reps} settings={coverage} dep={dep} job={job} onDepurate={onDepurate} />
+          <GapsPanel reps={reps} settings={coverage} dep={dep} onSettings={onCoverage}
+            onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} />
+          <OrderPanel reps={reps} order={order} coverage={coverage} onOrder={onOrder} />
+        </>
       )}
-      {coverage && loaded && hasLines && <OrderPanel reps={reps} order={order} onOrder={onOrder} />}
       {answer && answerRep && own && (
         <LineBoardSheet mode={{ kind: 'answer', rep: answerRep, line: { ...answerLine(answer), white: `Respuesta a ${answer.label}` } }} reps={reps} own={own}
           onClose={() => setAnswer(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />

@@ -52,12 +52,18 @@ export interface OrderCand {
   inRep: boolean;
 }
 
-/** Every candidate of a set of lines (each with its colour). */
-export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[]): OrderCand[] {
+/**
+ * Every candidate of a set of lines (each with its colour). `from` (aligned with `lines`) leaves out the player's moves
+ * before that index — before the repertoire's door the order of the moves is what defines the opening (1.d4 or 1.c4
+ * is not «indistinto» in a Grünfeld) — and `null` leaves the whole line out.
+ */
+export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], from?: (number | null)[]): OrderCand[] {
   type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string }> };
   const entries = new Map<string, Entry>();
   const played = new Map<string, Set<string>>();
-  for (const { color, line } of lines) {
+  for (const [li, { color, line }] of lines.entries()) {
+    const first = from ? from[li] : 0;
+    if (first === null || first === undefined) continue;
     const start = line.fen || START_FEN;
     const moves = line.uci.trim().split(/\s+/).filter(Boolean);
     let c: Chess;
@@ -71,7 +77,7 @@ export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string;
       }
     } catch { continue; }
     for (const [i, s] of steps.entries()) {
-      if (s.turn !== color) continue;
+      if (s.turn !== color || i < first) continue;
       const e = moves[i];
       let p = played.get(s.key);
       if (!p) played.set(s.key, (p = new Set()));
@@ -123,8 +129,8 @@ export interface OrderAlt {
 export type OrderAltFn = (start: string, moves: string[], p: number, uci: string) => OrderAlt | null;
 
 /** The rules training follows for a repertoire (its lines and settings). */
-export function orderRules(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], settings: OrderSettings): OrderAltFn {
-  const cands = new Map(orderCandidates(lines).filter((c) => accepted(c, settings)).map((c) => [c.id, c]));
+export function orderRules(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], settings: OrderSettings, from?: (number | null)[]): OrderAltFn {
+  const cands = new Map(orderCandidates(lines, from).filter((c) => accepted(c, settings)).map((c) => [c.id, c]));
   return (start, moves, p, uci) => {
     if (!cands.size || p < 0 || p >= moves.length) return null;
     let c: Chess;

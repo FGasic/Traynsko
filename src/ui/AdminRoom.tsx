@@ -32,7 +32,7 @@ export function AdminRoom(p: Props) {
   const [person, setPerson] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);   // person whose games to show when opening a repertoire from a profile
   const [creating, setCreating] = useState(false);
-  const [keys, setKeys] = useState<{ keysUntil: string; keysActive: boolean } | null>(null);
+  const [keys, setKeys] = useState<{ keysUntil: string; keysActive: boolean; masterAccount?: string | null } | null>(null);
 
   const load = async () => {
     setErr(null);
@@ -103,6 +103,7 @@ export function AdminRoom(p: Props) {
               <button type="button" class="btn primary" onClick={() => setCreating(true)}>+ Nuevo repertorio</button>
             </header>
             {keys && <KeysBanner keys={keys} onSet={(iso, ok) => guard(() => api.admin.setKeysUntil(p.token, iso), ok)} />}
+            {keys && <MasterAccount current={keys.masterAccount ?? null} onSet={(id, ok) => guard(() => api.admin.setMasterAccount(p.token, id), ok)} />}
             {worlds.length === 0 && (
               <div class="empty"><h2>Todavía no hay repertorios</h2><p>Crea el primero, por ejemplo «Benko», y compártelo con tus alumnos.</p></div>
             )}
@@ -398,6 +399,37 @@ function KeysBanner({ keys, onSet }: { keys: { keysUntil: string; keysActive: bo
         ) : <button type="button" class="btn ghost small" onClick={() => setEnding(true)}>Terminar ya</button>}
       </span>
     </div>
+  );
+}
+
+/**
+ * The master's own Lichess account: entering any repertoire with it, the master changes «Variantes no consideradas»
+ * and «Orden indistinto» and depurates, without coming through the Sala.
+ */
+function MasterAccount({ current, onSet }: { current: string | null; onSet(id: string | null, ok: string): Promise<boolean> }) {
+  const [name, setName] = useState(current ?? '');
+  const [editing, setEditing] = useState(!current);
+  useEffect(() => { setName(current ?? ''); setEditing(!current); }, [current]);
+  if (!editing && current) {
+    return (
+      <div class="notice keys-banner">
+        <span>Tu cuenta de Lichess: <b>{current}</b>. Con ella depuras y cambias las variantes no consideradas y el orden indistinto de cualquier repertorio, sin pasar por la Sala.</span>
+        <span class="kb-actions">
+          <button type="button" class="btn ghost small" onClick={() => setEditing(true)}>Cambiar</button>
+          <button type="button" class="btn ghost small" onClick={() => onSet(null, 'Cuenta de Lichess quitada.')}>Quitar</button>
+        </span>
+      </div>
+    );
+  }
+  return (
+    <form class="notice keys-banner" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await onSet(name.trim(), `Cuenta de Lichess del maestro: ${name.trim()}.`)) setEditing(false); }}>
+      <span>Tu cuenta de Lichess (la del maestro): al entrar con ella a cualquier repertorio puedes depurarlo y cambiar sus análisis sin pasar por la Sala.</span>
+      <span class="kb-actions">
+        <input class="input small" value={name} maxLength={30} placeholder="Usuario de Lichess" aria-label="Usuario de Lichess del maestro" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        <button type="submit" class="btn primary small" disabled={!name.trim()}>Guardar</button>
+        {current && <button type="button" class="btn ghost small" onClick={() => { setName(current); setEditing(false); }}>Cancelar</button>}
+      </span>
+    </form>
   );
 }
 

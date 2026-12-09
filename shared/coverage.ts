@@ -197,6 +197,56 @@ export function planCoverage(lines: CovLine[], doors: Partial<Record<'w' | 'b', 
   return { doors: outDoors, nodes: all.slice(0, COVERAGE.maxNodes), truncated: all.length > COVERAGE.maxNodes, positions, runs, occ, nodeOf };
 }
 
+/**
+ * Where each line starts to count for the repertoire's analyses (index of the door's position in the line), aligned
+ * with `lines`: the door's index for lines through it; 0 when a colour has no door (a single line); null for a
+ * line that does not reach a door chosen by hand (it is left out).
+ */
+export function doorFrom(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>> = {}): (number | null)[] {
+  const plan = planCoverage(lines, doors);
+  const at = new Map(plan.runs.map((r) => [r.t.l, r.from]));
+  const hasDoor = new Set(plan.doors.filter((d) => d.key).map((d) => d.color));
+  return lines.map((l) => at.get(l) ?? (hasDoor.has(l.color) ? null : 0));
+}
+
+/** A short fingerprint of a line of a colour (to tell which lines changed since the last «Depuración»). */
+export function lineFp(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>): string {
+  const text = `${color}|${(line.fen ?? '').split(' ').slice(0, 4).join(' ')}|${line.uci.trim()}`;
+  let h1 = 0x811c9dc5, h2 = 5381;
+  for (let i = 0; i < text.length; i++) {
+    h1 = Math.imul(h1 ^ text.charCodeAt(i), 16777619) >>> 0;
+    h2 = (Math.imul(h2, 33) + text.charCodeAt(i)) >>> 0;
+  }
+  return h1.toString(36) + h2.toString(36);
+}
+
+/** What the last «Depuración» is about, kept on the server for everyone with access. */
+export interface Depuration {
+  v: 1;
+  /** content version, when, and who */
+  ver: number;
+  at: string;
+  by: string;
+  /** fingerprints of the lines it analysed, and the doors it used (the chosen ones, by colour) */
+  lines: string[];
+  doors: DoorInfo[];
+  doorKeys: Partial<Record<'w' | 'b', string>>;
+  /** «Variantes no consideradas» (null: Lichess could not be asked) */
+  coverage: { gaps: Gap[]; analysed: number; withoutData: number; truncated: boolean } | null;
+}
+
+/** Whether the repertoire is depurated: never, up to date, or with lines (or a door) changed since. */
+export function depurationState(dep: Depuration | null, lines: CovLine[], doors: Partial<Record<'w' | 'b', string | null>>): { state: 'none' | 'ok' | 'pending'; changed: number; doorChanged: boolean } {
+  if (!dep) return { state: 'none', changed: 0, doorChanged: false };
+  const now = new Set(lines.map((l) => lineFp(l.color, l.line)));
+  const then = new Set(dep.lines);
+  let changed = 0;
+  for (const f of now) if (!then.has(f)) changed++;
+  for (const f of then) if (!now.has(f)) changed++;
+  const doorChanged = (doors.w ?? '') !== (dep.doorKeys?.w ?? '') || (doors.b ?? '') !== (dep.doorKeys?.b ?? '');
+  return { state: changed || doorChanged ? 'pending' : 'ok', changed, doorChanged };
+}
+
 const total = (d: CovDbAnswer | null | undefined) => (d ? d.white + d.draws + d.black : 0);
 const gamesOf = (m: { white: number; draws: number; black: number }) => m.white + m.draws + m.black;
 

@@ -4,8 +4,8 @@
  * barely know; then judges them (shared/coverage). The result stays on this device for a while.
  */
 import {
-  analyseCoverage, COVERAGE, coverageSignature, nodeAlive, planCoverage,
-  type CovAnswer, type CoveragePlan, type CoverageResult, type CovLine,
+  analyseCoverage, coverageSignature, nodeAlive, planCoverage,
+  type CovAnswer, type CoveragePlan, type CovLine,
 } from '../../shared/coverage';
 import { posKey } from '../../shared/repertoire';
 import { Chess } from 'chess.js';
@@ -86,28 +86,6 @@ export async function loadElsewhere(colors: ('w' | 'b')[], except: string): Prom
     }
   }
   return { map, sig: parts.sort().join(',') };
-}
-
-/* ---------- the result, kept on this device ---------- */
-
-interface Stored { sig: string; at: string; result: CoverageResult }
-const KEY = (worldId: string) => `tr-cov:${worldId}`;
-
-/** The last analysis of a repertoire, if it is about the same lines and doors and not too old. */
-export function storedResult(worldId: string, sig: string): { result: CoverageResult; at: string } | null {
-  try {
-    const raw = localStorage.getItem(KEY(worldId));
-    if (!raw) return null;
-    const s = JSON.parse(raw) as Stored;
-    if (s.sig !== sig || !s.result || !Array.isArray(s.result.gaps)) return null;
-    if (Date.now() - Date.parse(s.at) > COVERAGE.resultDays * 864e5) return null;
-    return { result: s.result, at: s.at };
-  } catch { return null; }
-}
-export function storeResult(worldId: string, sig: string, result: CoverageResult): string {
-  const at = new Date().toISOString();
-  try { localStorage.setItem(KEY(worldId), JSON.stringify({ sig, at, result } satisfies Stored)); } catch { /* full or unavailable: kept in memory only */ }
-  return at;
 }
 
 /** «4.Nf3 Bg7 5.Qb3 dxc4» from labels (the last `max`, with «…» before when cut). */

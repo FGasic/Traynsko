@@ -915,7 +915,8 @@ html.lm-dragging, html.lm-dragging * { cursor: grabbing !important; -webkit-user
 @media (max-width: 900px) {
   :root { --topbar-h: 50px; }
   .topbar { grid-template-columns: auto 1fr; gap: 10px; }
-  .world-badge { justify-self: end; max-width: 56vw; }
+  .topbar-world { justify-self: end; max-width: 70vw; }
+  .world-badge { max-width: 56vw; }
   .wm-main { font-size: 34px; }
   .wm-main.small { font-size: 18px; }
   .wm-sub { font-size: 9.5px; letter-spacing: .32em; }
@@ -1614,3 +1615,17 @@ a.mb-name:hover { text-decoration: underline; }
 .order-status.st-ok, .order-status.st-rep { color: var(--good); }
 .order-status.st-no { color: var(--text-mute); }
 .order-status.st-wait { color: var(--gold); }
+
+/* ---------- Depuración del repertorio ---------- */
+.dep-bar { margin-top: 18px; }
+.dep-bar.is-pending { border-color: var(--hair); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 1px rgba(220, 183, 94, 0.25), 0 10px 28px rgba(0, 0, 0, 0.3); }
+.dep-head { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
+.dep-id { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 320px; }
+.topbar-world { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.topbar-world .world-badge { min-width: 0; flex: 0 1 auto; }
+.dep-chip { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 5px 10px; border: 1px solid var(--hair); border-radius: 3px; background: rgba(8, 16, 30, 0.55); color: var(--gold-hi); font: inherit; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; white-space: nowrap; }
+.dep-chip:hover { border-color: var(--gold); }
+.spinner.small { width: 14px; height: 14px; border-width: 2px; }
+/* the word only when there is room: the tabs keep their names and the badge its */
+@media (max-width: 1500px) { .dep-chip-text { display: none; } }
+@media (max-width: 720px) { .dep-chip { padding: 4px 8px; } }

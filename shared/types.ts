@@ -62,8 +62,10 @@ export interface CoverageSettings {
   doors: { w?: string; b?: string };
   /** replies set aside with «Ignorar» (`position|uci`) */
   ignored: string[];
-  /** the repertoire's content version (the summary sent back says which lines it counted) */
+  /** the repertoire's content version */
   ver: number;
+  /** the player may change them and depurate (the owner, or the master) */
+  canEdit: boolean;
 }
 
 /** What the owner needs to edit the open repertoire (sent with its content, only to its owner). */

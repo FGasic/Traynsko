@@ -59,6 +59,10 @@ check(both.find((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3'))?.inRep === t
 const branchy = orderCandidates([{ color: 'w', line: a }, { color: 'w', line: L('c', 'd4 Nf6 c4 e6 Nf3 b6 g3') }]);
 check(!branchy.some((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3')), 'candidates: only if it holds in every line that plays 3.Nf3 there');
 check(!orderCandidates([{ color: 'b', line: a }]).some((c) => c.color === 'w'), 'candidates: only the player\'s moves');
+// before the door the order defines the opening: from it on only (here the door is after 2...e6, ply 4)
+const fromDoor = orderCandidates([{ color: 'w', line: a }], [4]);
+check(!fromDoor.some((c) => c.id === id('', 'd2d4', 'c2c4')) && fromDoor.some((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3')), 'candidates: not before the door (1.c4 for 1.d4), yes after it');
+check(orderCandidates([{ color: 'w', line: a }], [null]).length === 0, 'candidates: a line left out by the door gives none');
 
 /* ---------- acceptance ---------- */
 const S = (o: Partial<OrderSettings>): OrderSettings => ({ ...DEFAULT_ORDER, ...o });
@@ -70,12 +74,15 @@ check(!accepted(c1!, S({ on: false, checked: { [c1!.id]: { ok: true, diff: 5, de
 const inRep = both.find((x) => x.id === c1!.id)!;
 check(accepted(inRep, S({ on: false })), 'accepted: always when the repertoire plays both orders');
 
+const checkedAllAt = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20 }])) });
 const checkedAll = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20 }])) });
 const rules = orderRules([{ color: 'w', line: a }], checkedAll([a]));
 const alt = rules(START_FEN, a.uci.split(' '), 4, 'b1c3');
 check(!!alt && alt.text === 'En tu repertorio: 3.Nf3 y después 4.Nc3.' && alt.slice[0] === 'b1c3', 'rules: the early move and the repertoire\'s order');
 check(rules(START_FEN, a.uci.split(' '), 4, 'c1f4') === null, 'rules: any other move is still wrong');
 check(orderRules([{ color: 'w', line: a }], S({}))(START_FEN, a.uci.split(' '), 4, 'b1c3') === null, 'rules: nothing unchecked');
+check(orderRules([{ color: 'w', line: a }], checkedAllAt([a]), [4])(START_FEN, a.uci.split(' '), 0, 'c2c4') === null, 'rules: 1.c4 for 1.d4 is a mistake again');
+check(orderRules([{ color: 'w', line: a }], checkedAllAt([a]))(START_FEN, a.uci.split(' '), 0, 'c2c4') !== null, 'rules: without a door, from the first move');
 
 /* ---------- Netero goes on in the player's order ---------- */
 const rep: Repertoire = { id: 'r1', name: 'QGD', color: 'w', lineCount: 1, lines: [a] };

@@ -1,104 +1,97 @@
 /**
- * Biblioteca › «Variantes no consideradas»: below the lines, the opponent's replies the repertoire does not cover,
- * measured against master and Lichess games, from the door on (the trunk all the lines share, or a position the
- * owner chooses). Brechas first (the reply is the most played, or more played than one the repertoire covers), then
- * grietas, each by reach; grey the ones that transpose back or that another repertoire covers. Only the owner and
- * the master see it.
+ * Biblioteca › «Depuración del repertorio» and «Variantes no consideradas»: the opponent's replies the repertoire does
+ * not cover, measured against master and Lichess games from the door on (the trunk all the lines share, or a position
+ * the owner chooses). Brechas first (the reply is the most played, or more played than one the repertoire covers),
+ * then grietas, each by reach; grey the ones that transpose back or that another repertoire covers. Everyone with
+ * access sees the last «Depuración»; the owner and the master change the door, ignore replies and depurate.
  */
-import { useContext, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Chess, SQUARES } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { CoverageSettings, Line, Repertoire } from '../../shared/types';
-import { countGaps, type CoverageResult, type DoorInfo, type Gap } from '../../shared/coverage';
+import { countGaps, depurationState, type Depuration, type DoorInfo, type Gap } from '../../shared/coverage';
 import { moveLabel, posKey, START_FEN } from '../../shared/repertoire';
-import { ApiError, type CoveragePatch } from '../lib/api';
-import { coverageSignature, covLinesOf, fetchAnswers, loadElsewhere, pathText, planCoverage, analyseCoverage, storedResult, storeResult, type CovProgress } from '../lib/coverage';
+import type { CoveragePatch } from '../lib/api';
+import { covLinesOf, pathText, planCoverage } from '../lib/coverage';
+import { depProgress, type DepJob } from '../lib/depuration';
 import { Board } from './Board';
-import { LichessLinkContext, MoveGuide } from './MoveGuide';
+import { MoveGuide } from './MoveGuide';
 import { MiniBoard } from './NeteroScreen';
 import { useEscape } from './OwnEditor';
 
 const pct = (x: number) => (x >= 0.995 ? '100 %' : x < 0.01 ? '<1 %' : `${Math.round(x * 100)} %`);
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const games = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)} mil` : n.toLocaleString('es-ES'));
+const day = (iso: string) => new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
 const SHOWN = 12;
 
-interface Props {
-  worldId: string;
+/** «Depuración del repertorio»: its state, the button (owner and master) and the progress of one running here. */
+export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
   reps: Repertoire[];
   settings: CoverageSettings;
+  /** the last one (undefined: still loading) */
+  dep: Depuration | null | undefined;
+  /** the running one, if it is this repertoire's */
+  job: DepJob | null;
+  onDepurate?(): void;
+}) {
+  const lines = useMemo(() => covLinesOf(reps.filter((r) => r.lines.length > 0)), [reps]);
+  const st = dep === undefined ? null : depurationState(dep, lines, settings.doors);
+  const running = !!job && (job.state === 'run' || job.state === 'saving');
+  const text = !st ? 'Cargando…'
+    : st.state === 'none' ? 'Sin depurar.'
+    : st.state === 'ok' ? `Depurado el ${day(dep!.at)}.`
+    : `Depurado el ${day(dep!.at)} · ${st.changed ? plural(st.changed, 'línea nueva o cambiada', 'líneas nuevas o cambiadas') : ''}${st.changed && st.doorChanged ? ' · ' : ''}${st.doorChanged ? 'cambió desde dónde se analiza' : ''}.`;
+  return (
+    <section class={`panel dep-bar ${st?.state === 'pending' || st?.state === 'none' ? 'is-pending' : ''}`} aria-label="Depuración del repertorio">
+      <div class="dep-head">
+        <div class="dep-id">
+          <h2 class="section-title">Depuración del repertorio</h2>
+          <p class="help">{text} {settings.canEdit && !running && st?.state !== 'ok' && 'Cuando termines de subir o cambiar líneas, depúralo: busca las variantes no consideradas y comprueba los órdenes indistintos. Mientras tanto puedes seguir usando Traynsko.'}</p>
+        </div>
+        {settings.canEdit && onDepurate && (
+          <button type="button" class={`btn ${st?.state === 'ok' ? 'ghost' : 'primary'}`} disabled={running} onClick={onDepurate}>
+            {running ? 'Depurando…' : 'Depuración del repertorio'}
+          </button>
+        )}
+      </div>
+      {running && job && (
+        <div class="gaps-progress" role="status">
+          <div class="spinner" />
+          <span>
+            {job.state === 'saving' ? 'Guardando…'
+              : job.cov.waiting ? 'Lichess pide esperar un momento; sigue en un minuto…'
+              : `Variantes: ${job.cov.finished ? 'hechas' : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : `${job.ord.done} de ${job.ord.total}`}`}
+          </span>
+          <span class="gaps-bar"><i style={{ width: `${depProgress(job) * 100}%` }} /></span>
+        </div>
+      )}
+      {job && job.state === 'error' && <p class="notice bad">{job.error}</p>}
+    </section>
+  );
+}
+
+interface Props {
+  reps: Repertoire[];
+  settings: CoverageSettings;
+  dep: Depuration | null | undefined;
   onSettings(patch: CoveragePatch): Promise<boolean>;
   /** the owner can add the answer to the repertoire (the master edits his from the Sala) */
   onAnswer?(gap: Gap): void;
-  /** the player has a Lichess account (to look for replies another repertoire covers) */
-  account: boolean;
   boardTheme: string;
   coords: boolean;
   toast(t: string, k?: 'info' | 'good' | 'bad'): void;
 }
 
-export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, account, boardTheme, coords, toast }: Props) {
-  const link = useContext(LichessLinkContext);
-  const lines = useMemo(() => covLinesOf(reps), [reps]);
+export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardTheme, coords, toast }: Props) {
+  const lines = useMemo(() => covLinesOf(reps.filter((r) => r.lines.length > 0)), [reps]);
   const colors = useMemo(() => [...new Set(lines.map((l) => l.color))], [lines]);
   const doors = settings.doors;
   const plan = useMemo(() => planCoverage(lines, doors), [lines, doors.w, doors.b]);
-
-  // positions of the player's other repertoires of the same colour (for «En tu repertorio X»)
-  const [elsewhere, setElsewhere] = useState<{ map: Map<string, string>; sig: string } | null>(account ? null : { map: new Map(), sig: '' });
-  useEffect(() => {
-    if (!account) { setElsewhere({ map: new Map(), sig: '' }); return; }
-    let alive = true;
-    loadElsewhere(colors, worldId).then((e) => { if (alive) setElsewhere(e); }).catch(() => { if (alive) setElsewhere({ map: new Map(), sig: '' }); });
-    return () => { alive = false; };
-  }, [account, worldId, colors.join()]);
-
-  const sig = useMemo(() => (elsewhere ? coverageSignature(lines, doors, elsewhere.sig) : null), [lines, doors.w, doors.b, elsewhere]);
-  const [result, setResult] = useState<{ sig: string; result: CoverageResult; at: string } | null>(null);
-  const [progress, setProgress] = useState<CovProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [run, setRun] = useState(0);   // «Volver a analizar»
-  const abort = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    if (!sig || !elsewhere) return;
-    setError(null);
-    if (!run) {
-      const kept = storedResult(worldId, sig);
-      if (kept) { setResult({ sig, ...kept }); setProgress(null); return; }
-    }
-    if (!plan.nodes.length) {
-      const r = analyseCoverage(plan, new Map(), elsewhere.map);
-      setResult({ sig, result: r, at: new Date().toISOString() });
-      setProgress(null);
-      return;
-    }
-    if (!link.token) { setProgress(null); return; }
-    abort.current?.abort();
-    const ac = new AbortController();
-    abort.current = ac;
-    setProgress({ done: 0, total: plan.nodes.length, waiting: false });
-    fetchAnswers(plan, link.token, (p) => { if (!ac.signal.aborted) setProgress(p); }, ac.signal).then((answers) => {
-      if (ac.signal.aborted) return;
-      const r = analyseCoverage(plan, answers, elsewhere.map);
-      const at = storeResult(worldId, sig, r);
-      setResult({ sig, result: r, at });
-      setProgress(null);
-      const c = countGaps(r.gaps, new Set(settings.ignored));
-      onSettings({ summary: { ver: settings.ver, ...c } }).catch(() => {});
-    }).catch((e) => {
-      if (ac.signal.aborted || (e as Error)?.name === 'AbortError') return;
-      setProgress(null);
-      if (e instanceof ApiError && e.code === 'lichess_token') { link.drop(); return; }
-      setError(e instanceof Error ? e.message : String(e));
-    });
-    return () => ac.abort();
-  }, [sig, link.token, run]);
-
+  const canEdit = settings.canEdit;
   const ignored = useMemo(() => new Set(settings.ignored), [settings.ignored]);
-  const current = result && result.sig === sig ? result.result : result?.result ?? null;
-  const stale = !!result && result.sig !== sig;
+  const current = dep?.coverage ?? null;
   const gaps = current?.gaps ?? [];
   const main = gaps.filter((g) => (g.level === 'brecha' || g.level === 'grieta') && !ignored.has(g.id));
   const grey = gaps.filter((g) => (g.level === 'transpone' || g.level === 'elsewhere') && !ignored.has(g.id));
@@ -110,19 +103,16 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
   const [busy, setBusy] = useState<string | null>(null);
   const chapters = useMemo(() => new Map(reps.map((r) => [r.id, r.name])), [reps]);
   const manyChapters = reps.filter((r) => r.lines.length).length > 1;
+  const busyRef = useRef(false);
 
   async function ignore(g: Gap, on: boolean) {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(g.id);
     const ok = await onSettings(on ? { ignore: g.id } : { restore: g.id });
     setBusy(null);
-    if (!ok) return;
-    toast(on ? `${g.label} ignorada: ya no cuenta.` : `${g.label} vuelve a la lista.`);
-    // the count of brechas follows
-    if (current) {
-      const next = new Set(ignored);
-      if (on) next.add(g.id); else next.delete(g.id);
-      onSettings({ summary: { ver: settings.ver, ...countGaps(current.gaps, next) } }).catch(() => {});
-    }
+    busyRef.current = false;
+    if (ok) toast(on ? `${g.label} ignorada: ya no cuenta.` : `${g.label} vuelve a la lista.`);
   }
 
   const row = (g: Gap, i: number) => {
@@ -144,15 +134,15 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
             {!!g.masters?.games && <span>Maestros <b>{pct(g.masters.share)}</b> · {games(g.masters.games)} {g.masters.games === 1 ? 'partida' : 'partidas'}</span>}
             {!!g.lichess?.games && <span>Lichess <b>{pct(g.lichess.share)}</b> · {games(g.lichess.games)} {g.lichess.games === 1 ? 'partida' : 'partidas'}</span>}
           </span>
-          {g.level === 'elsewhere' ? <span class="gap-cov">Está en tu repertorio «{g.where}».</span>
-            : g.level === 'transpone' ? <span class="gap-cov">Con tus jugadas vuelve a una posición de tu repertorio en pocas jugadas.</span>
-            : cov && <span class="gap-cov">Cubres {cov}{g.level === 'brecha' && g.covered.every((c) => (c.share ?? 0) < g.share) ? ': juegan más esta.' : '.'}</span>}
+          {g.level === 'elsewhere' ? <span class="gap-cov">Está en el repertorio «{g.where}».</span>
+            : g.level === 'transpone' ? <span class="gap-cov">Con las jugadas del repertorio vuelve a una posición suya en pocas jugadas.</span>
+            : cov && <span class="gap-cov">Cubre {cov}{g.level === 'brecha' && g.covered.every((c) => (c.share ?? 0) < g.share) ? ': juegan más esta.' : '.'}</span>}
           {manyChapters && <span class="gap-chap">{g.repIds.map((id) => chapters.get(id)).filter(Boolean).join(' · ')}</span>}
         </div>
         <div class="gap-actions">
-          {onAnswer && !ignored.has(g.id) && (g.level === 'brecha' || g.level === 'grieta') && <button type="button" class={`btn small ${g.level === 'brecha' ? 'primary' : 'ghost'}`} onClick={() => onAnswer(g)}>Añadir respuesta</button>}
+          {onAnswer && canEdit && !ignored.has(g.id) && (g.level === 'brecha' || g.level === 'grieta') && <button type="button" class={`btn small ${g.level === 'brecha' ? 'primary' : 'ghost'}`} onClick={() => onAnswer(g)}>Añadir respuesta</button>}
           <button type="button" class="btn ghost small" onClick={() => setView(g)}>Ver</button>
-          {(g.level === 'brecha' || g.level === 'grieta' || ignored.has(g.id)) && (
+          {canEdit && (g.level === 'brecha' || g.level === 'grieta' || ignored.has(g.id)) && (
             <button type="button" class="btn ghost small" disabled={busy === g.id} onClick={() => ignore(g, !ignored.has(g.id))}>{ignored.has(g.id) ? 'Restaurar' : 'Ignorar'}</button>
           )}
         </div>
@@ -161,14 +151,14 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
   };
 
   const doorText = (d: DoorInfo) => {
-    if (!d.key) return <>Con una sola línea no hay tronco común: <button type="button" class="link" onClick={() => setDoor(d.color)}>marca desde dónde analizar</button>.</>;
+    if (!d.key) return <>Con una sola línea no hay tronco común{canEdit ? <>: <button type="button" class="link" onClick={() => setDoor(d.color)}>marca desde dónde analizar</button></> : ''}.</>;
     const where = d.labels.length ? `tras ${d.labels[d.labels.length - 1]}` : 'desde la posición inicial';
     return (
       <>
         {colors.length > 1 && <>{d.color === 'w' ? 'Blancas' : 'Negras'}: </>}
-        Analiza {where} <span class="hint-text">({d.manual ? 'elegido por ti' : 'donde tus líneas empiezan a separarse'})</span>
-        {d.lost && <span class="hint-text"> · la posición que elegiste ya no está en tus líneas</span>}
-        {' · '}<button type="button" class="link" onClick={() => setDoor(d.color)}>Cambiar</button>
+        Analiza {where} <span class="hint-text">({d.manual ? 'elegido por el dueño' : 'donde las líneas empiezan a separarse'})</span>
+        {d.lost && <span class="hint-text"> · la posición elegida ya no está en las líneas</span>}
+        {canEdit && <>{' · '}<button type="button" class="link" onClick={() => setDoor(d.color)}>Cambiar</button></>}
       </>
     );
   };
@@ -178,7 +168,7 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
       <div class="gaps-top">
         <div class="gaps-title">
           <h2 class="section-title">Variantes no consideradas</h2>
-          <p class="help">Respuestas del rival que tu repertorio no cubre, comparado con partidas de maestros y de jugadores de Lichess.</p>
+          <p class="help">Respuestas del rival que el repertorio no cubre, comparado con partidas de maestros y de jugadores de Lichess.</p>
         </div>
         {current && (
           <div class="gaps-pills" aria-live="polite">
@@ -191,25 +181,11 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
 
       {plan.doors.map((d) => <p class="gaps-door" key={d.color}>{doorText(d)}</p>)}
 
-      {progress && (
-        <div class="gaps-progress" role="status">
-          <div class="spinner" />
-          <span>{progress.waiting ? 'Lichess pide esperar un momento; el análisis sigue en un minuto…' : `Analizando ${progress.done} de ${progress.total} posiciones…`}</span>
-          <span class="gaps-bar"><i style={{ width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%` }} /></span>
-        </div>
-      )}
-      {!progress && !current && !link.token && plan.nodes.length > 0 && (
-        <p class="notice">
-          <button type="button" class="link" disabled={link.signingIn} onClick={link.connect}>Conecta con Lichess</button> para comparar tu repertorio con lo que se juega. No da acceso a nada privado.
-        </p>
-      )}
-      {error && <p class="notice bad">{error} <button type="button" class="link" onClick={() => setRun((n) => n + 1)}>Reintentar</button></p>}
-
+      {dep === null && <p class="hint-text">{canEdit ? 'Aún no se ha depurado: pulsa «Depuración del repertorio».' : 'El repertorio aún no se ha depurado.'}</p>}
       {current && (
         <>
-          {stale && !progress && !link.token && <p class="hint-text">Tus líneas cambiaron desde el último análisis. Conecta con Lichess para actualizarlo.</p>}
           {main.length === 0 ? (
-            current.analysed > 0 && <p class="notice good">Tu repertorio cubre todas las respuestas relevantes desde donde se analiza.</p>
+            current.analysed > 0 && <p class="notice good">El repertorio cubre todas las respuestas relevantes desde donde se analiza.</p>
           ) : (
             <ul class="gap-list">{(all ? main : main.slice(0, SHOWN)).map(row)}</ul>
           )}
@@ -228,10 +204,9 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
           )}
           <p class="gaps-foot hint-text">
             {plural(current.analysed, 'posición analizada', 'posiciones analizadas')}
-            {current.withoutData > 0 && <> · {plural(current.withoutData, 'con muy pocas partidas', 'con muy pocas partidas')}</>}
+            {current.withoutData > 0 && <> · {current.withoutData} con muy pocas partidas</>}
             {current.truncated && <> · solo las más cercanas al punto de partida</>}
-            {result && <> · {new Date(result.at).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })}</>}
-            {link.token && !progress && <> · <button type="button" class="link" onClick={() => setRun((n) => n + 1)}>Volver a analizar</button></>}
+            {dep && <> · depurado el {day(dep.at)}{dep.by ? ` por ${dep.by}` : ''}</>}
           </p>
         </>
       )}
@@ -239,9 +214,9 @@ export function GapsPanel({ worldId, reps, settings, onSettings, onAnswer, accou
       {door && (
         <DoorSheet color={door} reps={reps} current={plan.doors.find((d) => d.color === door) ?? null}
           onClose={() => setDoor(null)} boardTheme={boardTheme} coords={coords}
-          onSet={async (key) => { const ok = await onSettings({ door: { color: door, key } }); if (ok) setDoor(null); }} />
+          onSet={async (key) => { const ok = await onSettings({ door: { color: door, key } }); if (ok) { setDoor(null); toast('Se aplicará en la próxima depuración.'); } }} />
       )}
-      {view && <GapSheet gap={view} reps={reps} onClose={() => setView(null)} onAnswer={onAnswer && !ignored.has(view.id) ? () => { const g = view; setView(null); onAnswer(g); } : undefined} boardTheme={boardTheme} coords={coords} />}
+      {view && <GapSheet gap={view} reps={reps} onClose={() => setView(null)} onAnswer={onAnswer && canEdit && !ignored.has(view.id) ? () => { const g = view; setView(null); onAnswer(g); } : undefined} boardTheme={boardTheme} coords={coords} />}
     </section>
   );
 }

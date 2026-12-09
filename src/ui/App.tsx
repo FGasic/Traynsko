@@ -23,6 +23,9 @@ import { setSoundEnabled, primeSound } from '../lib/sound';
 import { playerKey, type AccountStatus, type CoverageSettings, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
 import { OWN } from '../../shared/repertoire';
 import { DEFAULT_ORDER, orderRules, type OrderSettings } from '../../shared/order';
+import { doorFrom, type Depuration } from '../../shared/coverage';
+import { covLinesOf } from '../lib/coverage';
+import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depuration';
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 
@@ -86,6 +89,10 @@ export function App() {
   const [coverage, setCoverage] = useState<CoverageSettings | null>(null);
   /** «Orden indistinto» of the open repertoire: the rules everyone trains it with */
   const [order, setOrder] = useState<OrderSettings | null>(null);
+  /** the open repertoire's last «Depuración» (undefined: loading) */
+  const [dep, setDep] = useState<{ world: string; dep: Depuration | null } | null>(null);
+  /** the «Depuración» running in the background, in any repertoire */
+  const [job, setJob] = useState<DepJob | null>(depJob.get());
   const [autoImport, setAutoImport] = useState(false);
   const [gamesKey, setGamesKey] = useState(0);
   const engineRef = useRef<Engine | null>(null);
@@ -100,6 +107,7 @@ export function App() {
   };
   const engine = () => (engineRef.current ??= new Engine());
   const maiaRef = useRef<Maia | null>(null);
+  const depHinted = useRef(new Set<string>());
   const maia = () => (maiaRef.current ??= new Maia());
   // the human-style bot's network (≈12 MB, cached by the browser) loads in the background when it may play
   const humanOn = settings.enabledBots.some((id) => BOTS.find((b) => b.id === id)?.human);
@@ -326,6 +334,8 @@ export function App() {
     setShare(null);
     setCoverage(null);
     setOrder(null);
+    const wid = session.world.id;
+    api.depuration(session.token).then((d) => { if (alive) setDep({ world: wid, dep: d }); }).catch(() => { if (alive) setDep({ world: wid, dep: null }); });
     api.content(session.token).then((r) => {
       if (!alive) return;
       setReps(r.reps);
@@ -390,6 +400,11 @@ export function App() {
       await api.mine.saveAll(session.world.id, own.ver, next);
       await refreshContent();
       loadMine();
+      // once per repertoire and visit: the analyses wait for the button
+      if (!depHinted.current.has(session.world.id) && !depJob.running()) {
+        depHinted.current.add(session.world.id);
+        toast('¿Terminaste de subir líneas? Depura el repertorio desde la Biblioteca.');
+      }
       return true;
     } catch (e: any) {
       await refreshContent();
@@ -458,14 +473,41 @@ export function App() {
     try {
       const c = await api.coverage(session.token, patch);
       if (session.world.id === wid) setCoverage(c);
-      if ('summary' in patch && own) loadMine();
+      // ignoring or restoring changes the count of brechas in «Mis repertorios»
+      if (own) loadMine();
       return true;
     } catch (e: any) {
-      if ('summary' in patch) return false;
       if (!handleAuth(e)) toast(e.message, 'bad');
       return false;
     }
   }
+  /* ---------- «Depuración del repertorio», in the background ---------- */
+  // the job outlives screens and renders: what it calls when it ends is read from here, always the latest
+  const depEnd = useRef<{ world: string | null; refresh(): void; loadMine(): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void; drop(): void } | null>(null);
+  useEffect(() => depJob.subscribe((j) => {
+    setJob(j);
+    const end = depEnd.current;
+    if (!j || !end || (j.state !== 'done' && j.state !== 'error')) return;
+    if (j.state === 'done' && j.result) {
+      const c = j.result.coverage;
+      const n = c ? c.gaps.filter((g) => g.level === 'brecha').length : 0, m = c ? c.gaps.filter((g) => g.level === 'grieta').length : 0;
+      end.toast(`«${j.worldName}» depurado: ${n === 1 ? '1 brecha' : `${n} brechas`} · ${m === 1 ? '1 grieta' : `${m} grietas`}.`, 'good');
+      if (end.world === j.worldId) { setDep({ world: j.worldId, dep: j.result }); end.refresh(); }
+      end.loadMine();
+    } else if (j.state === 'error') {
+      if (j.code === 'lichess_token') end.drop();
+      end.toast(`No se pudo depurar «${j.worldName}»: ${j.error}`, 'bad');
+    }
+  }), []);
+  function depurate() {
+    if (!session || !coverage || !order) return;
+    const ok = startDepuration({
+      worldId: session.world.id, worldName: session.world.name, worldToken: session.token,
+      lichessToken: user?.lichess?.token ?? null, reps: reps0, coverage, order, account: !!user,
+    });
+    if (!ok) toast('Ya hay una depuración en marcha: espera a que termine.');
+  }
+
   /** «Orden indistinto»: accept or not, switch one off or on, or Stockfish's checks (those quietly). */
   async function changeOrder(patch: OrderPatch): Promise<boolean> {
     if (!session) return false;
@@ -599,10 +641,10 @@ export function App() {
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
   const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
   // «Orden indistinto»: the early moves training accepts in this repertoire
-  const orderAlt = useMemo(
-    () => orderRules(reps0.flatMap((r) => r.lines.map((line) => ({ color: r.color, line }))), order ?? DEFAULT_ORDER),
-    [reps0, order],
-  );
+  const orderAlt = useMemo(() => {
+    const lines = covLinesOf(reps0);
+    return orderRules(lines, order ?? DEFAULT_ORDER, doorFrom(lines, coverage?.doors ?? {}));
+  }, [reps0, order, coverage?.doors.w, coverage?.doors.b]);
   // With a repertoire open, the cover is drawn over it: the game below keeps its place and its clock.
   const inWorld = !!session && view !== 'room';
   const portal = (
@@ -623,6 +665,8 @@ export function App() {
     connect: () => login(session?.world.id),
     drop: () => { if (user?.lichess) setUser({ ...user, lichess: null }); },
   };
+  depEnd.current = { world: session?.world.id ?? null, refresh: refreshContent, loadMine, toast, drop: lichessLink.drop };
+  const depRunning = !!job && (job.state === 'run' || job.state === 'saving');
   return (
     <LichessLinkContext.Provider value={lichessLink}>
     <div class={`app view-${inWorld ? 'world' : view}`}>
@@ -647,10 +691,18 @@ export function App() {
             <button type="button" class="brand" onClick={() => setView('portal')} aria-label="Portada de Traynsko" title="Portada">
               <span class="wm-main small">TRAYNSKO</span>
             </button>
-            <button type="button" class="world-badge" style={{ '--h': session.world.hue } as any} onClick={() => setTab('library')} title="Biblioteca">
-              <Emblem emblem={session.world.emblem} hue={session.world.hue} size={22} />
-              <span>{session.world.name}</span>
-            </button>
+            <div class="topbar-world">
+              <button type="button" class="world-badge" style={{ '--h': session.world.hue } as any} onClick={() => setTab('library')} title="Biblioteca">
+                <Emblem emblem={session.world.emblem} hue={session.world.hue} size={22} />
+                <span>{session.world.name}</span>
+              </button>
+              {depRunning && job && (
+                <button type="button" class="dep-chip" title={`Depurando «${job.worldName}» en segundo plano`} onClick={() => setTab('library')}>
+                  <span class="spinner small" aria-hidden="true" />
+                  <span class="dep-chip-text">Depurando</span> {Math.round(depProgress(job) * 100)} %
+                </button>
+              )}
+            </div>
             <nav class="tabs" aria-label="Secciones">
               {TABS.map((t) => (
                 <button type="button" class={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id ? 'page' : undefined} aria-label={t.label} title={t.label} onClick={() => setTab(t.id)}>
@@ -732,8 +784,10 @@ export function App() {
                   share={share} room={!!mine && mine.worlds.length < mine.limit} onCopy={copyShared} onLeave={leaveShared} onAuthError={handleAuth}
                   boardTheme={settings.boardTheme} coords={settings.coords}
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
-                  coverage={coverage} onCoverage={changeCoverage} account={!!user}
+                  coverage={coverage} onCoverage={changeCoverage}
                   order={order} onOrder={changeOrder}
+                  dep={dep?.world === session.world.id ? dep.dep : undefined}
+                  job={job?.worldId === session.world.id ? job : null} onDepurate={depurate}
                 />
               </div>
             )}

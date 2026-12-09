@@ -134,6 +134,8 @@ const K = {
   cfg: 'tr:cfg',
   /** the explorer's answer for a position (a cache, expiring) */
   explorer: (db: string, pos: string) => `tr:ex:${db}:${pos}`,
+  /** a repertoire's last «Depuración»: variantes no consideradas and what it was about (everyone with access reads it) */
+  dep: (worldId: string) => `tr:dep:${worldId}`,
 };
 
 interface LogEvent { at: string; by: string; name: string; text: string }
@@ -200,6 +202,9 @@ const EXPLORER_BATCH = 40;
 const EXPLORER_BUDGET_MS = 8000;
 /** the most lines of other repertoires sent to find replies covered elsewhere */
 const ELSEWHERE_LINES = 2000;
+/** the largest «Depuración» kept (bytes of JSON) and the most replies in it */
+const DEP_BYTES = 600_000;
+const DEP_GAPS = 400;
 const UCI_LINE = /^[a-h][1-8][a-h][1-8][qrbn]?( [a-h][1-8][a-h][1-8][qrbn]?)*$/;
 const RESULTS = new Set(['1-0', '0-1', '1/2-1/2']);
 
@@ -485,8 +490,32 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     on: w.order?.on ?? DEFAULT_ORDER.on, off: [...(w.order?.off ?? [])], checked: { ...(w.order?.checked ?? {}) },
   });
 
-  /** «Variantes no consideradas» as the owner (or the master) sees its settings. */
-  const coverageOf = (w: WorldDoc): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0 });
+  /** «Variantes no consideradas» settings, as everyone with access reads them (`canEdit`: the owner or the master). */
+  const coverageOf = (w: WorldDoc, canEdit = false): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0, canEdit });
+
+  /** The master's own Lichess account, if the master named it in the Sala. */
+  const masterAccount = async (kv: KV) => ((await kv.get<{ masterAccount?: string }>(K.cfg)) ?? {}).masterAccount ?? null;
+
+  /** Who may change «Variantes no consideradas» and «Orden indistinto» and depurate: the owner, or the master (Sala or their account). */
+  async function canManage(kv: KV, wa: WorldAuth, w: WorldDoc): Promise<boolean> {
+    if (wa.session.adm) return true;
+    if (!wa.account) return false;
+    if (w.owner === wa.account) return true;
+    return wa.account === (await masterAccount(kv));
+  }
+
+  /** Brechas and grietas of the last «Depuración», without the ignored ones (for «Mis repertorios»). */
+  async function recount(kv: KV, w: WorldDoc) {
+    const dep = await kv.get<{ ver: number; coverage?: { gaps?: { id: string; level: string }[] } | null }>(K.dep(w.id));
+    if (!dep?.coverage?.gaps) { if (w.cov) delete w.cov.sum; return; }
+    const ignored = new Set(w.cov?.ignored ?? []);
+    let brechas = 0, grietas = 0;
+    for (const g of dep.coverage.gaps) {
+      if (ignored.has(g.id)) continue;
+      if (g.level === 'brecha') brechas++; else if (g.level === 'grieta') grietas++;
+    }
+    w.cov = { ...(w.cov ?? {}), sum: { ver: dep.ver, brechas, grietas, at: new Date().toISOString() } };
+  }
 
   /** Lines a repertoire may hold now: 50, or what it has if the master gave it with more. */
   const lineLimit = (w: WorldDoc) => Math.max(OWN.lines, w.reps.reduce((n, r) => n + r.lineCount, 0));
@@ -1118,7 +1147,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
       const wa = s as WorldAuth;
       const w = await loadWorld(kv, wa.world.id);
-      if (!wa.session.adm && !(wa.account && w.owner === wa.account)) fail(403, 'not_owner', 'Solo su dueño puede cambiar esto.');
+      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden cambiar esto.');
       await limit(kv, 'coverage', req.ip, 300, 600);
       const p = req.body ?? {};
       const cov = { ...(w.cov ?? {}) };
@@ -1141,15 +1170,43 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         } else set.delete(id);
         cov.ignored = [...set];
       }
-      if (p.summary !== undefined) {
-        const n = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 10000 ? v : fail(400, 'invalid', 'Resumen no válido.')) as number;
-        const ver = n(p.summary?.ver);
-        // a summary of other lines than the current ones is of no use
-        if (ver === (w.ver ?? 0)) cov.sum = { ver, brechas: n(p.summary?.brechas), grietas: n(p.summary?.grietas), at: new Date().toISOString() };
-      }
       w.cov = cov;
+      // ignoring or restoring changes the count of brechas in «Mis repertorios»
+      if (p.ignore !== undefined || p.restore !== undefined) await recount(kv, w);
       await kv.set(K.world(w.id), w);
-      return { status: 200, body: { coverage: coverageOf(w) } };
+      return { status: 200, body: { coverage: coverageOf(w, true) } };
+    }
+
+    /* «Depuración del repertorio»: its last result, for everyone with access; saved by the owner or the master */
+    if (a === 'depuration' && !b && (M === 'GET' || M === 'POST')) {
+      const s = await auth(kv, req);
+      if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
+      const wa = s as WorldAuth;
+      const w = await loadWorld(kv, wa.world.id);
+      if (M === 'GET') return { status: 200, body: { depuration: (await kv.get(K.dep(w.id))) ?? null } };
+      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden depurarlo.');
+      await limit(kv, 'depuration', req.ip, 60, 600);
+      const d = req.body?.depuration;
+      if (!d || typeof d !== 'object') fail(400, 'invalid', 'Depuración vacía.');
+      const ver = d.ver;
+      if (typeof ver !== 'number' || !Number.isInteger(ver) || ver < 0 || ver > (w.ver ?? 0)) fail(400, 'invalid', 'Versión no válida.');
+      if (!Array.isArray(d.lines) || d.lines.length > 20000 || d.lines.some((x: unknown) => typeof x !== 'string' || x.length > 24)) fail(400, 'invalid', 'Líneas no válidas.');
+      if (!Array.isArray(d.doors) || d.doors.length > 2) fail(400, 'invalid', 'Puertas no válidas.');
+      const cov = d.coverage;
+      if (cov !== null && (typeof cov !== 'object' || !Array.isArray(cov.gaps) || cov.gaps.length > DEP_GAPS)) fail(400, 'invalid', 'Variantes no válidas.');
+      if (cov && cov.gaps.some((g: any) => !g || typeof g.id !== 'string' || !GAP_ID.test(g.id) || !['brecha', 'grieta', 'transpone', 'elsewhere'].includes(g.level))) fail(400, 'invalid', 'Variantes no válidas.');
+      const doc = {
+        v: 1, ver, at: new Date().toISOString(),
+        by: wa.session.adm ? MASTER.name : (await kv.get<UserDoc>(K.user(wa.account!)))?.name ?? wa.account,
+        lines: d.lines, doors: d.doors,
+        doorKeys: { ...(typeof d.doorKeys === 'object' && d.doorKeys ? { w: typeof d.doorKeys.w === 'string' ? d.doorKeys.w.slice(0, 100) : undefined, b: typeof d.doorKeys.b === 'string' ? d.doorKeys.b.slice(0, 100) : undefined } : {}) },
+        coverage: cov ? { gaps: cov.gaps, analysed: Number(cov.analysed) || 0, withoutData: Number(cov.withoutData) || 0, truncated: !!cov.truncated } : null,
+      };
+      if (JSON.stringify(doc).length > DEP_BYTES) fail(400, 'too_big', 'La depuración es demasiado grande.');
+      await kv.set(K.dep(w.id), doc);
+      await recount(kv, w);
+      await kv.set(K.world(w.id), w);
+      return { status: 200, body: { depuration: doc } };
     }
 
     /* «Orden indistinto» of the open repertoire: accept or not, switch one off or on, Stockfish's checks (owner or master) */
@@ -1158,7 +1215,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
       const wa = s as WorldAuth;
       const w = await loadWorld(kv, wa.world.id);
-      if (!wa.session.adm && !(wa.account && w.owner === wa.account)) fail(403, 'not_owner', 'Solo su dueño puede cambiar esto.');
+      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden cambiar esto.');
       await limit(kv, 'order', req.ip, 300, 600);
       const p = req.body ?? {};
       const o = orderOf(w);
@@ -1213,8 +1270,9 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const ownerName = w.owner ? (await kv.get<UserDoc>(K.user(w.owner)))?.name ?? w.owner : 'tu entrenador';
         share = { ownerName, copyable: !!w.copyable };
       }
-      const coverage = own || wa.session.adm ? coverageOf(w) : undefined;
-      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), ...(coverage ? { coverage } : {}), order: orderOf(w) } };
+      // «Variantes no consideradas» and «Orden indistinto»: everyone sees them; the owner and the master change them
+      const coverage = coverageOf(w, await canManage(kv, wa, w));
+      return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), coverage, order: orderOf(w) } };
     }
 
     if (a === 'games' && !b && M === 'POST') {
@@ -1630,12 +1688,31 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
 
       if (b === 'config' && !c && (M === 'GET' || M === 'PATCH')) {
         if (M === 'PATCH') {
-          const v = req.body?.keysUntil;
-          if (typeof v !== 'string' || isNaN(Date.parse(v))) fail(400, 'invalid', 'Fecha no válida.');
-          await kv.set(K.cfg, { ...((await kv.get<object>(K.cfg)) ?? {}), keysUntil: new Date(v).toISOString() });
+          const cfg = (await kv.get<Record<string, unknown>>(K.cfg)) ?? {};
+          if (req.body?.keysUntil !== undefined) {
+            const v = req.body.keysUntil;
+            if (typeof v !== 'string' || isNaN(Date.parse(v))) fail(400, 'invalid', 'Fecha no válida.');
+            cfg.keysUntil = new Date(v).toISOString();
+          }
+          // the master's own Lichess account: with it they have the master's say in every repertoire's analyses
+          if (req.body?.masterAccount !== undefined) {
+            const raw = req.body.masterAccount;
+            if (raw === null || raw === '') delete cfg.masterAccount;
+            else {
+              const id = str(raw, 40, 'la cuenta').toLowerCase();
+              if (!LICHESS_ID.test(id)) fail(400, 'invalid', 'Usuario de Lichess no válido.');
+              const known = await kv.get<UserDoc>(K.user(id));
+              if (!known) {
+                const found = lichess.user ? await lichess.user(id).catch(() => null) : null;
+                if (!found) fail(404, 'unknown_account', 'Esa cuenta no existe en Lichess.');
+              }
+              cfg.masterAccount = id;
+            }
+          }
+          await kv.set(K.cfg, cfg);
         }
         const until = await keysUntil(kv);
-        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString() } };
+        return { status: 200, body: { keysUntil: until, keysActive: until > new Date().toISOString(), masterAccount: await masterAccount(kv) } };
       }
 
       /* ---------- accounts: approvals, limits, suspensions ---------- */
