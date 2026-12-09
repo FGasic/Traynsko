@@ -56,7 +56,7 @@ export function OrderPanel({ reps, order, coverage, onOrder }: {
       <div class="gaps-top">
         <div class="gaps-title">
           <h2 class="section-title">Orden indistinto</h2>
-          <p class="help">Jugadas propias que se pueden adelantar una o dos jugadas sin cambiar nada: se llega a la misma posición y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Solo desde donde las líneas empiezan a separarse: antes, el orden define la apertura. Al entrenar cuentan como acierto y se sigue en el orden del jugador.</p>
+          <p class="help">Jugadas propias que se pueden adelantar una o dos jugadas sin cambiar nada: se llega a la misma posición, por el camino nada cambia para el rival (ni capturas, ni jaques, ni piezas que quedan atacadas) y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Solo desde donde las líneas empiezan a separarse: antes, el orden define la apertura. Al entrenar cuentan como acierto y se sigue en el orden del jugador.</p>
         </div>
         {canEdit
           ? <label class="order-switch" for="order-on"><span>Aceptarlas</span><Toggle id="order-on" checked={s.on} label="Aceptar órdenes indistintos" onChange={(v) => onOrder({ on: v })} /></label>

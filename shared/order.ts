@@ -9,7 +9,8 @@
  * worth the same (checked during a depuración, kept in the repertoire) and nobody switched it off.
  */
 import { Chess } from 'chess.js';
-import { posKey, reorder, traceLine } from './repertoire';
+import { posKey, reorder, swapped, traceLine } from './repertoire';
+export { swapped };
 
 export const ORDER = {
   /** the early move comes at most this many of the player's moves later in the line */
@@ -68,14 +69,6 @@ export function orderCandidates(lines: { color: 'w' | 'b'; line: { fen?: string;
 }
 // the last results (read-only): the app, the Biblioteca and the «Depuración» ask for the same lines
 const found: { sig: string; cands: OrderCand[] }[] = [];
-
-/** The plies `orig` (the player's move first, then rival, own, …) with the player's last move brought first. */
-export function swapped(orig: string[]): string[] {
-  const own = orig.filter((_, i) => i % 2 === 0);
-  const rival = orig.filter((_, i) => i % 2 === 1);
-  const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
-  return orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
-}
 
 /** What a change of order is: not one (illegal, or another position), one that changes the play, or a quiet one. */
 export enum Swap { No = 0, Loud = 1, Quiet = 2 }
