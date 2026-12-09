@@ -189,5 +189,3 @@ export function cleanFinish(raw: unknown): CampaignFinish | null {
   if (typeof r.start === 'number' && CAMPAIGN.startChoices.includes(r.start)) out.start = r.start;
   return out;
 }
-
-export const levelLabel = (n: number) => String(Math.round(n));

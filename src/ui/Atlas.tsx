@@ -172,8 +172,6 @@ const RANK_TEXT: Record<Rarity, string> = {
   epica: 'una de las que menos te jugarán en este repertorio',
   legendaria: 'una de las más raras de tu repertorio',
 };
-/** «1.d4 Nf6 2.c4 g6 3.Nc3 d5» from labels («1.d4», «1...Nf6», …). */
-const movesText = (labels: string[]) => labels.map((l, i) => (i > 0 && /^\d+\.\.\./.test(l) ? l.replace(/^\d+\.\.\./, '') : l)).join(' ');
 
 type Filter = 'all' | 'earned' | 'missing';
 /** The Atlas's order: its own numbers (the tree, like a Pokédex), the likeliest first, or the strongest first. */
@@ -487,7 +485,7 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
   const [tilt, setTilt] = useState<{ x: number; y: number; on: boolean }>({ x: 0.5, y: 0.5, on: false });
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    ref.current?.focus();
+    ref.current?.focus({ preventScroll: true });
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     // on a phone the card follows its tilt, where the browser gives it without asking
     const orient = (e: DeviceOrientationEvent) => {

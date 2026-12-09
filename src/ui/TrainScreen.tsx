@@ -5,7 +5,7 @@ import type { Key } from 'chessground/types';
 import { Chess, SQUARES, type Square } from 'chess.js';
 import { Board } from './Board';
 import { BotAvatar, GearIcon, Icon, Segmented } from './parts';
-import { BOTS, botById, type Bot } from '../lib/bots';
+import { BOTS, type Bot } from '../lib/bots';
 import { randomRival, rememberRival } from '../lib/rivals';
 import { Session, type PlayedMove } from '../lib/session';
 import type { Engine } from '../lib/engine';

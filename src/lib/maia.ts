@@ -12,7 +12,6 @@
 import { Chess } from 'chess.js';
 
 export const HISTORY = 8;
-export const MOVE_SLOTS = 4352;
 const PIECES = 'pnbrqk';
 
 const sq = (name: string) => (name.charCodeAt(1) - 49) * 8 + (name.charCodeAt(0) - 97);

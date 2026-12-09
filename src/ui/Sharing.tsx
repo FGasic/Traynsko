@@ -151,7 +151,7 @@ export function ShareSheet({ name, ops, master, copyable, onCopyable, onClose, t
                 <li class="member">
                   <span class="mb-id">
                     <a class="mb-name" href={lichessProfile(m.id)} target="_blank" rel="noopener noreferrer">{m.name}</a>
-                    <span class="mb-meta"><span class={`role-tag ${m.role}`} title={ROLE_HINT[m.role]}>{ROLE_LABEL[m.role]}</span> · {m.entered ? `Activo ${ago(m.last)}` : 'Aún no lo ha abierto'}{master && m.invitedBy ? ` · invitado por ${m.invitedBy}` : ''}</span>
+                    <span class="mb-meta"><span class={`role-tag rt-${m.role}`} title={ROLE_HINT[m.role]}>{ROLE_LABEL[m.role]}</span> · {m.entered ? `Activo ${ago(m.last)}` : 'Aún no lo ha abierto'}{master && m.invitedBy ? ` · invitado por ${m.invitedBy}` : ''}</span>
                   </span>
                   {removing === m.id ? (
                     <span class="confirm inline wrap-confirm">
@@ -208,7 +208,7 @@ export function MemberTools({ share, worldName, reps, room, onCopy, onLeave }: {
   return (
     <>
       <div class="own-bar member-bar">
-        <span class="own-count">De <b>{share.ownerName}</b> · <span class={`role-tag ${share.role}`} title={ROLE_HINT[share.role]}>{ROLE_LABEL[share.role]}</span></span>
+        <span class="own-count">De <b>{share.ownerName}</b> · <span class={`role-tag rt-${share.role}`} title={ROLE_HINT[share.role]}>{ROLE_LABEL[share.role]}</span></span>
         <span class="own-actions">
           {copy && <button type="button" class="btn ghost small" onClick={() => setCopying(true)}><Icon name="copy" size={16} />Copiar a mis repertorios</button>}
           {copy && <button type="button" class="btn ghost small" onClick={() => downloadPgn(worldName, reps)}><Icon name="download" size={16} />Exportar PGN</button>}

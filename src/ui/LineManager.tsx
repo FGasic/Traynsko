@@ -283,7 +283,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                   })()}
 
                   {!q && (creating === rep.id
-                    ? <NameForm label="Nombre del conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
+                    ? <NameForm label="Nombre del conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" focus="always" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
                     : <button type="button" class="btn ghost small lm-new" onClick={() => setCreating(rep.id)}><Icon name="plus" size={16} />Nuevo conjunto</button>)}
                 </div>
               )}
@@ -386,12 +386,20 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
 
 /* ---------------- sheets ---------------- */
 
-function NameForm({ label, placeholder, submit, initial = '', onSubmit, onCancel }: {
-  label: string; placeholder: string; submit: string; initial?: string; onSubmit(n: string): void; onCancel?(): void;
+/**
+ * `focus`: put the cursor in it at once — `always` when the person asked for this form, `pointer` only with a mouse
+ * (on a phone, a menu that opens with the keyboard up hides what it is about).
+ */
+function NameForm({ label, placeholder, submit, initial = '', onSubmit, onCancel, focus = 'pointer' }: {
+  label: string; placeholder: string; submit: string; initial?: string; onSubmit(n: string): void; onCancel?(): void; focus?: 'always' | 'pointer';
 }) {
   const [v, setV] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  useEffect(() => {
+    if (focus === 'pointer' && !matchMedia('(pointer: fine)').matches) return;
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.select();
+  }, []);
   return (
     <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (v.trim()) onSubmit(v); }}>
       <input ref={ref} class="input small" value={v} maxLength={60} placeholder={placeholder} aria-label={label} onInput={(e) => setV((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.stopPropagation(); onCancel(); } }} />

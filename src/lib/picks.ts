@@ -14,8 +14,6 @@ export { lineKey, emptyPicks, cleanPicks, type Picks, type LineSet } from '../..
 
 export const offSet = (p: Picks | null) => new Set(p?.off ?? []);
 
-/** Lines of a chapter that are in training. */
-export const activeIn = (rep: Repertoire, off: Set<string>) => rep.lines.filter((l) => !off.has(lineKey(l)));
 
 /* ---------------- what the Biblioteca shows of each line ---------------- */
 

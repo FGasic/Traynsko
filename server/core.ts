@@ -276,10 +276,6 @@ function guestKey(name: string): string {
   if (k.startsWith(ACCOUNT_PREFIX)) fail(400, 'invalid', 'Ese nombre no está permitido.');
   return k;
 }
-const guestKeyOrNull = (name: string | null | undefined) => {
-  const k = name ? playerKey(name) : '';
-  return k && !k.startsWith(ACCOUNT_PREFIX) ? k : null;
-};
 const headerName = (v: string | undefined) => {
   if (!v) return null;
   try { const n = decodeURIComponent(v).trim().slice(0, 40); return n || null; } catch { return null; }
