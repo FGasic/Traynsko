@@ -95,8 +95,9 @@ export const api = {
   /** What masters and Lichess players play in a position (with the player's Lichess token; cached by the server). */
   explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
   /** Many positions at once (null: not asked yet, ask again; `busy`: Lichess asked to wait). */
-  explorerBatch: (fens: string[], token: string | null) =>
-    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}) }),
+  /** `masters`: only the masters' base (the player's own moves against theory). */
+  explorerBatch: (fens: string[], token: string | null, masters = false) =>
+    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}), ...(masters ? { dbs: 'masters' } : {}) }),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),

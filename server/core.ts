@@ -5,7 +5,7 @@ import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '.
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
-import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, type Depuration } from '../shared/coverage';
+import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
@@ -880,10 +880,11 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         try { return new Chess(str(f, 100, 'la posición')).fen().split(' ').slice(0, 4).join(' '); }
         catch { return fail(400, 'invalid', 'Posición no válida.'); }
       });
-      const dbs: ExplorerDb[] = ['masters', 'lichess'];
+      // `dbs: "masters"`: only the masters' games (what is theory, for the player's own moves): half the requests
+      const dbs: ExplorerDb[] = req.body?.dbs === 'masters' ? ['masters'] : ['masters', 'lichess'];
       const hits = await kv.mget<ExplorerData>(poss.flatMap((p) => dbs.map((db) => K.explorer(db, p))));
-      const found = poss.map((_, i) => ({ masters: hits[2 * i], lichess: hits[2 * i + 1] }));
-      const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && f.lichess ? f : null));
+      const found = poss.map((_, i) => ({ masters: hits[dbs.length * i], lichess: dbs.length > 1 ? hits[2 * i + 1] : null }));
+      const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && (f.lichess || dbs.length === 1) ? f : null));
       const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
       const tokenOk = !!t && t.length <= 200 && /^[\w.-]+$/.test(t) && !!lichess.explore;
       if (out.every(Boolean)) return { status: 200, body: { answers: out, busy: false } };
@@ -1233,7 +1234,10 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           if (!fps.has(fp) || !v || typeof v !== 'object') fail(400, 'invalid', 'Datos de líneas no válidos.');
           const p = v.p === null ? null : Number(v.p), e = v.e === null ? null : Number(v.e);
           if ((p !== null && !(p >= 0 && p <= 1)) || (e !== null && !(Number.isInteger(e) && Math.abs(e) <= STAT_MAX_CP))) fail(400, 'invalid', 'Datos de líneas no válidos.');
-          stats[fp] = { p, e };
+          const t = v.t === undefined ? undefined : String(v.t);
+          const g = v.g === undefined || v.g === null ? v.g : Number(v.g);
+          if ((t !== undefined && !THEORY_MARK.test(t)) || (g !== undefined && g !== null && !(Number.isInteger(g) && g >= 0 && g <= 1e9))) fail(400, 'invalid', 'Datos de líneas no válidos.');
+          stats[fp] = { p, e, ...(t !== undefined ? { t } : {}), ...(g !== undefined ? { g } : {}) };
         }
       }
       const doc = {

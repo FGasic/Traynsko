@@ -248,7 +248,39 @@ export interface Depuration {
  * of the opponent's moves in it; null without data); `e`, Stockfish's score of its last position from the player's
  * side, in centipawns (null if it could not be worked out).
  */
-export interface LineStat { p: number | null; e: number | null }
+export interface LineStat {
+  p: number | null;
+  e: number | null;
+  /** each of the player's moves against the masters' games: `m` the main move, `a` another the masters play (the
+   *  repertoire's own choice), `n` none of them played it (a novelty there), `-` too few games to tell */
+  t?: string;
+  /** master games that reach the line's last position the masters know */
+  g?: number | null;
+}
+
+/** The marks of `LineStat.t`. */
+export const THEORY_MARK = /^[man-]{0,300}$/;
+
+/**
+ * How a line's own moves stand against the masters' games (`masters`: their answer for each position, by key):
+ * see `LineStat.t`; and the master games that reach its last known position.
+ */
+export function lineTheory(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>, masters: Map<string, CovDbAnswer | null | undefined>): { t: string; g: number | null } {
+  const tr = traceLine(line);
+  if (!tr) return { t: '', g: null };
+  let t = '', g: number | null = null;
+  for (const s of tr.steps) {
+    if (s.turn !== color) continue;
+    const d = masters.get(s.key);
+    if (!d || total(d) < COVERAGE.minNode.masters) { t += '-'; continue; }
+    const top = Math.max(0, ...d.moves.map(gamesOf));
+    const m = d.moves.find((x) => x.uci === s.uci);
+    const n = m ? gamesOf(m) : 0;
+    t += !n ? 'n' : n >= top ? 'm' : 'a';
+    if (n) g = n;
+  }
+  return { t, g };
+}
 
 /** The most a stored score may be (a mate is ±100000 minus the moves to it). */
 export const STAT_MAX_CP = 100000;
@@ -282,7 +314,7 @@ export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<s
 /** Whether the repertoire is depurated: never, up to date, or with lines (or a door) changed since. */
 /** A «Depuración» with everything a new one would add: Lichess's answers and every line's chance and score. */
 export const depurationComplete = (dep: Pick<Depuration, 'coverage' | 'stats' | 'lines'>) =>
-  !!dep.coverage && !!dep.stats && dep.lines.every((f) => !!dep.stats![f]);
+  !!dep.coverage && !!dep.stats && dep.lines.every((f) => !!dep.stats![f] && dep.stats![f].t !== undefined);
 
 /**
  * `incomplete`: the last one is up to date but lacks something a new one adds (Lichess could not be asked, or it is

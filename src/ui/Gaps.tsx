@@ -46,7 +46,7 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
     : `Depurado el ${day(dep!.at)} · ${[
       st.changed ? plural(st.changed, 'línea nueva o cambiada', 'líneas nuevas o cambiadas') : '',
       st.doorChanged ? 'cambió desde dónde se analiza' : '',
-      !st.changed && !st.doorChanged && st.incomplete ? (dep!.coverage ? 'faltan los datos para ordenar las líneas' : 'Lichess no respondió entonces') : '',
+      !st.changed && !st.doorChanged && st.incomplete ? (dep!.coverage ? 'faltan los datos nuevos de las líneas (orden, teoría)' : 'Lichess no respondió entonces') : '',
     ].filter(Boolean).join(' · ')}.`;
   const upToDate = st?.state === 'ok';
   return (
@@ -71,7 +71,7 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
             {job.state === 'saving' ? 'Guardando…'
               : job.cov.waiting ? 'Lichess pide esperar un momento; sigue en un minuto…'
               : job.cov.queued ? 'En cola: otra depuración está consultando Lichess; sigue en unos segundos…'
-              : `Variantes: ${job.cov.finished ? 'hechas' : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : `${job.ord.done} de ${job.ord.total}`}`}
+              : `Variantes: ${job.cov.finished ? 'hechas' : job.th.done ? `teoría, ${job.th.done} de ${job.th.total}` : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : `${job.ord.done} de ${job.ord.total}`}`}
           </span>
           <span class="gaps-bar"><i style={{ width: `${depProgress(job) * 100}%` }} /></span>
         </div>
