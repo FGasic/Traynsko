@@ -4,7 +4,7 @@
  * Every save sends the whole repertoire, and the server checks it again.
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { Chess, SQUARES } from 'chess.js';
+import { Chess } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { AccountStatus, Line, OwnEdit, OwnWorld, Repertoire } from '../../shared/types';
@@ -12,10 +12,11 @@ import { OWN, START_FEN, lineTitleOf, moveLabel, planImport, posKey, problems, w
 import { parseLines, type TreeReport } from '../lib/pgn';
 import { linesToPgn } from '../lib/pgnOut';
 import { lineSub, lineTitle } from '../lib/picks';
-import { Board } from './Board';
+import { Board, cgColor, destsOf } from './Board';
 import { Emblem } from './Emblem';
 import { Icon, PieceDot, Segmented } from './parts';
 import { MoveGuide } from './MoveGuide';
+import { plural } from './format';
 
 export type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
 /** A chapter as it should be saved (`id` starting with 'new' for a new one). */
@@ -29,7 +30,6 @@ export const draftsOf = (reps: Repertoire[]): ChapterDraft[] => reps.map((r) => 
 /** The repertoire with one chapter's lines replaced. */
 export const withLines = (reps: Repertoire[], repId: string, lines: Line[]): ChapterDraft[] => draftsOf(reps).map((c) => (c.id === repId ? { ...c, lines } : c));
 const lineId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The repertoire as a PGN file (one game per line: it can be imported again as it is). */
 export function downloadPgn(name: string, reps: Repertoire[]) {
@@ -481,15 +481,6 @@ function PgnImport({ reps, own, onClose, onSave }: {
 /** `answer`: from «Variantes no consideradas», the way to an opponent's reply the repertoire lacks (the line is not saved) */
 export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch' | 'answer'; rep: Repertoire; line: Line };
 
-function destsOf(chess: Chess): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  for (const s of SQUARES) {
-    const ms = chess.moves({ square: s, verbose: true });
-    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
-  }
-  return dests;
-}
-const side = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
 
 /**
  * Plays a line move by move (both sides). Arrows show where the repertoire already goes from the position
@@ -574,9 +565,9 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
     const api = cg.current;
     if (!api) return;
     const last = plies[plies.length - 1];
-    const turn = side(chess.turn());
+    const turn = cgColor(chess.turn());
     api.set({
-      fen: chess.fen(), orientation: side(color), turnColor: turn,
+      fen: chess.fen(), orientation: cgColor(color), turnColor: turn,
       lastMove: last ? [last.uci.slice(0, 2) as Key, last.uci.slice(2, 4) as Key] : undefined,
       check: chess.inCheck() ? turn : false,
       movable: { free: false, color: turn, dests: destsOf(chess), showDests: true },

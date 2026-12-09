@@ -11,8 +11,8 @@ import { lichessProfile } from '../lib/lichess';
 import { Emblem } from './Emblem';
 import { Check, Icon, Toggle } from './parts';
 import { downloadPgn, useEscape, type Toast } from './OwnEditor';
+import { plural } from './format';
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 /** What someone a repertoire is shared with may do (the master sets it per person in the Sala). */
 export const ROLE_LABEL: Record<Role, string> = { collab: 'Colaborador', viewer: 'Visualizador' };
 export const ROLE_HINT: Record<Role, string> = {

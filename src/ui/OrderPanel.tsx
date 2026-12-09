@@ -11,8 +11,8 @@ import { doorFrom } from '../../shared/coverage';
 import type { OrderPatch } from '../lib/api';
 import { covLinesOf, pathText } from '../lib/coverage';
 import { Toggle } from './parts';
+import { plural } from './format';
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const pawns = (cp: number) => (cp / 100).toFixed(2).replace('.', ',');
 const SHOWN = 8;
 

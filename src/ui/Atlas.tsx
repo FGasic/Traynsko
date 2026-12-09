@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PIECE_SVG } from '../generated/pieces';
 import { dexOrder, lineFingerprint, rarities, RARITIES, RARITY, type Medal, type Rarity, type UserInfo } from '../../shared/atlas';
-import { lineFp, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { lineFp, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { MiniBoard } from './NeteroScreen';
 import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
@@ -9,8 +9,8 @@ import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign'
 import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
+import { fmtDate, pct, scoreText } from './format';
 
-const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 /** One Netero record, in a line: precision, pace, time, fails, date and device. */
 export function RecordFacts({ rec }: { rec: NeteroRecord }) {
@@ -161,7 +161,6 @@ interface Card extends Entry {
   stat: LineStat | null;
 }
 
-const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
 /** «12 %», «1,4 %», «0,4 %», «<0,1 %». */
 const chance = (p: number) => { const v = p * 100; return v >= 10 ? `el ${Math.round(v)} %` : v >= 0.1 ? `el ${v.toFixed(1).replace('.', ',')} %` : 'menos del 0,1 %'; };
@@ -182,12 +181,6 @@ const byKey = (sort: Sort) => (a: Card, b: Card) => {
   const x = sort === 'prob' ? a.p : a.stat?.e ?? null, y = sort === 'prob' ? b.p : b.stat?.e ?? null;
   return x === null ? (y === null ? a.no - b.no : 1) : y === null ? -1 : y - x || a.no - b.no;
 };
-/** «+0,35», «−1,20», «+M5» (a mate in five for the player). */
-function scoreText(e: number): string {
-  if (Math.abs(e) > STAT_MAX_CP - 10000) return `${e > 0 ? '+' : '−'}M${Math.max(1, Math.round((STAT_MAX_CP - Math.abs(e)) / 100))}`;
-  const v = (Math.abs(e) / 100).toFixed(2).replace('.', ',');
-  return e > 0 ? `+${v}` : e < 0 ? `−${v}` : v;
-}
 const dexNo = (n: number) => `#${String(n).padStart(2, '0')}`;
 
 export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, campaign, dep, onOpenNetero }: Props) {

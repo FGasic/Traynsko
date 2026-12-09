@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { OrderAltFn } from '../../shared/order';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
-import { Chess, SQUARES, type Move, type Square } from 'chess.js';
-import { Board } from './Board';
+import type { Move, Square } from 'chess.js';
+import { Board, cgColor, destsOf } from './Board';
 import { Icon } from './parts';
 import { RecordFacts, TopThree } from './Atlas';
 import type { AwardResult } from './TrainScreen';
@@ -26,6 +26,7 @@ import { prefs, type Settings } from '../lib/prefs';
 import { sound } from '../lib/sound';
 import { useBoardFit } from '../lib/fit';
 import { START_FEN } from '../lib/pgn';
+import { fmtDate, pct } from './format';
 
 interface Props {
   /** the Netero tab is on screen (leaving it pauses the session) */
@@ -73,16 +74,7 @@ const AUTO_FIRST_MS = 480;
 const BETWEEN_MS = { clean: 1100, repeat: 1700, finish: 700 };
 
 const MODE_NAME = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria' } as const;
-const colorName = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
 
-function destsOf(chess: Chess): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  for (const s of SQUARES) {
-    const ms = chess.moves({ square: s, verbose: true });
-    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
-  }
-  return dests;
-}
 
 type Report = {
   plan: Plan;
@@ -156,11 +148,11 @@ export function NeteroScreen(p: Props) {
     if (!x.userTurn) api.cancelMove();
     api.set({
       fen: x.chess.fen(),
-      orientation: colorName(x.color),
-      turnColor: colorName(x.chess.turn()),
+      orientation: cgColor(x.color),
+      turnColor: cgColor(x.chess.turn()),
       lastMove: x.lastMove as Key[] | undefined,
-      check: x.chess.inCheck() ? colorName(x.chess.turn()) : false,
-      movable: { free: false, color: x.status === 'play' && !x.paused ? colorName(x.color) : undefined, dests: x.userTurn ? destsOf(x.chess) : new Map(), showDests: true },
+      check: x.chess.inCheck() ? cgColor(x.chess.turn()) : false,
+      movable: { free: false, color: x.status === 'play' && !x.paused ? cgColor(x.color) : undefined, dests: x.userTurn ? destsOf(x.chess) : new Map(), showDests: true },
       premovable: { enabled: false },
       highlight: { lastMove: true, check: true, custom: new Map() },
     });
@@ -669,7 +661,7 @@ export function NeteroScreen(p: Props) {
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((role) => (
                     <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[role]} onClick={() => choosePromo(role)}>
-                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${colorName(r.color)}`} />
+                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${cgColor(r.color)}`} />
                     </button>
                   ))}
                 </div>
@@ -783,8 +775,6 @@ function buildRows(x: NeteroRun): Row[] {
   return rows;
 }
 
-const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
-const pct = (x: number) => `${Math.round(x * 100)}%`;
 
 function Lobby(props: Props & {
   scopes: { scope: NeteroScope; plan: Plan }[];

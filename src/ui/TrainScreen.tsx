@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import type { OrderAltFn } from '../../shared/order';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
-import { Chess, SQUARES, type Square } from 'chess.js';
-import { Board } from './Board';
+import type { Square } from 'chess.js';
+import { Board, cgColor, destsOf } from './Board';
 import { BotAvatar, GearIcon, Icon, Segmented } from './parts';
 import { BOTS, type Bot } from '../lib/bots';
 import { randomRival, rememberRival } from '../lib/rivals';
@@ -71,16 +71,7 @@ interface Meta {
   ord?: { at: string; pos: number; total: number; wrapped: boolean };
 }
 
-const colorName = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
 
-function destsOf(chess: Chess): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  for (const s of SQUARES) {
-    const ms = chess.moves({ square: s, verbose: true });
-    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
-  }
-  return dests;
-}
 
 function pick<T>(arr: T[]): T { return arr[Math.floor(Math.random() * arr.length)]; }
 /** A grandmaster for Trayner to be in this game, not one of the latest on this device. */
@@ -147,11 +138,11 @@ export function TrainScreen(p: Props) {
     const last = se.played[se.played.length - 1];
     api.set({
       fen: c.fen(),
-      orientation: colorName(se.cfg.userColor),
-      turnColor: colorName(c.turn()),
+      orientation: cgColor(se.cfg.userColor),
+      turnColor: cgColor(c.turn()),
       lastMove: last ? ([last.uci.slice(0, 2), last.uci.slice(2, 4)] as Key[]) : undefined,
-      check: c.inCheck() ? colorName(c.turn()) : false,
-      movable: { free: false, color: live ? colorName(se.cfg.userColor) : undefined, dests: se.userTurn ? destsOf(c) : new Map(), showDests: true },
+      check: c.inCheck() ? cgColor(c.turn()) : false,
+      movable: { free: false, color: live ? cgColor(se.cfg.userColor) : undefined, dests: se.userTurn ? destsOf(c) : new Map(), showDests: true },
       premovable: { enabled: live && se.phase === 'bot' },
       highlight: { lastMove: true, check: true, custom: new Map() },
     });
@@ -506,7 +497,7 @@ export function TrainScreen(p: Props) {
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((r) => (
                     <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[r]} onClick={() => choosePromo(r)}>
-                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[r]} ${colorName(userColor)}`} />
+                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[r]} ${cgColor(userColor)}`} />
                     </button>
                   ))}
                 </div>

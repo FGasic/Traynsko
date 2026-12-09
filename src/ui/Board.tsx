@@ -4,6 +4,8 @@ import type { Api } from 'chessground/api';
 import { renderResized, updateBounds } from 'chessground/render';
 import { renderResized as renderAutoPiecesResized } from 'chessground/autoPieces';
 import type { Config } from 'chessground/config';
+import type { Key } from 'chessground/types';
+import { SQUARES, type Chess } from 'chess.js';
 
 interface Props {
   theme: string;
@@ -154,4 +156,17 @@ export function Board({ theme, coords, onReady, config, flash, active = true }: 
       <div ref={el} class="cg-wrap" />
     </div>
   );
+}
+
+/** Chessground's name for a side. */
+export const cgColor = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
+
+/** Every legal move of the side to move, as chessground wants them (from → destinations). */
+export function destsOf(chess: Chess): Map<Key, Key[]> {
+  const dests = new Map<Key, Key[]>();
+  for (const s of SQUARES) {
+    const ms = chess.moves({ square: s, verbose: true });
+    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
+  }
+  return dests;
 }
