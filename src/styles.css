@@ -1599,3 +1599,18 @@ a.mb-name:hover { text-decoration: underline; }
   .gap-actions { grid-column: 1 / -1; max-width: none; justify-content: stretch; }
   .gap-actions .btn { flex: 1 1 auto; }
 }
+
+/* ---------- Biblioteca › Orden indistinto ---------- */
+.order { margin-top: 18px; }
+.order-switch { display: flex; align-items: center; gap: 10px; flex: none; color: var(--text-dim); font-size: 14.5px; cursor: pointer; }
+.order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.order-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--hair-soft); border-left-width: 3px; border-radius: 4px; background: rgba(4, 10, 22, 0.45); }
+.order-row.on { border-left-color: var(--good); }
+.order-row.st-no { border-left-color: var(--text-mute); opacity: 0.8; }
+.order-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.order-moves { font-size: 15.5px; color: var(--text-dim); }
+.order-moves b { color: var(--gold-hi); font-weight: 800; }
+.order-status { font-size: 13px; }
+.order-status.st-ok, .order-status.st-rep { color: var(--good); }
+.order-status.st-no { color: var(--text-mute); }
+.order-status.st-wait { color: var(--gold); }

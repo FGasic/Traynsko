@@ -19,6 +19,7 @@ import type { Line, Repertoire } from '../../shared/types';
 import { lineKey } from '../../shared/picks';
 import { NETERO, neteroScore, scopeFingerprint, scopeLines, type NeteroDevice, type NeteroMode, type NeteroScope, type NeteroSummary, type Score } from '../../shared/netero';
 import { START_FEN } from './pgn';
+import type { OrderAlt, OrderAltFn } from '../../shared/order';
 
 /** Chessground's move animation (Board.tsx): the position is not ready to read before it ends. */
 export const ANIM_MS = 180;
@@ -150,7 +151,8 @@ export interface FailEntry {
 export interface LineResult { key: string; firstClean: boolean; avgMs: number | null; passes: number; full?: boolean }
 
 export type MoveResult =
-  | { kind: 'ok'; move: Move; end?: LineEnd }
+  /** `alt`: the player played one of their later moves first (an accepted «orden indistinto») */
+  | { kind: 'ok'; move: Move; end?: LineEnd; alt?: OrderAlt }
   | { kind: 'wrong'; uci: string }
   | { kind: 'ignored' };
 
@@ -192,6 +194,8 @@ export interface Snapshot {
   firstFailIdx?: number | null;
   passK?: number;
   memo?: [string, number][];
+  /** an «orden indistinto» in the current pass: from ply `at`, the plies in the player's order */
+  swap?: { at: number; d: number; slice: string[] } | null;
 }
 
 const fen4 = (fen: string) => fen.split(' ').slice(0, 4).join(' ');
@@ -249,6 +253,15 @@ export class NeteroRun {
   private firstFailIdx: number | null = null;
   /** k of the current first pass */
   private passK = NETERO.pauseMin;
+  /** «Orden indistinto»: which early moves training accepts (set by the screen; none: only the line's order) */
+  orderAlt: OrderAltFn | null = null;
+  /**
+   * The last accepted early move of this pass: from ply `at`, the line goes on in the player's order, and each of
+   * the player's moves in the window keeps the node it has in the repertoire's order (for the score and the review).
+   */
+  private swap: { at: number; d: number; slice: string[]; nodes: Map<number, string> } | null = null;
+  /** nodes failed in this appearance and not yet right (a postponed move carries its fail) */
+  private missed = new Set<string>();
   private activeMs = 0;
   private activeSince: number | null = null;
   private segStart: number | null = null;
@@ -298,6 +311,8 @@ export class NeteroRun {
     this.lastMove = undefined;
     this.autoUntil = 0;
     this.firstFailIdx = null;
+    this.swap = null;
+    this.missed.clear();
     this.nodesOfLine = lineNodes(it.line, it.rep.color);
     if (this.pass === 1) { this.firstMs = 0; this.firstMoves = 0; this.curFirstClean = null; this.curAvgMs = null; }
   }
@@ -362,11 +377,37 @@ export class NeteroRun {
     return { move };
   }
 
+  /**
+   * «Orden indistinto»: the line goes on in the player's order from ply `p`. Each of the player's moves in the window
+   * keeps its node in the repertoire's order: the early move its own, each postponed one the node it had.
+   */
+  private applySwap(p: number, d: number, slice: string[]) {
+    const c = new Chess(this.item.line.fen ?? START_FEN);
+    const orig: string[] = [];
+    for (let i = 0; i <= p + 2 * d; i++) {
+      if (i >= p && (i - p) % 2 === 0) orig.push(`${fen4(c.fen())}|${this.moves[i]}`);
+      c.move(uciObj(this.moves[i]));
+    }
+    const nodes = new Map<number, string>([[p, orig[d]]]);
+    for (let k = 1; k <= d; k++) nodes.set(p + 2 * k, orig[k - 1]);
+    this.moves = [...this.moves.slice(0, p), ...slice, ...this.moves.slice(p + 2 * d + 1)];
+    this.swap = { at: p, d, slice, nodes };
+  }
+
+  /** Inside the window of an early move: no other change of order until it closes. */
+  private get inWindow() { return !!this.swap && this.ply <= this.swap.at + 2 * this.swap.d; }
+
   /** The player's move: right, or a fail (taken back: the same position waits for another try). */
   userMove(uci: string): MoveResult {
     if (!this.userTurn) return { kind: 'ignored' };
-    const exp = this.expected!;
+    let exp = this.expected!;
     const fen = this.chess.fen();
+    // one of the player's later moves, first: accepted when it is the same plan (the line goes on in their order)
+    let alt: OrderAlt | null = null;
+    if (uci !== exp && this.orderAlt && !this.inWindow) {
+      alt = this.orderAlt(this.item.line.fen ?? START_FEN, this.moves, this.ply, uci);
+      if (alt) { this.applySwap(this.ply, alt.d, alt.slice); exp = this.expected!; }
+    }
     let playedSan = uci;
     if (uci !== exp) {
       // only legal moves count (the board offers no others)
@@ -374,7 +415,7 @@ export class NeteroRun {
     }
     const t = this.now();
     if (this.segStart !== null) this.nodeMs += Math.max(0, t - this.segStart);
-    const node = `${fen4(fen)}|${exp}`;
+    const node = this.swap?.nodes.get(this.ply) ?? `${fen4(fen)}|${exp}`;
     if (uci !== exp) {
       this.fails++;
       this.passFails++;
@@ -382,6 +423,7 @@ export class NeteroRun {
       this.failedLines.add(this.item.key);
       // failed (in any pass): asked at its next appearance
       this.memo.set(node, 0);
+      this.missed.add(node);
       if (this.firstFailIdx === null) this.firstFailIdx = Math.max(0, this.nodesOfLine.findIndex((n) => n.ply === this.ply));
       const prev = this.failLog.get(node);
       let expectedSan = exp;
@@ -393,9 +435,12 @@ export class NeteroRun {
       this.segStart = t + WRONG_MS;
       return { kind: 'wrong', uci };
     }
-    if (!this.nodes.has(node)) this.nodes.set(node, { ok: this.attempts === 0, ms: Math.round(this.nodeMs) });
+    // an early move is right at once; a postponed one keeps any fail it had where the line asked it first
+    const first = (alt ? true : this.attempts === 0) && !this.missed.has(node);
+    this.missed.delete(node);
+    if (!this.nodes.has(node)) this.nodes.set(node, { ok: first, ms: Math.round(this.nodeMs) });
     // right at the first try on a first pass: paused for the next k − 1 appearances
-    if (this.pass === 1 && this.attempts === 0) this.memo.set(node, this.passK - 1);
+    if (this.pass === 1 && first) this.memo.set(node, this.passK - 1);
     if (this.pass === 1) { this.firstMs += this.nodeMs; this.firstMoves++; }
     this.nodeMs = 0;
     this.attempts = 0;
@@ -403,8 +448,8 @@ export class NeteroRun {
     const move = this.chess.move(uciObj(exp));
     this.ply++;
     this.lastMove = [move.from, move.to];
-    if (this.ply >= this.moves.length) return { kind: 'ok', move, end: this.endLine() };
-    return { kind: 'ok', move };
+    if (this.ply >= this.moves.length) return { kind: 'ok', move, end: this.endLine(), ...(alt ? { alt } : {}) };
+    return { kind: 'ok', move, ...(alt ? { alt } : {}) };
   }
 
   /** After a few wrong tries the move can be shown (the node already counts as failed). */
@@ -478,6 +523,7 @@ export class NeteroRun {
       results: this.results, lastEnd: this.lastEnd, activeMs: this.elapsedMs, startedAt: this.startedAt, savedAt: new Date().toISOString(),
       autoUntil: this.autoUntil, lineStartIdx: this.lineStartIdx, repeatIdx: this.repeatIdx, firstFailIdx: this.firstFailIdx,
       passK: this.passK, memo: [...this.memo.entries()],
+      swap: this.swap ? { at: this.swap.at, d: this.swap.d, slice: this.swap.slice } : null,
     };
   }
 
@@ -507,6 +553,11 @@ export class NeteroRun {
     run.firstFailIdx = idxOk(s.firstFailIdx) ? s.firstFailIdx! : null;
     if (typeof s.passK === 'number' && s.passK >= NETERO.pauseMin && s.passK <= NETERO.pauseMax) run.passK = s.passK;
     run.memo = new Map(Array.isArray(s.memo) ? s.memo.filter((e) => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'number') : []);
+    // the player's order of an early move (the plies before it were played in the line's order: same positions after)
+    const sw = s.swap;
+    if (sw && Number.isInteger(sw.at) && (sw.d === 1 || sw.d === 2) && Array.isArray(sw.slice) && sw.slice.length === 2 * sw.d + 1 && sw.at >= 0 && sw.at + 2 * sw.d < run.moves.length) {
+      try { run.applySwap(sw.at, sw.d, sw.slice.map(String)); } catch { return null; }
+    }
     try { for (let i = 0; i < s.ply; i++) { const m = run.chess.move(uciObj(run.moves[i])); run.lastMove = [m.from, m.to]; } } catch { return null; }
     run.ply = s.ply;
     run.status = s.status === 'ready' ? 'ready' : s.status;

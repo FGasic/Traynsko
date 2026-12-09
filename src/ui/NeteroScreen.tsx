@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { OrderAltFn } from '../../shared/order';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import { Chess, SQUARES, type Move, type Square } from 'chess.js';
@@ -61,6 +62,8 @@ interface Props {
   onSaveGame(g: GameEnd['game']): Promise<SaveResult>;
   /** the network behind Trayner, shared with Entrenar */
   maia: () => Maia;
+  /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
+  orderAlt: OrderAltFn | null;
 }
 
 /** The rival's reply of the line, and the first move of a line. */
@@ -455,6 +458,7 @@ export function NeteroScreen(p: Props) {
   function commit(uci: string) {
     const x = run.current;
     if (!x) return;
+    x.orderAlt = pRef.current.orderAlt;
     const res = x.userMove(uci);
     if (res.kind === 'wrong') {
       sound.wrong();
@@ -470,6 +474,7 @@ export function NeteroScreen(p: Props) {
     }
     if (res.kind === 'ignored') { sync(); return; }
     moveSound(res.move);
+    if (res.alt && !res.end) showBanner({ text: `✓ Orden indistinto. ${res.alt.text}`, kind: 'good' }, 2800);
     after(res.end);
   }
 

@@ -11,7 +11,7 @@ import { localDay, type NeteroState, type NeteroSummary } from '../../shared/net
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import { Emblem } from './Emblem';
 import { Icon, type IconName } from './parts';
-import { api, ApiError, setPlayerName, setUserToken, type CoveragePatch, type NeteroResult, type NewGame } from '../lib/api';
+import { api, ApiError, setPlayerName, setUserToken, type CoveragePatch, type NeteroResult, type NewGame, type OrderPatch } from '../lib/api';
 import { prefs, type KnownWorld, type Settings, type UserSession, type WorldSession } from '../lib/prefs';
 import { startLichessLogin, takeLichessReturn } from '../lib/lichess';
 import { LichessLinkContext, type LichessLink } from './MoveGuide';
@@ -22,6 +22,7 @@ import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
 import { playerKey, type AccountStatus, type CoverageSettings, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
 import { OWN } from '../../shared/repertoire';
+import { DEFAULT_ORDER, orderRules, type OrderSettings } from '../../shared/order';
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 
@@ -83,6 +84,8 @@ export function App() {
   const [share, setShare] = useState<ShareInfo | null>(null);
   /** «Variantes no consideradas» of the open repertoire (its owner and the master) */
   const [coverage, setCoverage] = useState<CoverageSettings | null>(null);
+  /** «Orden indistinto» of the open repertoire: the rules everyone trains it with */
+  const [order, setOrder] = useState<OrderSettings | null>(null);
   const [autoImport, setAutoImport] = useState(false);
   const [gamesKey, setGamesKey] = useState(0);
   const engineRef = useRef<Engine | null>(null);
@@ -322,12 +325,14 @@ export function App() {
     setOwn(null);
     setShare(null);
     setCoverage(null);
+    setOrder(null);
     api.content(session.token).then((r) => {
       if (!alive) return;
       setReps(r.reps);
       setOwn(r.own ?? null);
       setShare(r.share ?? null);
       setCoverage(r.coverage ?? null);
+      setOrder(r.order ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       // keep the cover's card up to date (name, emblem, counts)
@@ -371,6 +376,7 @@ export function App() {
       setOwn(r.own ?? null);
       setShare(r.share ?? null);
       setCoverage(r.coverage ?? null);
+      setOrder(r.order ?? null);
       const s = { ...session, world: r.world };
       prefs.saveSession(s);
       setSession(s);
@@ -456,6 +462,20 @@ export function App() {
       return true;
     } catch (e: any) {
       if ('summary' in patch) return false;
+      if (!handleAuth(e)) toast(e.message, 'bad');
+      return false;
+    }
+  }
+  /** «Orden indistinto»: accept or not, switch one off or on, or Stockfish's checks (those quietly). */
+  async function changeOrder(patch: OrderPatch): Promise<boolean> {
+    if (!session) return false;
+    const wid = session.world.id;
+    try {
+      const o = await api.order(session.token, patch);
+      if (session.world.id === wid) setOrder(o);
+      return true;
+    } catch (e: any) {
+      if ('checked' in patch) return false;
       if (!handleAuth(e)) toast(e.message, 'bad');
       return false;
     }
@@ -578,6 +598,11 @@ export function App() {
 
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
   const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
+  // «Orden indistinto»: the early moves training accepts in this repertoire
+  const orderAlt = useMemo(
+    () => orderRules(reps0.flatMap((r) => r.lines.map((line) => ({ color: r.color, line }))), order ?? DEFAULT_ORDER),
+    [reps0, order],
+  );
   // With a repertoire open, the cover is drawn over it: the game below keeps its place and its clock.
   const inWorld = !!session && view !== 'room';
   const portal = (
@@ -639,6 +664,7 @@ export function App() {
             <div class={`screen train-layer ${tab === 'train' ? '' : 'is-hidden'}`} aria-hidden={tab !== 'train'}>
               <TrainScreen
                 key={session.world.id}
+                orderAlt={orderAlt}
                 active={tab === 'train' && view === 'world'}
                 settings={settings}
                 reps={reps0}
@@ -666,6 +692,7 @@ export function App() {
             <div class={`screen train-layer netero-layer ${tab === 'netero' ? '' : 'is-hidden'}`} aria-hidden={tab !== 'netero'}>
               <NeteroScreen
                 key={session.world.id}
+                orderAlt={orderAlt}
                 active={tab === 'netero' && view === 'world'}
                 worldId={session.world.id}
                 worldName={session.world.name}
@@ -706,6 +733,7 @@ export function App() {
                   boardTheme={settings.boardTheme} coords={settings.coords}
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
                   coverage={coverage} onCoverage={changeCoverage} account={!!user}
+                  order={order} onOrder={changeOrder}
                 />
               </div>
             )}

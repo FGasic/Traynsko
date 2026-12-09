@@ -6,12 +6,14 @@ import { GameViewer } from './GameViewer';
 import { Icon } from './parts';
 import { LineManager } from './LineManager';
 import type { Picks } from '../lib/picks';
-import { api, type CoveragePatch } from '../lib/api';
+import { api, type CoveragePatch, type OrderPatch } from '../lib/api';
 import { gamesToPgn } from '../lib/pgnOut';
 import { Emblem } from './Emblem';
 import { MemberTools, ShareSheet } from './Sharing';
 import { LineBoardSheet, LineEditSheet, OwnTools, withLines, type LineAction, type SaveAll } from './OwnEditor';
 import { GapsPanel, answerLine } from './Gaps';
+import { OrderPanel } from './OrderPanel';
+import type { OrderSettings } from '../../shared/order';
 
 /* ---------------- Partidas: the player's log ---------------- */
 
@@ -84,7 +86,7 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, account }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, account, order, onOrder }: {
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
@@ -99,6 +101,8 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   coverage: CoverageSettings | null; onCoverage(patch: CoveragePatch): Promise<boolean>;
   /** signed in with Lichess (to compare with the player's other repertoires) */
   account: boolean;
+  /** «Orden indistinto» (changed by the owner and the master) */
+  order: OrderSettings | null; onOrder(patch: OrderPatch): Promise<boolean>;
 }) {
   const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
   const [answer, setAnswer] = useState<Gap | null>(null);
@@ -153,6 +157,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         <GapsPanel worldId={world.id} reps={reps} settings={coverage} onSettings={onCoverage} account={account}
           onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} />
       )}
+      {coverage && loaded && hasLines && <OrderPanel reps={reps} order={order} onOrder={onOrder} />}
       {answer && answerRep && own && (
         <LineBoardSheet mode={{ kind: 'answer', rep: answerRep, line: { ...answerLine(answer), white: `Respuesta a ${answer.label}` } }} reps={reps} own={own}
           onClose={() => setAnswer(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />

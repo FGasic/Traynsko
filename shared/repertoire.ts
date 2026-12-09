@@ -70,6 +70,43 @@ export function walk(line: Pick<Line, 'fen' | 'uci'>): Ply[] | null {
   return out;
 }
 
+const uciMove = (u: string) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+
+/**
+ * «Orden indistinto»: the line's plies from `p` (a move of the player's) with the player's move `uci`, which the line
+ * plays one or two of the player's moves later, brought first — when the opponent's moves in between stay legal
+ * and the line reaches exactly the same position. `d`: how many of the player's moves early; `slice`: the new order
+ * of plies p … p + 2d (the player's moves shift one place later, the opponent's stay).
+ */
+export function reorder(start: string, moves: string[], p: number, uci: string, window = 2): { d: number; slice: string[] } | null {
+  if (p < 0 || p >= moves.length || moves[p] === uci) return null;
+  let base: Chess;
+  try { base = new Chess(start); for (let i = 0; i < p; i++) base.move(uciMove(moves[i])); } catch { return null; }
+  for (let d = 1; d <= window; d++) {
+    const j = p + 2 * d;
+    if (j >= moves.length) break;
+    if (moves[j] !== uci) continue;
+    const orig = moves.slice(p, j + 1);
+    const own = orig.filter((_, i) => i % 2 === 0);
+    const rival = orig.filter((_, i) => i % 2 === 1);
+    const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
+    const slice = orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
+    const a = new Chess(base.fen()), b = new Chess(base.fen());
+    try { for (const u of orig) a.move(uciMove(u)); for (const u of slice) b.move(uciMove(u)); } catch { continue; }
+    if (posKey(a) === posKey(b)) return { d, slice };
+  }
+  return null;
+}
+
+/**
+ * Two lines that play different moves of the player's in the same position are only a different order of the
+ * same plan when each one's move comes, within two of the player's moves, in the other line and both orders
+ * reach the same position. Then both are right (not a contradiction).
+ */
+export function sameOrder(a: { start: string; moves: string[]; p: number }, b: { start: string; moves: string[]; p: number }): boolean {
+  return a.moves[a.p] !== b.moves[b.p] && !!reorder(a.start, a.moves, a.p, b.moves[b.p]) && !!reorder(b.start, b.moves, b.p, a.moves[a.p]);
+}
+
 /** Start position (empty for the usual one) and moves, as one comparable text. */
 export function lineText(line: Pick<Line, 'fen' | 'uci'>): string {
   const fen4 = (line.fen ?? '').trim().split(/\s+/).slice(0, 4).join(' ');
@@ -120,20 +157,32 @@ export function problems(entries: Entry[]): Problem[] {
       out.push({ kind: 'contained', ids: [a.w.e.id, b.w.e.id], message: b.t === a.t ? `«${lineTitleOf(a.w.e.line)}» está repetida.` : `«${lineTitleOf(a.w.e.line)}» ya está contenida en «${lineTitleOf(b.w.e.line)}».` });
     }
   }
-  // contradictions: one move of yours per position
-  const own = new Map<string, { id: string; uci: string; san: string; label: string; line: Line }>();
+  // contradictions: one move of yours per position (or another order of the same moves: «orden indistinto»)
+  type Seen = { id: string; uci: string; label: string; line: Line; start: string; moves: string[]; p: number };
+  const own = new Map<string, Map<string, Seen[]>>();
   for (const { e, plies } of walked) {
-    for (const p of plies) {
+    const moves = plies.map((x) => x.uci);
+    const start = e.line.fen || START_FEN;
+    for (const [i, p] of plies.entries()) {
       if (p.turn !== e.color) continue;
-      const prev = own.get(p.key);
-      if (!prev) { own.set(p.key, { id: e.id, uci: p.uci, san: p.san, label: p.label, line: e.line }); continue; }
-      if (prev.uci !== p.uci) {
+      const mine: Seen = { id: e.id, uci: p.uci, label: p.label, line: e.line, start, moves, p: i };
+      let at = own.get(p.key);
+      if (!at) own.set(p.key, (at = new Map()));
+      let clash: Seen | undefined;
+      for (const [u, list] of at) {
+        if (u === p.uci) continue;
+        clash = list.find((q) => !sameOrder(q, mine));
+        if (clash) break;
+      }
+      if (clash) {
         out.push({
-          kind: 'contradiction', ids: [e.id, prev.id],
-          message: `«${lineTitleOf(e.line)}» juega ${p.label} donde «${lineTitleOf(prev.line)}» juega ${prev.label}.`,
+          kind: 'contradiction', ids: [e.id, clash.id],
+          message: `«${lineTitleOf(e.line)}» juega ${p.label} donde «${lineTitleOf(clash.line)}» juega ${clash.label}.`,
         });
         break;   // one contradiction per line is enough to explain it
       }
+      const same = at.get(p.uci);
+      if (!same) at.set(p.uci, [mine]); else same.push(mine);
     }
   }
   return out;
@@ -189,11 +238,16 @@ export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', l
     if (it.replaces.length) it.state = 'extends';
   });
 
-  const own = (plies: Ply[], c: 'w' | 'b') => plies.filter((p) => p.turn === c);
+  const own = (plies: Ply[], c: 'w' | 'b') => plies.map((p, i) => ({ ...p, i })).filter((p) => p.turn === c);
   const savedPlies = new Map(saved.map((s) => [s.id, walk(s.line) ?? []]));
-  const clash = (a: Ply[], ca: 'w' | 'b', b: Ply[], cb: 'w' | 'b') => {
+  /** where two lines play different moves of yours in the same position (another order of the same moves is fine) */
+  const clash = (a: Ply[], ca: 'w' | 'b', la: Line, b: Ply[], cb: 'w' | 'b', lb: Line) => {
     const m = new Map(own(b, cb).map((p) => [p.key, p]));
-    for (const p of own(a, ca)) { const q = m.get(p.key); if (q && q.uci !== p.uci) return { mine: p, other: q }; }
+    const ma = a.map((x) => x.uci), mb = b.map((x) => x.uci);
+    for (const p of own(a, ca)) {
+      const q = m.get(p.key);
+      if (q && q.uci !== p.uci && !sameOrder({ start: la.fen || START_FEN, moves: ma, p: p.i }, { start: lb.fen || START_FEN, moves: mb, p: q.i })) return { mine: p, other: q };
+    }
     return null;
   };
 
@@ -207,9 +261,9 @@ export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', l
     const p = walkedIn[i]!;
     const savedHit = saved
       .filter((s) => !drop.has(s.id) && !items[i].replaces.includes(s.id))
-      .map((s) => ({ s, c: clash(p, color, savedPlies.get(s.id)!, s.color) }))
+      .map((s) => ({ s, c: clash(p, color, incoming[i], savedPlies.get(s.id)!, s.color, s.line) }))
       .filter((x) => x.c);
-    const inHit = chosen.map((j) => ({ j, c: clash(p, color, walkedIn[j]!, color) })).filter((x) => x.c);
+    const inHit = chosen.map((j) => ({ j, c: clash(p, color, incoming[i], walkedIn[j]!, color, incoming[j]) })).filter((x) => x.c);
     return { savedHit, inHit };
   };
 

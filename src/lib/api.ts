@@ -3,6 +3,7 @@ import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
+import type { OrderSettings } from '../../shared/order';
 
 /** What the server says about a finished Netero session. */
 export interface NeteroResult { nota: number; recordable: boolean; isRecord: boolean; prev: NeteroRecord | null; record: NeteroRecord | null }
@@ -44,6 +45,12 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
 /** The answer to an invitation: who got it now, who gets it at their first sign-in, unknown names, already in; and the list after it. */
 export type InviteResult = MemberList & { added: string[]; waiting: string[]; unknown: string[]; already: string[] };
 
+export type OrderPatch =
+  | { on: boolean }
+  | { off: string }
+  | { restore: string }
+  | { checked: { id: string; ok: boolean; diff: number; depth: number }[] };
+
 export type CoveragePatch =
   | { door: { color: 'w' | 'b'; key: string | null } }
   | { ignore: string }
@@ -68,7 +75,9 @@ export const api = {
   enterWithKey: (password: string, name?: string) => call<{ entries: { token: string; world: PublicWorld }[] }>('POST', 'enter', { password, name }).then((r) => r.entries),
   session: (t: string) => call<{ role: string; world?: PublicWorld }>('GET', 'session', undefined, t),
   /** `coverage`: «Variantes no consideradas» settings, for the owner and the master */
-  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo; coverage?: CoverageSettings }>('GET', 'content', undefined, t),
+  content: (t: string) => call<{ world: PublicWorld; reps: Repertoire[]; own?: OwnEdit; share?: ShareInfo; coverage?: CoverageSettings; order?: OrderSettings }>('GET', 'content', undefined, t),
+  /** «Orden indistinto» of the open repertoire (owner or master): accept or not, switch one off/on, Stockfish's checks. */
+  order: (t: string, patch: OrderPatch) => call<{ order: OrderSettings }>('POST', 'order', patch, t).then((r) => r.order),
   /** Change «Variantes no consideradas» in the open repertoire (owner or master): door, ignore/restore a reply, count. */
   coverage: (t: string, patch: CoveragePatch) => call<{ coverage: CoverageSettings }>('POST', 'coverage', patch, t).then((r) => r.coverage),
   saveGame: (t: string, player: string, game: NewGame) => call<{ game: GameSummary }>('POST', 'games', { player, game }, t).then((r) => r.game),
