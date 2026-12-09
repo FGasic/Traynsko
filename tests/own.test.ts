@@ -349,10 +349,39 @@ const BENKO = `[Event "Benko"]
     r = await call('POST', '/api/enter', { world: sid }, undefined, alu.token); check(r.status === 200, 'shared: enters without a key');
     let at = (r.body as any).token;
     r = await call('GET', '/api/content', {}, at, alu.token);
-    check(r.status === 200 && !(r.body as any).own && (r.body as any).share?.ownerName === 'Profe' && (r.body as any).reps[0].lines.length === 3, 'shared: content, without editing');
+    b = r.body as any;
+    check(r.status === 200 && b.own?.creator === false && b.share?.ownerName === 'Profe' && b.share.role === 'collab' && b.reps[0].lines.length === 3, 'shared: content, and a collaborator by default');
+    check(b.coverage.canEdit === true && b.coverage.canDepurate === true, 'shared: a collaborator changes the analysis and depurates');
     r = await call('GET', '/api/mine', {}, undefined, alu.token);
     check((r.body as any).shared.find((w: any) => w.id === sid)?.isNew === false, 'shared: no longer new once opened');
-    r = await call('PUT', `/api/mine/${sid}/reps/${chapter}`, { ver: 1, lines: [] }, undefined, alu.token); check(r.status === 404 || r.status === 403, 'shared: a member does not edit');
+    // whoever has it edits it: lines and chapters (named in the log), but not its name, its people or its deletion
+    const three = (await kv.get<any>(`tr:rep:${chapter}`)).lines;
+    r = await call('PUT', `/api/mine/${sid}/reps/${chapter}`, { ver: 1, lines: three.slice(0, 2) }, undefined, alu.token);
+    check(r.status === 200 && (r.body as any).ver === 2 && (await kv.get<any>(`tr:rep:${chapter}`)).lines.length === 2, 'collaborator: edits the lines');
+    const logOf = async (id: string) => ((await call('GET', `/api/admin/worlds/${id}/log`, {}, admin)).body as any).events as { text: string; name: string }[];
+    check((await logOf(sid))[0].name === 'Alumno', 'collaborator: the log says who');
+    r = await call('PUT', `/api/mine/${sid}/reps/${chapter}`, { ver: 2, lines: three }, undefined, profe.token);
+    check(r.status === 200 && (r.body as any).ver === 3, 'collaborator: the owner sees the change (same version)');
+    r = await call('PATCH', `/api/mine/${sid}`, { name: 'Mía' }, undefined, alu.token); check(r.status === 404, 'collaborator: does not rename it');
+    r = await call('DELETE', `/api/mine/${sid}`, {}, undefined, alu.token); check(r.status === 404, 'collaborator: does not delete it');
+    r = await call('GET', `/api/mine/${sid}/members`, {}, undefined, profe.token);
+    check((r.body as any).members.every((m: any) => m.role === 'collab'), 'collaborator: the owner sees the role');
+    // the master leaves someone as Visualizador: trains it and depurates it, changes nothing
+    r = await call('POST', `/api/admin/worlds/${sid}/access`, { member: 'lichess:alumno', access: 'viewer' }, admin);
+    check(r.status === 200 && (r.body as any).member.role === 'viewer' && (r.body as any).member.invitedBy === 'Profe', 'viewer: set by the master (the invitation is kept)');
+    r = await call('PUT', `/api/mine/${sid}/reps/${chapter}`, { ver: 3, lines: three.slice(0, 1) }, undefined, alu.token);
+    check(r.status === 403 && (r.body as any).error === 'viewer_only', 'viewer: does not edit');
+    r = await call('GET', '/api/content', {}, at, alu.token); b = r.body as any;
+    check(!b.own && b.share.role === 'viewer' && b.coverage.canEdit === false && b.coverage.canDepurate === true, 'viewer: read-only, can depurate');
+    r = await call('POST', '/api/coverage', { door: { color: 'b', key: null } }, at, alu.token); check(r.status === 403 && (r.body as any).error === 'viewer_only', 'viewer: does not change the analysis');
+    r = await call('POST', '/api/order', { on: false }, at, alu.token); check(r.status === 403, 'viewer: does not change «Orden indistinto»');
+    r = await call('POST', '/api/order', { checked: [] }, at, alu.token); check(r.status === 200, 'viewer: a depuración sends its checks');
+    r = await call('GET', '/api/mine', {}, undefined, alu.token); check((r.body as any).shared.find((w: any) => w.id === sid)?.role === 'viewer', 'viewer: listed as such');
+    check((await logOf(sid))[0].text === 'Dejó solo para entrenar a Alumno', 'viewer: in the log');
+    r = await call('POST', `/api/admin/worlds/${sid}/access`, { member: 'lichess:profe', access: 'viewer' }, admin); check(r.status === 400, 'roles: not for whoever created it');
+    r = await call('POST', `/api/admin/worlds/${sid}/access`, { member: 'lichess:alumno', access: 'jefe' }, admin); check(r.status === 400, 'roles: only the three');
+    r = await call('POST', `/api/admin/worlds/${sid}/access`, { member: 'lichess:alumno', access: 'collab' }, admin);
+    r = await call('GET', '/api/content', {}, at, alu.token); check((r.body as any).own?.creator === false, 'collaborator: again');
     // an invitation doesn't approve: the master sees who invited
     r = await call('GET', '/api/admin/accounts', {}, admin);
     check((r.body as any).accounts.find((x: any) => x.id === 'novato')?.invitedBy === 'Profe', 'invite: the master sees «Invitado por»');
@@ -400,8 +429,11 @@ const BENKO = `[Event "Benko"]
     r = await call('POST', '/api/mine/copy', { from: sid, name: 'Nada', pick: {} }, undefined, alu.token); check(r.status === 400, 'copy: at least one line');
     r = await call('POST', '/api/mine/copy', { from: sid, name: 'Ajena', pick: { [chapter]: ids } }, undefined, tar.token); check(r.status === 403, 'copy: only someone it is shared with');
     r = await call('PATCH', `/api/mine/${sid}`, { copyable: false }, undefined, profe.token); check(r.status === 200 && (r.body as any).world.copyable === false, 'copy: the owner turns it off');
+    r = await call('POST', '/api/mine/copy', { from: sid, name: 'Otra', pick: { [chapter]: ids.slice(0, 1) } }, undefined, alu.token);
+    check(r.status === 200, 'copy: a collaborator copies it anyway (it is theirs too)');
+    await call('POST', `/api/admin/worlds/${sid}/access`, { member: 'lichess:alumno', access: 'viewer' }, admin);
     r = await call('POST', '/api/mine/copy', { from: sid, name: 'Otra', pick: { [chapter]: ids } }, undefined, alu.token);
-    check(r.status === 403 && (r.body as any).error === 'not_copyable', 'copy: refused when not allowed');
+    check(r.status === 403 && (r.body as any).error === 'not_copyable', 'copy: refused to a viewer when not allowed');
     r = await call('GET', '/api/content', {}, at, alu.token); check((r.body as any).share?.copyable === false, 'copy: the member sees it is not allowed');
     // leave
     r = await call('DELETE', `/api/shared/${sid}`, {}, undefined, alu.token); check(r.status === 200, 'leave: done');
@@ -471,7 +503,27 @@ const BENKO = `[Event "Benko"]
     await call('POST', `/api/admin/worlds/${nk}/members`, { users: ['tardio'] }, admin);
     r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 200, 'master: shared, in');
     r = await call('GET', '/api/mine', {}, undefined, tar.token); check((r.body as any).shared.find((w: any) => w.id === nk)?.ownerName === 'tu entrenador', 'master: shown as from the coach');
-    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, admin); check((r.body as any).members[0]?.id === 'tardio', 'master: sees who has it');
+    r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, admin); check((r.body as any).members[0]?.id === 'tardio' && (r.body as any).members[0].role === 'viewer', 'master: sees who has it');
+    // what the master makes in the Sala is trained, not changed, unless the master says so (for all, or for one)
+    const nt = ((await call('POST', '/api/enter', { world: nk }, undefined, tar.token)).body as any).token;
+    r = await call('GET', '/api/content', {}, nt, tar.token); b = r.body as any;
+    check(!b.own && b.share.role === 'viewer' && b.coverage.canDepurate === true, 'roles: the master\'s repertoires, Visualizador by default');
+    r = await call('PUT', `/api/mine/${nk}/reps/new`, { ver: 0, lines: parseLines(BENKO).lines }, undefined, tar.token);
+    check(r.status === 403 && (r.body as any).error === 'viewer_only', 'roles: so nobody changes them');
+    r = await call('PATCH', `/api/admin/worlds/${nk}`, { memberRole: 'nadie' }, admin); check(r.status === 400, 'roles: only collab or viewer for everyone');
+    r = await call('PATCH', `/api/admin/worlds/${nk}`, { memberRole: 'collab' }, admin); check(r.status === 200, 'roles: everyone a collaborator');
+    r = await call('GET', '/api/admin/overview', {}, admin);
+    check((r.body as any).worlds.find((w: any) => w.id === nk)?.memberRole === 'collab' && (r.body as any).worlds.find((w: any) => w.id === sid)?.memberRole === 'collab', 'roles: the default in the overview');
+    r = await call('PUT', `/api/mine/${nk}`, { ver: 0, reps: [{ id: 'new', name: 'Benko', color: 'b', lines: parseLines(BENKO).lines }] }, undefined, tar.token);
+    check(r.status === 200 && (await kv.get<any>(`tr:w:${nk}`)).reps.length === 1, 'roles: then they edit it');
+    r = await call('POST', `/api/admin/worlds/${nk}/access`, { member: 'lichess:tardio', access: 'viewer' }, admin);
+    r = await call('PUT', `/api/mine/${nk}/reps/new`, { ver: 1, lines: parseLines(BENKO).lines }, undefined, tar.token);
+    check(r.status === 403, 'roles: one person can still be left as Visualizador');
+    r = await call('POST', `/api/admin/worlds/${nk}/access`, { member: 'lichess:tardio', access: 'restricted' }, admin);
+    r = await call('GET', '/api/content', {}, nt, tar.token); check(r.status === 403 && (r.body as any).error === 'access_blocked', 'roles: Restringir, out at once');
+    r = await call('POST', `/api/admin/worlds/${nk}/access`, { member: 'lichess:tardio', access: 'viewer' }, admin);
+    r = await call('GET', '/api/content', {}, nt, tar.token); check(r.status === 200 && (r.body as any).share.role === 'viewer', 'roles: back, as Visualizador');
+    check((await logOf(nk))[0].text === 'Devolvió el acceso a Tardio (visualizador)', 'roles: in the log');
     r = await call('GET', `/api/admin/worlds/${nk}/members`, {}, undefined, tar.token); check(r.status === 401, 'master: only the master');
     r = await call('DELETE', `/api/admin/worlds/${nk}/members/tardio`, {}, admin); check(r.status === 200 && (r.body as any).members.length === 0, 'master: takes someone out');
   }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PIECE_SVG } from '../generated/pieces';
-import { lineFingerprint, rarities, RARITIES, RARITY, type Medal, type Rarity, type UserInfo } from '../../shared/atlas';
-import { lineFp, type Depuration } from '../../shared/coverage';
+import { dexOrder, lineFingerprint, rarities, RARITIES, RARITY, type Medal, type Rarity, type UserInfo } from '../../shared/atlas';
+import { lineFp, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { MiniBoard } from './NeteroScreen';
 import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
@@ -151,7 +151,15 @@ interface Props {
 
 type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
 /** One card: its line, state, rarity (null: not depurated) and chance, and the last position (its picture). */
-interface Card extends Entry { rep: Repertoire; rarity: Rarity | null; p: number | null; fen: string | null; moves: number; labels: string[] }
+interface Card extends Entry {
+  rep: Repertoire; rarity: Rarity | null; p: number | null; fen: string | null; moves: number; labels: string[];
+  /** which plies are the player's own */
+  own: boolean[];
+  /** its number in the chapter's Atlas (the tree of moves, the most played branches first), and the ply where it leaves the others */
+  no: number; diverge: number;
+  /** what the last «Depuración» found about it (score, theory, master games) */
+  stat: LineStat | null;
+}
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
@@ -168,6 +176,21 @@ const RANK_TEXT: Record<Rarity, string> = {
 const movesText = (labels: string[]) => labels.map((l, i) => (i > 0 && /^\d+\.\.\./.test(l) ? l.replace(/^\d+\.\.\./, '') : l)).join(' ');
 
 type Filter = 'all' | 'earned' | 'missing';
+/** The Atlas's order: its own numbers (the tree, like a Pokédex), the likeliest first, or the strongest first. */
+type Sort = 'dex' | 'prob' | 'eval';
+const SORTS: [Sort, string][] = [['dex', 'Nº'], ['prob', 'Más probable'], ['eval', 'Más fuerte']];
+const byKey = (sort: Sort) => (a: Card, b: Card) => {
+  if (sort === 'dex') return a.no - b.no;
+  const x = sort === 'prob' ? a.p : a.stat?.e ?? null, y = sort === 'prob' ? b.p : b.stat?.e ?? null;
+  return x === null ? (y === null ? a.no - b.no : 1) : y === null ? -1 : y - x || a.no - b.no;
+};
+/** «+0,35», «−1,20», «+M5» (a mate in five for the player). */
+function scoreText(e: number): string {
+  if (Math.abs(e) > STAT_MAX_CP - 10000) return `${e > 0 ? '+' : '−'}M${Math.max(1, Math.round((STAT_MAX_CP - Math.abs(e)) / 100))}`;
+  const v = (Math.abs(e) / 100).toFixed(2).replace('.', ',');
+  return e > 0 ? `+${v}` : e < 0 ? `−${v}` : v;
+}
+const dexNo = (n: number) => `#${String(n).padStart(2, '0')}`;
 
 export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, campaign, dep, onOpenNetero }: Props) {
   // Netero records belong to the content as it is now: the fingerprint of the repertoire and of each chapter
@@ -192,10 +215,15 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
       ls.forEach((l, i) => rarityOf.set(l, rs[i]));
     }
     return reps.map((rep) => {
+      const dex = dexOrder(rep.lines, rep.lines.map((l) => chanceOf.get(l) ?? null));
+      const noOf = new Map(dex.order.map((li, k) => [li, k + 1]));
       const cards: Card[] = rep.lines.map((line, index) => {
         const t = traceLine(line);
         const p = chanceOf.get(line) ?? null;
-        const base = { rep, line, index, rarity: rarityOf.get(line) ?? null, p, fen: t?.endFen ?? null, moves: Math.ceil(line.uci.split(' ').filter(Boolean).length / 2), labels: t?.steps.map((x) => x.label) ?? [] };
+        const base = {
+          rep, line, index, rarity: rarityOf.get(line) ?? null, p, fen: t?.endFen ?? null, moves: Math.ceil(line.uci.split(' ').filter(Boolean).length / 2),
+          labels: t?.steps.map((x) => x.label) ?? [], own: t?.steps.map((x) => x.turn === rep.color) ?? [], no: noOf.get(index) ?? index + 1, diverge: dex.diverge[index], stat: dep?.stats?.[lineFp(rep.color, line)] ?? null,
+        };
         const medal = byFp.get(lineFingerprint(rep.color, line));
         if (medal) return { ...base, state: 'earned', medal };
         // same chapter, same name, different moves: the line was edited after the medal
@@ -203,10 +231,11 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         const old = named ? medals.find((m) => (m.repId === rep.id || m.repName === rep.name) && m.white === line.white && m.black === line.black) : undefined;
         return old ? { ...base, state: 'stale', medal: old } : { ...base, state: 'hidden' };
       });
-      return { rep, cards, earned: cards.filter((c) => c.state === 'earned').length };
+      return { rep, cards: cards.sort((a, b) => a.no - b.no), earned: cards.filter((c) => c.state === 'earned').length };
     });
   }, [reps, medals, dep]);
   const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<Sort>('dex');
   const [open, setOpen] = useState<Card | null>(null);
 
   const all = chapters.flatMap((c) => c.cards);
@@ -273,17 +302,26 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           )}
 
           {total > 0 && (
-            <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
-              {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`]] as [Filter, string][]).map(([id, label]) => (
-                <button type="button" class={`atlas-chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
-              ))}
+            <div class="atlas-tools">
+              <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
+                {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`]] as [Filter, string][]).map(([id, label]) => (
+                  <button type="button" class={`atlas-chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+                ))}
+              </div>
+              <div class="atlas-sort" role="group" aria-label="Ordenar cartas">
+                <span>Orden</span>
+                {SORTS.map(([id, label]) => (
+                  <button type="button" class={`atlas-chip small ${sort === id ? 'on' : ''}`} aria-pressed={sort === id} onClick={() => setSort(id)} disabled={id !== 'dex' && !rated}
+                    title={id === 'dex' ? 'El número de cada carta: el árbol de jugadas, primero las ramas más jugadas' : !rated ? 'Aparece al depurar el repertorio' : undefined}>{label}</button>
+                ))}
+              </div>
             </div>
           )}
 
           {total === 0 && <div class="empty"><h2>Aún no hay capítulos</h2><p>Cuando haya líneas en este repertorio, aparecerán aquí como cartas por descubrir.</p></div>}
 
           {chapters.map(({ rep, cards, earned: got }) => {
-            const shown = cards.filter((c) => filter === 'all' || (filter === 'earned' ? c.state === 'earned' : c.state !== 'earned'));
+            const shown = cards.filter((c) => filter === 'all' || (filter === 'earned' ? c.state === 'earned' : c.state !== 'earned')).sort(byKey(sort));
             if (!shown.length) return null;
             return (
               <section class="atlas-chapter" aria-label={rep.name}>
@@ -387,42 +425,63 @@ function StreakCard({ campaign }: { campaign: CampaignView | null }) {
 }
 
 function cardTitle(c: Card) {
-  return c.state === 'hidden' ? `Línea ${c.index + 1}` : c.line.white.trim() || c.line.event || `Línea ${c.index + 1}`;
+  return c.line.white.trim() || c.line.event || `Línea ${c.index + 1}`;
 }
 
-/** A card: its rarity, the line's last position, its name and how it was won. Hidden ones keep their moves secret. */
+/** What makes a line special, from its own moves against the masters' games. */
+function theoryOf(c: Card): { alt: number; nov: number; firstNov: number } {
+  const t = c.stat?.t ?? '';
+  let alt = 0, nov = 0, firstNov = -1;
+  for (const [i, m] of [...t].entries()) { if (m === 'a') alt++; if (m === 'n') { nov++; if (firstNov < 0) firstNov = i; } }
+  return { alt, nov, firstNov };
+}
+
+/**
+ * A card: the variation's name and number on top, the line's last position, how it was won and its rarity. Hidden
+ * ones keep their name and moves secret and show only their number, rarity and length.
+ */
 function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
   const hidden = c.state === 'hidden';
-  const title = cardTitle(c);
+  const title = hidden ? '???' : cardTitle(c);
   const sub = hidden ? 'Por descubrir' : c.line.black.trim() && c.line.black !== '?' ? c.line.black : `${c.moves} jugadas`;
+  const th = theoryOf(c);
   const meta = c.state === 'earned' ? <>★ ×{c.medal!.count} · {fmtShort(c.medal!.first)}</> : c.state === 'stale' ? 'A revalidar' : `${c.moves} jugadas`;
   const inner = (
     <>
       <span class="acard-band">
-        <span class="acard-rarity">{c.rarity ? RARITY[c.rarity].label : 'Sin clasificar'}</span>
-        <span class="acard-no">#{c.index + 1}</span>
+        <span class="acard-title">{title}</span>
+        <span class="acard-no">{dexNo(c.no)}</span>
       </span>
       <span class="acard-art">
         {hidden || !c.fen ? <span class="acard-sil" aria-hidden="true">?</span> : <MiniBoard fen={c.fen} color={c.rep.color} />}
         {c.state === 'earned' && <i class="acard-foil" aria-hidden="true" />}
       </span>
       <span class="acard-text">
-        <span class="acard-name">{title}</span>
-        <span class="acard-sub">{sub}</span>
-        <span class="acard-meta">{meta}</span>
+        <span class="acard-subrow">
+          <span class="acard-sub">{sub}</span>
+          {!hidden && th.nov > 0 && <span class="acard-mark nov" title="Tiene una jugada que ningún maestro jugó en esa posición">Novedad</span>}
+          {!hidden && !th.nov && th.alt > 0 && <span class="acard-mark alt" title="Jugadas propias que no son la principal de los maestros">Curaduría</span>}
+        </span>
+        <span class="acard-foot">
+          <span class="acard-meta">{meta}</span>
+          {c.rarity && <span class="acard-rarity"><i aria-hidden="true">◆</i>{RARITY[c.rarity].label}</span>}
+        </span>
       </span>
     </>
   );
   const cls = `acard ${c.state} r-${c.rarity ?? 'none'}`;
-  const label = `${c.rarity ? RARITY[c.rarity].label : 'Sin clasificar'}: ${hidden ? `línea ${c.index + 1}, por descubrir` : title}`;
+  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.rarity ? `, ${RARITY[c.rarity].label}` : ''}`;
   return hidden
     ? <div class={cls} aria-label={label}>{inner}</div>
-    : <button type="button" class={cls} aria-label={`${label}. Ver en grande`} onClick={onOpen}>{inner}</button>;
+    : <button type="button" class={cls} aria-label={`${label}. Ver su ficha`} onClick={onOpen}>{inner}</button>;
 }
 
+const MARK_TEXT: Record<string, string> = { a: 'Curaduría: los maestros juegan sobre todo otra', n: 'Novedad: ningún maestro la jugó aquí', m: 'La principal de los maestros', '-': 'Pocas partidas de maestros en esta posición' };
+
 /**
- * A card up close: it tilts after the pointer (or the phone's tilt) and its foil follows the light. Shows how rare
- * the line is, how it was won and its moves.
+ * A card up close: it tilts after the pointer (or the phone's tilt) and its foil follows the light. Beside it, the
+ * line's file: number, rarity, chance, master games, final score, where it branches off, and its moves, the
+ * player's own choices coloured by what the masters play.
  */
 function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClose(): void }) {
   const [tilt, setTilt] = useState<{ x: number; y: number; on: boolean }>({ x: 0.5, y: 0.5, on: false });
@@ -447,34 +506,65 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
   const rx = tilt.on ? (0.5 - tilt.y) * 18 : 3;
   const title = cardTitle(c);
   const rarity = c.rarity ? RARITY[c.rarity].label : null;
+  const th = theoryOf(c);
+  const t = c.stat?.t ?? '';
+  // the moves, the player's own ones marked by what the masters play
+  let own = -1;
+  const tokens = c.labels.map((l, i) => {
+    const mine = !!c.own[i];
+    const text = i > 0 && /^\d+\.\.\./.test(l) ? l.replace(/^\d+\.\.\./, '') : l;
+    const mark = mine ? t[++own] ?? '' : '';
+    return { text, mark, branch: i === c.diverge };
+  });
+  const ownLabels = c.labels.filter((_, i) => c.own[i]);
+  const facts: [string, any][] = [
+    ['Nº', dexNo(c.no)],
+    ['Rareza', rarity ? <b class={`r-${c.rarity}`}>◆ {rarity}</b> : '—'],
+    ['Probabilidad', c.p !== null ? `${chance(c.p).replace(/^el /, '')} de las partidas ${door}` : '—'],
+    ['Partidas de maestros', typeof c.stat?.g === 'number' ? `${c.stat.g.toLocaleString('es-ES')} llegan a su última posición conocida` : '—'],
+    ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
+    ['Se separa en', c.labels[c.diverge] ?? '—'],
+    ['Longitud', `${c.moves} jugadas`],
+    ['Tus elecciones', t ? `${th.alt} de curaduría${th.nov ? ` · novedad en ${ownLabels[th.firstNov]}` : ''}` : '—'],
+  ];
   return (
     <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="acard-sheet" role="dialog" aria-label={`Carta: ${title}`}>
+      <div class="acard-sheet" role="dialog" aria-label={`Ficha: ${title}`}>
         <div
           class={`acard big ${c.state} r-${c.rarity ?? 'none'}`}
           style={{ transform: `perspective(1100px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`, transition: `transform ${tilt.on ? '.08s' : '.5s'} ease-out`, '--fx': `${(tilt.x * 100).toFixed(0)}%`, '--fy': `${(tilt.y * 100).toFixed(0)}%` } as any}
           onPointerMove={move as any} onPointerLeave={() => setTilt({ x: 0.5, y: 0.5, on: false })}
         >
           <span class="acard-band">
-            <span class="acard-rarity">{rarity ?? 'Sin clasificar'}</span>
-            <span class="acard-no">#{c.index + 1} · {c.rep.name}</span>
+            <span class="acard-title">{title}</span>
+            <span class="acard-no">{dexNo(c.no)}</span>
           </span>
           <span class="acard-art">
             {c.fen && <MiniBoard fen={c.fen} color={c.rep.color} />}
             {c.state === 'earned' && <i class="acard-foil live" aria-hidden="true" />}
           </span>
           <span class="acard-text">
-            <span class="acard-name">{title}</span>
-            <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.moves} jugadas</span>
+            <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>
+            <span class="acard-foot">
+              <span class="acard-meta">{c.state === 'earned' && c.medal ? <>★ ×{c.medal.count} · {fmtShort(c.medal.first)}</> : c.state === 'stale' ? 'A revalidar' : ''}</span>
+              {c.rarity && <span class="acard-rarity"><i aria-hidden="true">◆</i>{rarity}</span>}
+            </span>
           </span>
         </div>
         <div class="acard-info">
-          <p>
-            {rarity && c.p !== null ? <><b class={`r-${c.rarity}`}>{rarity}</b>: {RANK_TEXT[c.rarity!]} ({door}, el rival llega a ella en {chance(c.p)} de las partidas). </> : 'Sin rareza aún: aparece al depurar el repertorio. '}
-            {c.state === 'earned' && c.medal && <>Ganada el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, completada sin errores <b>{c.medal.count} veces</b></> : ''}.</>}
-            {c.state === 'stale' && 'La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.'}
+          <span class="eyebrow">Ficha</span>
+          <dl class="acard-facts">
+            {facts.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
+          </dl>
+          {rarity && c.p !== null && <p><b class={`r-${c.rarity}`}>{rarity}</b>: {RANK_TEXT[c.rarity!]}.</p>}
+          {c.state === 'earned' && c.medal && <p>Ganada el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, completada sin errores <b>{c.medal.count} veces</b></> : ''}.</p>}
+          {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
+          <p class="acard-moves" aria-label="La línea">
+            {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? 'Aquí se separa de las demás líneas' : undefined}>{k.text}</span>{' '}</>)}
           </p>
-          <p class="acard-moves">{movesText(c.labels)}</p>
+          {t
+            ? <p class="acard-legend"><span class="amv t-a">Curaduría</span> no es la principal de los maestros · <span class="amv t-n">Novedad</span> ningún maestro la jugó · <span class="amv branch">subrayada</span> donde se separa</p>
+            : <p class="hint-text">Depura el repertorio para completar la ficha: probabilidad, partidas, evaluación y qué jugadas tuyas son de curaduría o novedad.</p>}
           <div class="row-actions"><button ref={ref} type="button" class="btn ghost" onClick={onClose}>Cerrar</button></div>
         </div>
       </div>

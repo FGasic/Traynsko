@@ -78,3 +78,45 @@ export function rarities(ps: (number | null | undefined)[]): (Rarity | null)[] {
     return RARITIES.find((r) => q < RARITY[r].upTo) ?? 'legendaria';
   });
 }
+
+/**
+ * The Atlas's own numbering, like a Pokédex: the lines of a chapter as a tree of moves, read branch by branch, the
+ * branches the opponent plays most first (the sum of their lines' chances; unknown chances count 0, and then the
+ * order of the file decides). Lines of one family sit next to each other. Also, for each line, the ply where it
+ * leaves the others (0 for a line alone).
+ */
+export function dexOrder(lines: { fen?: string; uci: string }[], chances: (number | null | undefined)[] = []): { order: number[]; diverge: number[] } {
+  type Node = { kids: Map<string, Node>; lines: number[]; weight: number; first: number };
+  const root: Node = { kids: new Map(), lines: [], weight: 0, first: 0 };
+  const moves = lines.map((l) => [`@${l.fen ?? ''}`, ...l.uci.trim().split(/\s+/).filter(Boolean)]);
+  moves.forEach((ms, i) => {
+    const w = typeof chances[i] === 'number' && isFinite(chances[i] as number) ? (chances[i] as number) : 0;
+    let n = root;
+    n.weight += w;
+    for (const m of ms) {
+      let k = n.kids.get(m);
+      if (!k) n.kids.set(m, (k = { kids: new Map(), lines: [], weight: 0, first: i }));
+      k.weight += w;
+      n = k;
+    }
+    n.lines.push(i);
+  });
+  const order: number[] = [];
+  const walk = (n: Node) => {
+    order.push(...n.lines);
+    [...n.kids.values()].sort((a, b) => b.weight - a.weight || a.first - b.first).forEach(walk);
+  };
+  walk(root);
+  // where each line leaves its neighbours in move order (the moves it shares with the closest one, +1 for the start)
+  const diverge = moves.map((ms, i) => {
+    let best = 0;
+    moves.forEach((o, j) => {
+      if (j === i) return;
+      let k = 0;
+      while (k < ms.length && k < o.length && ms[k] === o[k]) k++;
+      best = Math.max(best, k);
+    });
+    return Math.max(0, best - 1);
+  });
+  return { order, diverge };
+}

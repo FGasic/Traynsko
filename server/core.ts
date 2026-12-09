@@ -1,11 +1,11 @@
 import type { KV } from './kv';
 import { decrypt, deriveKeys, encrypt, newId, normPassword, readToken, sameText, signToken, verifySecret } from './crypto';
-import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta, ShareInfo, SharedWorld } from '../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta, Role, ShareInfo, SharedWorld } from '../shared/types';
 import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
-import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, type Depuration } from '../shared/coverage';
+import { COVERAGE, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
@@ -56,6 +56,8 @@ interface WorldDoc {
   cov?: { doors?: { w?: string; b?: string }; ignored?: string[]; sum?: { ver: number; brechas: number; grietas: number; at: string } };
   /** «Orden indistinto»: accept the checked ones (missing: yes), those switched off, and Stockfish's checks */
   order?: Partial<OrderSettings>;
+  /** what its members may do unless the master sets otherwise (missing: see `defaultRole`) */
+  memberRole?: Role;
 }
 interface WorldStats { players: Record<string, PlayerStats> }
 type NeteroDoc = Omit<NeteroState, 'tops'>;
@@ -248,6 +250,7 @@ const LINE_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const OWN_EMBLEMS: Emblem[] = ['knight', 'bishop', 'rook', 'queen', 'king', 'pawn'];
 const OWN_HUES = [212, 0, 150, 270, 30, 190, 330, 95];
 const BLOCKED = 'Ya no tienes acceso a este repertorio. Habla con tu entrenador.';
+const VIEWER_ONLY = 'Tienes este repertorio para entrenarlo: no puedes cambiarlo. Habla con tu entrenador.';
 const NEEDS_ACCOUNT = 'Traynsko se usa con tu cuenta de Lichess: entra con Lichess.';
 
 function toPublic(w: WorldDoc): PublicWorld {
@@ -317,6 +320,14 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
   }
 
   async function memberOf(kv: KV, worldId: string, id: string) { return kv.hget<Member>(K.members(worldId), id); }
+
+  /**
+   * What the people a repertoire is shared with may do, unless the master set it for someone: a repertoire made by
+   * an account belongs to everyone who has it (they edit and depurate it); one the master made in the Sala is
+   * trained and depurated, not changed, unless the master says otherwise.
+   */
+  const defaultRole = (w: WorldDoc): Role => w.memberRole ?? (w.owner ? 'collab' : 'viewer');
+  const roleOf = (w: WorldDoc, m: Member | null | undefined): Role => m?.role ?? defaultRole(w);
 
   /** Record (or refresh) who is using a repertoire. A block, once set, is kept. */
   async function touchMember(kv: KV, worldId: string, id: string, kind: Member['kind'], name: string) {
@@ -419,7 +430,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const all = Object.values(await kv.hgetall<Member>(K.members(w.id)));
     const members = all
       .filter((m) => m.kind === 'account' && !m.blocked && m.id !== accountKey(w.owner ?? ''))
-      .map((m) => ({ id: m.id.slice(ACCOUNT_PREFIX.length), name: m.name, last: m.last, entered: m.entered !== false, ...(m.invitedBy ? { invitedBy: m.invitedBy } : {}) }))
+      .map((m) => ({ id: m.id.slice(ACCOUNT_PREFIX.length), name: m.name, last: m.last, entered: m.entered !== false, ...(m.invitedBy ? { invitedBy: m.invitedBy } : {}), role: roleOf(w, m) }))
       .sort((x, y) => y.last.localeCompare(x.last));
     const ids = await kv.smembers(K.worldInvites(w.id));
     const invs = await Promise.all(ids.map((id) => kv.hget<Invite>(K.invites(id), w.id)));
@@ -427,7 +438,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     return { members, pending };
   }
 
-  type WorldAuth = { role: 'world'; world: WorldDoc; session: Extract<Session, { k: 'w' }>; member: string | null; account: string | null };
+  /** `access`: the master (from the Sala), the account that created it, or what someone it is shared with may do */
+  type WorldAuth = { role: 'world'; world: WorldDoc; session: Extract<Session, { k: 'w' }>; member: string | null; account: string | null; access: 'master' | 'owner' | Role };
   async function auth(kv: KV, req: Req): Promise<{ role: 'admin' } | WorldAuth> {
     if (!keys) fail(503, 'not_configured', 'Falta configurar la clave maestra en el servidor.');
     const raw = (req.auth ?? '').replace(/^Bearer\s+/i, '');
@@ -441,7 +453,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const w = await kv.get<WorldDoc>(K.world(ws.w));
     if (!w || !w.active) fail(401, 'world_closed', 'Este repertorio ya no está disponible.');
     if (w!.pwv !== ws.v) fail(401, 'password_changed', 'La clave de este repertorio cambió. Escribe la nueva para seguir.');
-    if (ws.adm) return { role: 'world', world: w!, session: ws, member: null, account: null };
+    if (ws.adm) return { role: 'world', world: w!, session: ws, member: null, account: null, access: 'master' };
     if (w!.deletedAt) fail(401, 'world_closed', 'Este repertorio ya no está disponible.');
     // only approved Lichess accounts: the owner, or someone it is shared with
     const account = accountIdOf(req);
@@ -449,13 +461,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const u = await kv.get<UserDoc>(K.user(account!));
     if (u && statusOf(u) !== 'approved') refuseStatus(statusOf(u));
     const member = accountKey(account!);
+    let access: WorldAuth['access'] = 'owner';
     if (w!.owner !== account) {
       // entering with a key already made the account a member; someone who left (or was never in) is not
       const m = await memberOf(kv, w!.id, member);
       if (!m) fail(403, 'not_member', 'Este repertorio no está compartido contigo.');
       if (m!.blocked) fail(403, 'access_blocked', BLOCKED);
+      access = roleOf(w!, m);
     }
-    return { role: 'world', world: w!, session: ws, member, account };
+    return { role: 'world', world: w!, session: ws, member, account, access };
   }
 
   async function requireAdmin(kv: KV, req: Req) {
@@ -485,6 +499,17 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     return w!;
   }
 
+  /** A repertoire whose lines and chapters the account may change: its own, or one it collaborates in. */
+  async function editWorld(kv: KV, u: UserDoc, id: string): Promise<WorldDoc> {
+    const w = await kv.get<WorldDoc>(K.world(id));
+    if (!w || w.deletedAt) fail(404, 'world_not_found', 'Ese repertorio ya no existe.');
+    if (w!.owner === u.id) return w!;
+    const m = await memberOf(kv, w!.id, accountKey(u.id));
+    if (!w!.active || !m || m.blocked) fail(404, 'world_not_found', 'Ese repertorio ya no existe.');
+    if (roleOf(w!, m) !== 'collab') fail(403, 'viewer_only', VIEWER_ONLY);
+    return w!;
+  }
+
   async function ownedWorlds(kv: KV, userId: string): Promise<WorldDoc[]> {
     const ids = await kv.smembers(K.owned(userId));
     const docs = await kv.mget<WorldDoc>(ids.map(K.world));
@@ -502,17 +527,15 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     on: w.order?.on ?? DEFAULT_ORDER.on, off: [...(w.order?.off ?? [])], checked: { ...(w.order?.checked ?? {}) },
   });
 
-  /** «Variantes no consideradas» settings, as everyone with access reads them (`canEdit`: the owner or the master). */
-  const coverageOf = (w: WorldDoc, canEdit = false): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0, canEdit });
+  /** «Variantes no consideradas» settings, as everyone with access reads them (`canEdit`: they may change them). */
+  const coverageOf = (w: WorldDoc, canEdit = false): CoverageSettings => ({ doors: { ...(w.cov?.doors ?? {}) }, ignored: [...(w.cov?.ignored ?? [])], ver: w.ver ?? 0, canEdit, canDepurate: true });
 
   /**
-   * Who may change «Variantes no consideradas» and «Orden indistinto» and depurate: the account that owns the
-   * repertoire, or the master from the Sala. The master is the master key, never a Lichess account.
+   * Who may change «Variantes no consideradas» and «Orden indistinto»: the master from the Sala, the account that
+   * created the repertoire, and its collaborators. The master is the master key, never a Lichess account.
+   * Depurating is for everyone with access (`auth` already turned away anyone restricted).
    */
-  async function canManage(_kv: KV, wa: WorldAuth, w: WorldDoc): Promise<boolean> {
-    if (wa.session.adm) return true;
-    return !!wa.account && w.owner === wa.account;
-  }
+  const canManage = (wa: WorldAuth): boolean => wa.access !== 'viewer';
 
   /** Brechas and grietas of the last «Depuración», without the ignored ones (for «Mis repertorios»). */
   async function recount(kv: KV, w: WorldDoc) {
@@ -880,10 +903,11 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         try { return new Chess(str(f, 100, 'la posición')).fen().split(' ').slice(0, 4).join(' '); }
         catch { return fail(400, 'invalid', 'Posición no válida.'); }
       });
-      const dbs: ExplorerDb[] = ['masters', 'lichess'];
+      // `dbs: "masters"`: only the masters' games (what is theory, for the player's own moves): half the requests
+      const dbs: ExplorerDb[] = req.body?.dbs === 'masters' ? ['masters'] : ['masters', 'lichess'];
       const hits = await kv.mget<ExplorerData>(poss.flatMap((p) => dbs.map((db) => K.explorer(db, p))));
-      const found = poss.map((_, i) => ({ masters: hits[2 * i], lichess: hits[2 * i + 1] }));
-      const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && f.lichess ? f : null));
+      const found = poss.map((_, i) => ({ masters: hits[dbs.length * i], lichess: dbs.length > 1 ? hits[2 * i + 1] : null }));
+      const out: ({ masters: ExplorerData | null; lichess: ExplorerData | null } | null)[] = found.map((f) => (f.masters && (f.lichess || dbs.length === 1) ? f : null));
       const t = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
       const tokenOk = !!t && t.length <= 200 && /^[\w.-]+$/.test(t) && !!lichess.explore;
       if (out.every(Boolean)) return { status: 200, body: { answers: out, busy: false } };
@@ -1175,7 +1199,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
       const wa = s as WorldAuth;
       const w = await loadWorld(kv, wa.world.id);
-      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden cambiar esto.');
+      if (!canManage(wa)) fail(403, 'viewer_only', VIEWER_ONLY);
       await limit(kv, 'coverage', req.ip, 300, 600);
       const p = req.body ?? {};
       const cov = { ...(w.cov ?? {}) };
@@ -1205,14 +1229,13 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { coverage: coverageOf(w, true) } };
     }
 
-    /* «Depuración del repertorio»: its last result, for everyone with access; saved by the owner or the master */
+    /* «Depuración del repertorio»: its last result, and a new one, for everyone with access (only when something changed) */
     if (a === 'depuration' && !b && (M === 'GET' || M === 'POST')) {
       const s = await auth(kv, req);
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
       const wa = s as WorldAuth;
       const w = await loadWorld(kv, wa.world.id);
       if (M === 'GET') return { status: 200, body: { depuration: (await kv.get(K.dep(w.id))) ?? null } };
-      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden depurarlo.');
       await limit(kv, 'depuration', req.ip, 60, 600);
       const d = req.body?.depuration;
       if (!d || typeof d !== 'object') fail(400, 'invalid', 'Depuración vacía.');
@@ -1233,7 +1256,10 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           if (!fps.has(fp) || !v || typeof v !== 'object') fail(400, 'invalid', 'Datos de líneas no válidos.');
           const p = v.p === null ? null : Number(v.p), e = v.e === null ? null : Number(v.e);
           if ((p !== null && !(p >= 0 && p <= 1)) || (e !== null && !(Number.isInteger(e) && Math.abs(e) <= STAT_MAX_CP))) fail(400, 'invalid', 'Datos de líneas no válidos.');
-          stats[fp] = { p, e };
+          const t = v.t === undefined ? undefined : String(v.t);
+          const g = v.g === undefined || v.g === null ? v.g : Number(v.g);
+          if ((t !== undefined && !THEORY_MARK.test(t)) || (g !== undefined && g !== null && !(Number.isInteger(g) && g >= 0 && g <= 1e9))) fail(400, 'invalid', 'Datos de líneas no válidos.');
+          stats[fp] = { p, e, ...(t !== undefined ? { t } : {}), ...(g !== undefined ? { g } : {}) };
         }
       }
       const doc = {
@@ -1258,15 +1284,16 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { depuration: doc } };
     }
 
-    /* «Orden indistinto» of the open repertoire: accept or not, switch one off or on, Stockfish's checks (owner or master) */
+    /* «Orden indistinto» of the open repertoire: accept or not, switch one off or on (owner, collaborators, master);
+       Stockfish's checks come from a depuración, so anyone with access sends them */
     if (a === 'order' && !b && M === 'POST') {
       const s = await auth(kv, req);
       if (s.role !== 'world') fail(400, 'invalid', 'Entra a un repertorio.');
       const wa = s as WorldAuth;
       const w = await loadWorld(kv, wa.world.id);
-      if (!(await canManage(kv, wa, w))) fail(403, 'not_owner', 'Solo su dueño o el maestro pueden cambiar esto.');
-      await limit(kv, 'order', req.ip, 300, 600);
       const p = req.body ?? {};
+      if (!canManage(wa) && (p.on !== undefined || p.off !== undefined || p.restore !== undefined)) fail(403, 'viewer_only', VIEWER_ONLY);
+      await limit(kv, 'order', req.ip, 300, 600);
       const o = orderOf(w);
       if (p.on !== undefined) o.on = p.on === true;
       for (const field of ['off', 'restore'] as const) {
@@ -1311,16 +1338,17 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
       const docs = await kv.mget<{ lines: Line[] }>(w.reps.map((r) => K.rep(r.id)));
       const reps = w.reps.map((r, i) => ({ ...r, lines: docs[i]?.lines ?? [] }));
-      const own: OwnEdit | undefined = !wa.session.adm && wa.account && w.owner === wa.account
-        ? { ver: w.ver ?? 0, color: w.color ?? w.reps[0]?.color ?? 'w', limit: lineLimit(w), copyable: !!w.copyable }
+      // its owner and its collaborators edit it here; the master does it from the Sala
+      const own: OwnEdit | undefined = wa.access === 'owner' || wa.access === 'collab'
+        ? { creator: wa.access === 'owner', ver: w.ver ?? 0, color: w.color ?? w.reps[0]?.color ?? 'w', limit: lineLimit(w), copyable: !!w.copyable }
         : undefined;
       let share: ShareInfo | undefined;
-      if (!own && !wa.session.adm) {
+      if (wa.access === 'collab' || wa.access === 'viewer') {
         const ownerName = w.owner ? (await kv.get<UserDoc>(K.user(w.owner)))?.name ?? w.owner : 'tu entrenador';
-        share = { ownerName, copyable: !!w.copyable };
+        share = { ownerName, copyable: !!w.copyable, role: wa.access };
       }
-      // «Variantes no consideradas» and «Orden indistinto»: everyone sees them; the owner and the master change them
-      const coverage = coverageOf(w, await canManage(kv, wa, w));
+      // «Variantes no consideradas» and «Orden indistinto»: everyone sees them; whoever edits it changes them
+      const coverage = coverageOf(w, canManage(wa));
       return { status: 200, body: { world: toPublic(w), reps, ...(own ? { own } : {}), ...(share ? { share } : {}), coverage, order: orderOf(w) } };
     }
 
@@ -1428,7 +1456,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const shared: SharedWorld[] = live
           .map((w, i) => ({ w, m: ms[i] }))
           .filter((x) => x.m && !x.m.blocked)
-          .map(({ w, m }) => ({ ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w', ownerName: ownerName(w.owner), isNew: m!.entered === false, copyable: !!w.copyable }))
+          .map(({ w, m }) => ({ ...toPublic(w), color: w.color ?? w.reps[0]?.color ?? 'w', ownerName: ownerName(w.owner), isNew: m!.entered === false, copyable: !!w.copyable, role: roleOf(w, m) }))
           .sort((x, y) => Number(y.isNew) - Number(x.isNew) || x.name.localeCompare(y.name));
         const until = await keysUntil(kv);
         return { status: 200, body: { worlds, shared, limit: repLimitOf(u), keysUntil: until > new Date().toISOString() ? until : null } };
@@ -1473,7 +1501,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         if (src.owner !== u.id) {
           const m = await memberOf(kv, src.id, accountKey(u.id));
           if (!m || m.blocked) fail(403, 'not_member', 'Este repertorio no está compartido contigo.');
-          if (!src.copyable) fail(403, 'not_copyable', 'El dueño de este repertorio no permite copiarlo.');
+          if (!src.copyable && roleOf(src, m) !== 'collab') fail(403, 'not_copyable', 'El dueño de este repertorio no permite copiarlo.');
         }
         const n = await roomFor();
         const pick = req.body?.pick;
@@ -1538,7 +1566,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         // every chapter as it should be, in order: chapters added ('new…'), renamed, recoloured, moved or
         // deleted, and lines added, edited, moved between chapters or deleted, all at once
         await limit(kv, 'mine-save', req.ip, 600, 3600);
-        const w = await ownWorld(kv, u, b);
+        const w = await editWorld(kv, u, b);
         if (typeof req.body?.ver !== 'number') fail(400, 'invalid', 'Falta la versión del repertorio.');
         if (req.body.ver !== (w.ver ?? 0)) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
         const raw = req.body?.reps;
@@ -1559,7 +1587,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (b && c === 'reps' && d && !parts[4] && M === 'PUT') {
         // the whole chapter as it should be: lines added, renamed, trimmed or deleted
         await limit(kv, 'mine-save', req.ip, 600, 3600);
-        const w = await ownWorld(kv, u, b);
+        const w = await editWorld(kv, u, b);
         if (typeof req.body?.ver !== 'number') fail(400, 'invalid', 'Falta la versión del repertorio.');
         if (req.body.ver !== (w.ver ?? 0)) fail(409, 'stale', 'El repertorio cambió en otro dispositivo; se ha actualizado.');
         const lines = cleanLines(req.body?.lines);
@@ -1620,6 +1648,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           gameCount: counts[i],
           players: Object.entries(stats[i]?.players ?? {}).map(([key, p]) => ({ ...p, key })).sort((x, y) => y.last.localeCompare(x.last)),
           members: Object.values(members[i]).sort((x, y) => y.last.localeCompare(x.last)),
+          memberRole: defaultRole(w),
         }));
         const until = await keysUntil(kv);
         return { status: 200, body: { worlds, keysUntil: until, keysActive: until > new Date().toISOString() } };
@@ -1663,6 +1692,13 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         if (typeof p.copyable === 'boolean' && p.copyable !== !!w.copyable) {
           w.copyable = p.copyable;
           await logEvents(kv, w.id, MASTER, [w.copyable ? 'Permitió copiarlo' : 'Dejó de permitir copiarlo']);
+        }
+        if (p.memberRole !== undefined) {
+          if (p.memberRole !== 'collab' && p.memberRole !== 'viewer') fail(400, 'invalid', 'Papel no válido.');
+          if (p.memberRole !== defaultRole(w)) {
+            w.memberRole = p.memberRole;
+            await logEvents(kv, w.id, MASTER, [p.memberRole === 'collab' ? 'Quien lo tiene ya puede cambiarlo (colaborador)' : 'Quien lo tiene solo lo entrena (visualizador)']);
+          }
         }
         if (p.password !== undefined) {
           const pw = str(p.password, 100, 'la clave');
@@ -1807,22 +1843,39 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         return { status: 200, body: { status: statusOf(next), limit: repLimitOf(next) } };
       }
 
+      /* what one person may do in one repertoire: Colaborador, Visualizador or Restringir (`blocked`: the older form) */
       if (b === 'worlds' && c && d === 'access' && M === 'POST') {
         const w = await loadWorld(kv, c);
         const id = str(req.body?.member, 80, 'la persona');
-        if (typeof req.body?.blocked !== 'boolean') fail(400, 'invalid', 'Falta indicar si se bloquea.');
+        const raw = req.body?.access ?? (req.body?.blocked === true ? 'restricted' : req.body?.blocked === false ? 'allowed' : undefined);
+        if (!['collab', 'viewer', 'restricted', 'allowed'].includes(raw)) fail(400, 'invalid', 'Falta indicar el acceso.');
         const kind: Member['kind'] = id.startsWith(ACCOUNT_PREFIX) ? 'account' : 'guest';
+        if (kind === 'account' && id.slice(ACCOUNT_PREFIX.length) === w.owner) fail(400, 'invalid', 'Es quien lo creó: para quitárselo, cambia de dueño.');
         const now = new Date().toISOString();
         const prev = await memberOf(kv, w.id, id);
         const st = (await kv.get<WorldStats>(K.stats(w.id)))?.players[id];
         const name = prev?.name ?? st?.name ?? str(req.body?.name, 40, 'el nombre', false) ?? id;
-        const m: Member = { id, kind, name: name || id, first: prev?.first ?? st?.last ?? now, last: prev?.last ?? st?.last ?? now };
-        if (req.body.blocked) { m.blocked = true; m.blockedAt = now; }
+        // what it had (invitation, first entry…) is kept
+        const m: Member = { ...(prev ?? {}), id, kind, name: name || id, first: prev?.first ?? st?.last ?? now, last: prev?.last ?? st?.last ?? now } as Member;
+        const was = prev?.blocked ? 'restricted' : roleOf(w, prev);
+        if (raw === 'restricted') { m.blocked = true; m.blockedAt = prev?.blocked ? prev.blockedAt ?? now : now; }
+        else {
+          delete m.blocked;
+          delete m.blockedAt;
+          if (raw === 'collab' || raw === 'viewer') m.role = raw;
+        }
         await kv.hset(K.members(w.id), id, m);
+        const now_ = m.blocked ? 'restricted' : roleOf(w, m);
         if (kind === 'account') {
           const uid = id.slice(ACCOUNT_PREFIX.length);
-          if (req.body.blocked) await kv.srem(K.shared(uid), w.id); else if (w.owner !== uid) await kv.sadd(K.shared(uid), w.id);
-          await logEvents(kv, w.id, MASTER, [req.body.blocked ? `Quitó a ${m.name}` : `Devolvió el acceso a ${m.name}`]);
+          if (m.blocked) await kv.srem(K.shared(uid), w.id); else await kv.sadd(K.shared(uid), w.id);
+        }
+        if (was !== now_) {
+          await logEvents(kv, w.id, MASTER, [
+            now_ === 'restricted' ? `Quitó a ${m.name}`
+              : now_ === 'collab' ? `${was === 'restricted' ? 'Devolvió el acceso a' : 'Hizo colaborador a'} ${m.name}${was === 'restricted' ? ' (colaborador)' : ''}`
+              : `${was === 'restricted' ? 'Devolvió el acceso a' : 'Dejó solo para entrenar a'} ${m.name}${was === 'restricted' ? ' (visualizador)' : ''}`,
+          ]);
         }
         return { status: 200, body: { member: m } };
       }

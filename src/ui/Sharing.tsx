@@ -4,7 +4,7 @@
  * copy lines to a repertoire of their own, export them, or leave.
  */
 import { useEffect, useState } from 'preact/hooks';
-import type { MemberList, Repertoire, ShareInfo, SharedWorld } from '../../shared/types';
+import type { MemberList, Repertoire, Role, ShareInfo, SharedWorld } from '../../shared/types';
 import { OWN, lineTitleOf } from '../../shared/repertoire';
 import { ApiError, type InviteResult } from '../lib/api';
 import { lichessProfile } from '../lib/lichess';
@@ -13,6 +13,12 @@ import { Check, Icon, Toggle } from './parts';
 import { downloadPgn, useEscape, type Toast } from './OwnEditor';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** What someone a repertoire is shared with may do (the master sets it per person in the Sala). */
+export const ROLE_LABEL: Record<Role, string> = { collab: 'Colaborador', viewer: 'Visualizador' };
+export const ROLE_HINT: Record<Role, string> = {
+  collab: 'Puedes añadir y cambiar líneas y capítulos, ajustar el análisis y depurarlo, como su dueño.',
+  viewer: 'Lo entrenas y puedes depurarlo, pero no cambias sus líneas.',
+};
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
 
 /** «hoy», «ayer», «hace 5 días», or the date. */
@@ -50,7 +56,7 @@ export function SharedRepertoires({ worlds, currentId, onOpen }: { worlds: Share
                 <Emblem emblem={w.emblem} hue={w.hue} size={64} />
                 <span class="wc-text">
                   <span class="wc-name">{w.name}{w.isNew && <span class="new-badge">Nuevo</span>}</span>
-                  <span class="wc-sub">De {w.ownerName}</span>
+                  <span class="wc-sub">De {w.ownerName}{w.role === 'viewer' ? ' · solo para entrenar' : ''}</span>
                   <span class="wc-meta">{plural(w.lineCount, 'línea', 'líneas')} · {plural(w.repCount, 'capítulo', 'capítulos')}</span>
                   <span class="wc-enter">{w.id === currentId ? 'Continuar' : 'Entrar'}</span>
                 </span>
@@ -127,7 +133,7 @@ export function ShareSheet({ name, ops, master, copyable, onCopyable, onClose, t
             <p class="help small">
               {master
                 ? 'Tu invitación también aprueba su cuenta. Si aún no ha entrado nunca a Traynsko, lo verá al entrar.'
-                : 'Lo verá en «Compartidos conmigo», sin aceptar nada. Si aún no tiene acceso a Traynsko, el maestro aprueba antes su cuenta.'}
+                : 'Lo verá en «Compartidos conmigo», sin aceptar nada, y podrá editarlo y depurarlo contigo (colaborador). Si aún no tiene acceso a Traynsko, el maestro aprueba antes su cuenta.'}
             </p>
           </form>
           {said && <p class="notice good share-said" role="status">{said}</p>}
@@ -145,7 +151,7 @@ export function ShareSheet({ name, ops, master, copyable, onCopyable, onClose, t
                 <li class="member">
                   <span class="mb-id">
                     <a class="mb-name" href={lichessProfile(m.id)} target="_blank" rel="noopener noreferrer">{m.name}</a>
-                    <span class="mb-meta">{m.entered ? `Activo ${ago(m.last)}` : 'Aún no lo ha abierto'}{master && m.invitedBy ? ` · invitado por ${m.invitedBy}` : ''}</span>
+                    <span class="mb-meta"><span class={`role-tag ${m.role}`} title={ROLE_HINT[m.role]}>{ROLE_LABEL[m.role]}</span> · {m.entered ? `Activo ${ago(m.last)}` : 'Aún no lo ha abierto'}{master && m.invitedBy ? ` · invitado por ${m.invitedBy}` : ''}</span>
                   </span>
                   {removing === m.id ? (
                     <span class="confirm inline wrap-confirm">
@@ -197,13 +203,15 @@ export function MemberTools({ share, worldName, reps, room, onCopy, onLeave }: {
   const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const total = reps.reduce((n, r) => n + r.lines.length, 0);
+  // a collaborator has it as its own: copying it is always allowed
+  const copy = (share.copyable || share.role === 'collab') && total > 0;
   return (
     <>
       <div class="own-bar member-bar">
-        <span class="own-count">De <b>{share.ownerName}</b></span>
+        <span class="own-count">De <b>{share.ownerName}</b> · <span class={`role-tag ${share.role}`} title={ROLE_HINT[share.role]}>{ROLE_LABEL[share.role]}</span></span>
         <span class="own-actions">
-          {share.copyable && total > 0 && <button type="button" class="btn ghost small" onClick={() => setCopying(true)}><Icon name="copy" size={16} />Copiar a mis repertorios</button>}
-          {share.copyable && total > 0 && <button type="button" class="btn ghost small" onClick={() => downloadPgn(worldName, reps)}><Icon name="download" size={16} />Exportar PGN</button>}
+          {copy && <button type="button" class="btn ghost small" onClick={() => setCopying(true)}><Icon name="copy" size={16} />Copiar a mis repertorios</button>}
+          {copy && <button type="button" class="btn ghost small" onClick={() => downloadPgn(worldName, reps)}><Icon name="download" size={16} />Exportar PGN</button>}
           {!leaving && <button type="button" class="btn ghost small" onClick={() => setLeaving(true)}><Icon name="logout" size={16} />Salir</button>}
         </span>
       </div>

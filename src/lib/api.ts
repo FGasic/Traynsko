@@ -1,4 +1,4 @@
-import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, ShareInfo, SharedWorld } from '../../shared/types';
+import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, Role, ShareInfo, SharedWorld } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
 import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
@@ -58,7 +58,9 @@ export type CoveragePatch =
   | { restore: string };
 
 export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date'>;
-export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean };
+export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean; memberRole?: Role };
+/** What one person may do in one repertoire, as the master sets it. */
+export type Access = Role | 'restricted';
 
 const q = (o: Record<string, string | undefined>) => {
   const p = new URLSearchParams();
@@ -95,8 +97,9 @@ export const api = {
   /** What masters and Lichess players play in a position (with the player's Lichess token; cached by the server). */
   explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
   /** Many positions at once (null: not asked yet, ask again; `busy`: Lichess asked to wait). */
-  explorerBatch: (fens: string[], token: string | null) =>
-    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}) }),
+  /** `masters`: only the masters' base (the player's own moves against theory). */
+  explorerBatch: (fens: string[], token: string | null, masters = false) =>
+    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}), ...(masters ? { dbs: 'masters' } : {}) }),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
@@ -153,9 +156,9 @@ export const api = {
     updateWorld: (t: string, id: string, patch: Partial<WorldInput>) => call('PATCH', 'admin/worlds/' + id, patch, t),
     deleteWorld: (t: string, id: string) => call('DELETE', 'admin/worlds/' + id, undefined, t),
     moveWorld: (t: string, id: string, dir: 'up' | 'down') => call('POST', `admin/worlds/${id}/order`, { dir }, t),
-    /** Block or restore one person's access to one repertoire (the key stays the same for everyone else). */
-    setAccess: (t: string, world: string, member: string, blocked: boolean, name?: string) =>
-      call<{ member: Member }>('POST', `admin/worlds/${world}/access`, { member, blocked, name }, t).then((r) => r.member),
+    /** What one person may do in one repertoire: Colaborador, Visualizador or Restringir (nobody else changes). */
+    setAccess: (t: string, world: string, member: string, access: Access, name?: string) =>
+      call<{ member: Member }>('POST', `admin/worlds/${world}/access`, { member, access, name }, t).then((r) => r.member),
     addRep: (t: string, world: string, rep: { name: string; color: 'w' | 'b'; lines: Line[] }) => call<{ rep: RepMeta }>('POST', `admin/worlds/${world}/reps`, rep, t).then((r) => r.rep),
     updateRep: (t: string, world: string, rep: string, patch: { name?: string; color?: 'w' | 'b' }) => call('PATCH', `admin/worlds/${world}/reps/${rep}`, patch, t),
     deleteRep: (t: string, world: string, rep: string) => call('DELETE', `admin/worlds/${world}/reps/${rep}`, undefined, t),

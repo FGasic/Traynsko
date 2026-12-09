@@ -186,7 +186,7 @@ export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, o
         <span class="own-count" title="Líneas de este repertorio"><b>{total}</b>/{own.limit} líneas</span>
         <span class="own-actions">
           <button type="button" class="btn primary small" onClick={() => setAdding(total ? 'board' : 'pgn')}><Icon name="plus" size={16} />Añadir líneas</button>
-          <button type="button" class="btn ghost small" onClick={onShare}><Icon name="people" size={16} />Compartir</button>
+          {own.creator && <button type="button" class="btn ghost small" onClick={onShare}><Icon name="people" size={16} />Compartir</button>}
           <button type="button" class="btn ghost small" onClick={() => setMenu(true)}><Icon name="edit" size={16} />Repertorio</button>
         </span>
       </div>
@@ -239,10 +239,12 @@ function RepertoireSheet({ name, reps, own, onClose, onRename, onDelete, onSaveA
         <div class="gate-body">
           <span class="eyebrow">Repertorio</span>
           <h2 class="lm-sheet-title">{name}</h2>
-          <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (v.trim() && v.trim() !== name) onRename(v.trim()); }}>
-            <input class="input small" value={v} maxLength={OWN.name} aria-label="Nombre del repertorio" onInput={(e) => setV((e.target as HTMLInputElement).value)} />
-            <button type="submit" class="btn primary small" disabled={!v.trim() || v.trim() === name}>Renombrar</button>
-          </form>
+          {own.creator ? (
+            <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (v.trim() && v.trim() !== name) onRename(v.trim()); }}>
+              <input class="input small" value={v} maxLength={OWN.name} aria-label="Nombre del repertorio" onInput={(e) => setV((e.target as HTMLInputElement).value)} />
+              <button type="submit" class="btn primary small" disabled={!v.trim() || v.trim() === name}>Renombrar</button>
+            </form>
+          ) : <p class="help">Colaboras en este repertorio: cambias sus capítulos y sus líneas; su nombre, a quién se comparte y borrarlo quedan para quien lo creó.</p>}
 
           <span class="field-label">Capítulos</span>
           {reps.length === 0 && <p class="help">Aún no hay capítulos: el primero se crea al añadir líneas.</p>}
@@ -304,7 +306,7 @@ function RepertoireSheet({ name, reps, own, onClose, onRename, onDelete, onSaveA
             <span class="hint-text">Una partida por línea: se puede volver a importar tal cual.</span>
           </div>
 
-          {confirm ? (
+          {!own.creator ? null : confirm ? (
             <div class="confirm">
               <span>¿Borrar «{name}»? Tu entrenador puede recuperarlo durante {OWN.keepDeletedDays} días.</span>
               <button type="button" class="btn danger small" disabled={busy} onClick={async () => { setBusy(true); await onDelete(); setBusy(false); }}>Borrar</button>

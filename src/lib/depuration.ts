@@ -5,12 +5,12 @@
  * device, only for candidates never checked), side by side, then keeps the result in the repertoire for everyone
  * with access. One at a time.
  */
-import { analyseCoverage, doorFrom, lineChances, lineFp, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { analyseCoverage, doorFrom, lineChances, lineFp, lineTheory, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { ORDER, orderCandidates, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
 import { api, ApiError } from './api';
-import { covLinesOf, fetchAnswers, loadElsewhere } from './coverage';
+import { covLinesOf, fetchAnswers, fetchMasters, loadElsewhere } from './coverage';
 import { Engine } from './engine';
 
 export interface DepJob {
@@ -23,6 +23,8 @@ export interface DepJob {
   ord: { done: number; total: number; finished: boolean };
   /** the score of each line's last position (Stockfish), for «Más fuerte» */
   ev: { done: number; total: number };
+  /** the player's own moves against the masters' games (theory, curated choices, novelties) */
+  th: { done: number; total: number };
   error?: string;
   /** `lichess_token`: the device must connect with Lichess again */
   code?: string;
@@ -31,7 +33,7 @@ export interface DepJob {
 
 let job: DepJob | null = null;
 const listeners = new Set<(j: DepJob | null) => void>();
-const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord }, ev: { ...x.ev } });
+const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord }, ev: { ...x.ev }, th: { ...x.th } });
 const emit = () => { const j = job ? copy(job) : null; listeners.forEach((f) => f(j)); };
 
 export const depJob = {
@@ -44,8 +46,8 @@ export const depJob = {
 
 /** The share of the work done (0..1). */
 export function depProgress(j: DepJob): number {
-  const total = j.cov.total + j.ord.total + j.ev.total;
-  return total ? Math.min(1, (j.cov.done + j.ord.done + j.ev.done) / total) : 0;
+  const total = j.cov.total + j.ord.total + j.ev.total + j.th.total;
+  return total ? Math.min(1, (j.cov.done + j.ord.done + j.ev.done + j.th.done) / total) : 0;
 }
 
 /** Stockfish's verdict on one candidate: both moves from the position, at the deepest depth both reached. */
@@ -86,7 +88,7 @@ export function startDepuration(inp: DepInput): boolean {
   if (depJob.running()) return false;
   job = {
     worldId: inp.worldId, worldName: inp.worldName, state: 'run',
-    cov: { done: 0, total: 0, waiting: false, finished: false }, ord: { done: 0, total: 0, finished: false }, ev: { done: 0, total: 0 },
+    cov: { done: 0, total: 0, waiting: false, finished: false }, ord: { done: 0, total: 0, finished: false }, ev: { done: 0, total: 0 }, th: { done: 0, total: 0 },
   };
   emit();
   run(inp).catch((e) => {
@@ -119,9 +121,13 @@ async function run(inp: DepInput) {
     x.lines.push(i);
     toScore.set(k, x);
   }
+  // the player's own moves: one position each (masters' base only), for theory and novelties in the Atlas
+  const own = new Map<string, { key: string; fen: string }>();
+  for (const l of lines) for (const st of traceLine(l.line)?.steps ?? []) if (st.turn === l.color && !own.has(st.key)) own.set(st.key, { key: st.key, fen: st.fen });
   j.cov.total = plan.nodes.length;
   j.ord.total = cands.length;
   j.ev.total = toScore.size;
+  j.th.total = own.size;
   emit();
   const signal = new AbortController().signal;
 
@@ -133,9 +139,12 @@ async function run(inp: DepInput) {
     const answers = plan.nodes.length
       ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal)
       : new Map();
+    const masters = own.size
+      ? await fetchMasters([...own.values()], inp.lichessToken, (p) => { j.th.done = p.done; j.th.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal)
+      : new Map();
     j.cov.finished = true;
     emit();
-    return { res: analyseCoverage(plan, answers, elsewhere.map), answers };
+    return { res: analyseCoverage(plan, answers, elsewhere.map), answers, masters };
   })();
 
   // «Orden indistinto»: Stockfish on this device, a few checks at a time kept in the repertoire
@@ -181,7 +190,7 @@ async function run(inp: DepInput) {
   const cov = covDone.value.res;
   const chances = lineChances(plan, lines, covDone.value.answers);
   const stats: Record<string, LineStat> = {};
-  for (const [i, fp] of fps.entries()) stats[fp] = { p: chances[i], e: scores.get(i) ?? null };
+  for (const [i, fp] of fps.entries()) stats[fp] = { p: chances[i], e: scores.get(i) ?? null, ...lineTheory(lines[i].color, lines[i].line, covDone.value.masters) };
   j.state = 'saving';
   emit();
   const doorKeys: Partial<Record<'w' | 'b', string>> = {};
