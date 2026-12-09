@@ -3,7 +3,7 @@ import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWo
 import type { Depuration, Gap } from '../../shared/coverage';
 import { GameList, fmtPts, scoreLine } from './GameList';
 import { GameViewer } from './GameViewer';
-import { Icon } from './parts';
+import { Icon, useAfterPaint } from './parts';
 import { LineManager } from './LineManager';
 import type { Picks } from '../lib/picks';
 import { api, type CoveragePatch, type OrderPatch } from '../lib/api';
@@ -105,6 +105,8 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   /** the last «Depuración» (undefined: loading), the one running (if it is this repertoire's), and starting one */
   dep: Depuration | null | undefined; job: DepJob | null; onDepurate(): void;
 }) {
+  // the panels below the lines (depuración, variantes, orden) come one frame later: the top shows at once
+  const painted = useAfterPaint();
   const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
   const [answer, setAnswer] = useState<Gap | null>(null);
   const answerRep = answer ? reps.find((r) => answer.repIds.includes(r.id) && r.color === answer.color) ?? reps.find((r) => r.color === answer.color) : undefined;
@@ -154,7 +156,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
             onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} />
         )}
       </section>
-      {coverage && loaded && hasLines && (
+      {coverage && loaded && hasLines && painted && (
         <>
           <DepurationBar reps={reps} settings={coverage} dep={dep} job={job} onDepurate={onDepurate} />
           <GapsPanel reps={reps} settings={coverage} dep={dep} onSettings={onCoverage}

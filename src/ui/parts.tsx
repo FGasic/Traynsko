@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import type { Bot } from '../lib/bots';
 
 export type IconName = 'train' | 'book' | 'bot' | 'archive' | 'sliders' | 'upload' | 'drive' | 'download' | 'copy' | 'trash' | 'next' | 'flag' | 'skip' | 'eye' | 'check' | 'x' | 'refresh' | 'chevron' | 'edit' | 'medal' | 'login' | 'logout' | 'external' | 'library' | 'clock' | 'play' | 'lock' | 'back' | 'search' | 'plus' | 'netero' | 'pause' | 'people';
@@ -147,4 +148,18 @@ export function Dots({ size = 20 }: { size?: number }) {
       <circle cx="5.5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="18.5" cy="12" r="1.8" />
     </svg>
   );
+}
+
+/**
+ * False on the first render, true once the browser has painted it: what is further down a screen can wait one
+ * frame, so the top shows at once.
+ */
+export function useAfterPaint(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let b = 0;
+    const a = requestAnimationFrame(() => { b = requestAnimationFrame(() => setReady(true)); });
+    return () => { cancelAnimationFrame(a); cancelAnimationFrame(b); };
+  }, []);
+  return ready;
 }

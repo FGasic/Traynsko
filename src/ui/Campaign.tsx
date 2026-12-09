@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
-import { Chess, SQUARES, type Square } from 'chess.js';
-import { Board } from './Board';
+import type { Square } from 'chess.js';
+import { Board, cgColor, destsOf } from './Board';
 import { Icon, Segmented } from './parts';
 import { PlayerStrip, buildRows } from './TrainScreen';
 import { BOTS } from '../lib/bots';
@@ -18,18 +18,9 @@ import type { Line, RepMeta } from '../../shared/types';
 import { CAMPAIGN, streakToday, type CampaignOutcome, type CampaignResult, type CampaignView } from '../../shared/campaign';
 import { notaText } from '../../shared/netero';
 
-const colorName = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
 const RESULT_TEXT: Record<CampaignResult, string> = { win: 'Ganaste', draw: 'Tablas', loss: 'Perdiste' };
 const dias = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`;
 
-function destsOf(chess: Chess): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  for (const s of SQUARES) {
-    const ms = chess.moves({ square: s, verbose: true });
-    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
-  }
-  return dests;
-}
 
 export interface GameEnd { result: CampaignResult; moves: number; resigned: boolean; game: NewGame }
 
@@ -154,11 +145,11 @@ export function CampaignGame(p: {
     const last = se.played[se.played.length - 1];
     api.set({
       fen: c.fen(),
-      orientation: colorName(se.cfg.userColor),
-      turnColor: colorName(c.turn()),
+      orientation: cgColor(se.cfg.userColor),
+      turnColor: cgColor(c.turn()),
       lastMove: last ? ([last.uci.slice(0, 2), last.uci.slice(2, 4)] as Key[]) : undefined,
-      check: c.inCheck() ? colorName(c.turn()) : false,
-      movable: { free: false, color: live ? colorName(se.cfg.userColor) : undefined, dests: se.userTurn ? destsOf(c) : new Map(), showDests: true },
+      check: c.inCheck() ? cgColor(c.turn()) : false,
+      movable: { free: false, color: live ? cgColor(se.cfg.userColor) : undefined, dests: se.userTurn ? destsOf(c) : new Map(), showDests: true },
       premovable: { enabled: live && se.phase === 'bot' },
       highlight: { lastMove: true, check: true, custom: new Map() },
     });
@@ -321,7 +312,7 @@ export function CampaignGame(p: {
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((role) => (
                     <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[role]} onClick={() => choosePromo(role)}>
-                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${colorName(userColor)}`} />
+                      <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${cgColor(userColor)}`} />
                     </button>
                   ))}
                 </div>

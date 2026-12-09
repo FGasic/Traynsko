@@ -6,7 +6,7 @@
  * access sees the last «Depuración»; the owner and the master change the door, ignore replies and depurate.
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { Chess, SQUARES } from 'chess.js';
+import { Chess } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { CoverageSettings, Line, Repertoire } from '../../shared/types';
@@ -15,13 +15,13 @@ import { moveLabel, posKey, START_FEN } from '../../shared/repertoire';
 import type { CoveragePatch } from '../lib/api';
 import { covLinesOf, pathText, planCoverage } from '../lib/coverage';
 import { depProgress, type DepJob } from '../lib/depuration';
-import { Board } from './Board';
+import { Board, cgColor, destsOf } from './Board';
 import { MoveGuide } from './MoveGuide';
 import { MiniBoard } from './NeteroScreen';
 import { useEscape } from './OwnEditor';
+import { plural } from './format';
 
 const pct = (x: number) => (x >= 0.995 ? '100 %' : x < 0.01 ? '<1 %' : `${Math.round(x * 100)} %`);
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const games = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)} mil` : n.toLocaleString('es-ES'));
 const DAY = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' });
 const day = (iso: string) => DAY.format(new Date(iso));
@@ -238,15 +238,6 @@ export function answerLine(g: Gap): Line {
   return { id: 'gap', event: '', white: '', black: '', ...(g.start !== START_FEN ? { fen: g.start } : {}), uci: [...g.path, g.uci].join(' ') };
 }
 
-function destsOf(chess: Chess): Map<Key, Key[]> {
-  const dests = new Map<Key, Key[]>();
-  for (const s of SQUARES) {
-    const ms = chess.moves({ square: s, verbose: true });
-    if (ms.length) dests.set(s as Key, ms.map((m) => m.to as Key));
-  }
-  return dests;
-}
-const side = (c: 'w' | 'b') => (c === 'w' ? 'white' : 'black');
 const play = (start: string, moves: string[]) => {
   const c = new Chess(start);
   const plies: { uci: string; label: string; turn: 'w' | 'b' }[] = [];
@@ -272,9 +263,9 @@ function MovesBoard({ start, moves, color, arrows, onMove, boardTheme, coords }:
     const api = cg.current;
     if (!api) return;
     const last = plies[plies.length - 1];
-    const turn = side(chess.turn());
+    const turn = cgColor(chess.turn());
     api.set({
-      fen: chess.fen(), orientation: side(color), turnColor: turn,
+      fen: chess.fen(), orientation: cgColor(color), turnColor: turn,
       lastMove: last ? [last.uci.slice(0, 2) as Key, last.uci.slice(2, 4) as Key] : undefined,
       check: chess.inCheck() ? turn : false,
       movable: onMove ? { free: false, color: turn, dests: destsOf(chess), showDests: true } : { free: false, color: undefined, dests: new Map() },

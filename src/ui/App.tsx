@@ -54,7 +54,7 @@ const lichessReturn = takeLichessReturn();
 export function App() {
   const [settings, setSettings] = useState<Settings>(prefs.settings);
   const [session, setSession] = useState<WorldSession | null>(prefs.session);
-  const [known, setKnownState] = useState<KnownWorld[]>(prefs.known);
+  const [, setKnownState] = useState<KnownWorld[]>(prefs.known);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<{ run: () => void; label: string } | null>(null);
   const [user, setUserState] = useState<UserSession | null>(initialUser);

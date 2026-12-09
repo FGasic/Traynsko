@@ -5,7 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Repertoire } from '../../shared/types';
-import { lineFp, STAT_MAX_CP, type LineStat } from '../../shared/coverage';
+import { lineFp, type LineStat } from '../../shared/coverage';
 import {
   buildIndex, createSet, deleteSet, emptySetsFor, excerpt, foldSet, layoutChapter, lineTitle, lineSub, matchLine, moveLines,
   moveTokens, nextInOrder, onlyLines, parseQuery, renameSet, setLinesOn, shiftSet, trainingOrder,
@@ -13,13 +13,13 @@ import {
 } from '../lib/picks';
 import { prefs } from '../lib/prefs';
 import { Check, Dots, Grip, Icon, PieceDot, Segmented } from './parts';
+import { plural, scoreText } from './format';
 
 type CheckState = 'on' | 'off' | 'mixed';
 const stateOf = (keys: string[], off: Set<string>): CheckState => {
   const n = keys.filter((k) => !off.has(k)).length;
   return n === 0 ? 'off' : n === keys.length ? 'on' : 'mixed';
 };
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 type Menu =
   | { kind: 'line'; view: LineView }
@@ -54,15 +54,6 @@ function chanceText(p: number): string {
   if (v >= 10) return `${Math.round(v)} %`;
   if (v >= 0.1) return `${v.toFixed(1).replace('.', ',')} %`;
   return p > 0 ? '<0,1 %' : '0 %';
-}
-/** «+0,35», «−1,20», «+M5» (a mate in five for the player). */
-function scoreText(e: number): string {
-  if (Math.abs(e) > STAT_MAX_CP - 10000) {
-    const n = Math.max(1, Math.round((STAT_MAX_CP - Math.abs(e)) / 100));
-    return `${e > 0 ? '+' : '−'}M${n}`;
-  }
-  const v = (Math.abs(e) / 100).toFixed(2).replace('.', ',');
-  return e > 0 ? `+${v}` : e < 0 ? `−${v}` : v;
 }
 
 type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
@@ -283,7 +274,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                   })()}
 
                   {!q && (creating === rep.id
-                    ? <NameForm label="Nombre del conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
+                    ? <NameForm label="Nombre del conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" focus="always" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
                     : <button type="button" class="btn ghost small lm-new" onClick={() => setCreating(rep.id)}><Icon name="plus" size={16} />Nuevo conjunto</button>)}
                 </div>
               )}
@@ -386,12 +377,20 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
 
 /* ---------------- sheets ---------------- */
 
-function NameForm({ label, placeholder, submit, initial = '', onSubmit, onCancel }: {
-  label: string; placeholder: string; submit: string; initial?: string; onSubmit(n: string): void; onCancel?(): void;
+/**
+ * `focus`: put the cursor in it at once — `always` when the person asked for this form, `pointer` only with a mouse
+ * (on a phone, a menu that opens with the keyboard up hides what it is about).
+ */
+function NameForm({ label, placeholder, submit, initial = '', onSubmit, onCancel, focus = 'pointer' }: {
+  label: string; placeholder: string; submit: string; initial?: string; onSubmit(n: string): void; onCancel?(): void; focus?: 'always' | 'pointer';
 }) {
   const [v, setV] = useState(initial);
   const ref = useRef<HTMLInputElement>(null);
-  useEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  useEffect(() => {
+    if (focus === 'pointer' && !matchMedia('(pointer: fine)').matches) return;
+    ref.current?.focus({ preventScroll: true });
+    ref.current?.select();
+  }, []);
   return (
     <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (v.trim()) onSubmit(v); }}>
       <input ref={ref} class="input small" value={v} maxLength={60} placeholder={placeholder} aria-label={label} onInput={(e) => setV((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.stopPropagation(); onCancel(); } }} />

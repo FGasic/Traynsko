@@ -103,6 +103,14 @@ export function walk(line: Pick<Line, 'fen' | 'uci'>): Ply[] | null {
 
 const uciMove = (u: string) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 
+/** The plies `orig` (the player's move first, then rival, own, …) with the player's last move brought first. */
+export function swapped(orig: string[]): string[] {
+  const own = orig.filter((_, i) => i % 2 === 0);
+  const rival = orig.filter((_, i) => i % 2 === 1);
+  const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
+  return orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
+}
+
 /**
  * «Orden indistinto»: the line's plies from `p` (a move of the player's) with the player's move `uci`, which the line
  * plays one or two of the player's moves later, brought first — when the opponent's moves in between stay legal
@@ -118,10 +126,7 @@ export function reorder(start: string, moves: string[], p: number, uci: string, 
     if (j >= moves.length) break;
     if (moves[j] !== uci) continue;
     const orig = moves.slice(p, j + 1);
-    const own = orig.filter((_, i) => i % 2 === 0);
-    const rival = orig.filter((_, i) => i % 2 === 1);
-    const ownNew = [own[own.length - 1], ...own.slice(0, -1)];
-    const slice = orig.map((_, i) => (i % 2 === 0 ? ownNew[i / 2] : rival[(i - 1) / 2]));
+    const slice = swapped(orig);
     const a = new Chess(base.fen()), b = new Chess(base.fen());
     try { for (const u of orig) a.move(uciMove(u)); for (const u of slice) b.move(uciMove(u)); } catch { continue; }
     if (posKey(a) === posKey(b)) return { d, slice };

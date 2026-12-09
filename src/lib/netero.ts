@@ -118,7 +118,6 @@ export function planErrors(reps: Repertoire[], keys: string[], rng: Rng = Math.r
 }
 
 export const lineTitle = (l: Line) => (l.white.trim() && l.white.trim() !== '?' ? l.white.trim() : l.event.trim() || 'Línea');
-export const lineSubtitle = (l: Line) => { const b = l.black.trim(); return b && b !== '?' ? b : ''; };
 
 /* ---------------- the session ---------------- */
 

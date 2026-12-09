@@ -5,7 +5,7 @@ import { createApp, SHARED } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 import { dexOrder, rarities } from '../shared/atlas';
 
@@ -297,8 +297,9 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   const dep1 = (await call('GET', '/api/depuration', {}, enter.token, ana.token)).body as any;
   const st = depurationState(dep1.depuration, lines.slice(0, 2), {});
   check(st.state === 'pending' && st.changed === 1, 'depuration: one line changed since (pending)');
-  const withStats = { ...dep1.depuration, stats: Object.fromEntries(dep1.depuration.lines.map((f: string) => [f, { p: 0.1, e: 0, t: '' }])) };
+  const withStats = { ...dep1.depuration, rules: DEP_RULES, stats: Object.fromEntries(dep1.depuration.lines.map((f: string) => [f, { p: 0.1, e: 0, t: '' }])) };
   check(depurationState(withStats, lines, {}).state === 'ok' && depurationState(null, lines, {}).state === 'none', 'depuration: up to date, or never');
+  check(depurationState({ ...withStats, rules: undefined }, lines, {}).incomplete, 'depuration: one made with older rules is worth one more');
   check(depurationState(dep1.depuration, lines, { b: doorKey }).doorChanged, 'depuration: a door chosen since is pending too');
 
   /* whoever has it: a collaborator by default (changes them and depurates); a viewer only depurates */
@@ -362,7 +363,7 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
 
   /* a «Depuración» only when something changed (or the last one was incomplete) */
   {
-    const full = { ...depDoc(1), stats: Object.fromEntries(lines.map((l) => [lineFp(l.color, l.line), { p: 0.1, e: 0, t: 'ma-', g: 12 }])) };
+    const full = { ...depDoc(1), rules: DEP_RULES, stats: Object.fromEntries(lines.map((l) => [lineFp(l.color, l.line), { p: 0.1, e: 0, t: 'ma-', g: 12 }])) };
     r = await call('POST', '/api/depuration', { depuration: full }, enter.token, ana.token);
     check(r.status === 200, 'up to date: a complete one is kept');
     r = await call('POST', '/api/depuration', { depuration: full }, enter.token, ana.token);
