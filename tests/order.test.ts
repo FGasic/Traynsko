@@ -202,7 +202,13 @@ const step = (run: NeteroRun, clock: { t: number }, moves: string[]) => {
   content = (await call('GET', '/api/content', {}, bEnt.token, bob.token)).body as any;
   check(content.order && content.order.on === false && !!content.order.checked[c1!.id], 'server: members train with the same rules');
   res = await call('POST', '/api/order', { on: true }, bEnt.token, bob.token);
-  check(res.status === 403, 'server: members cannot change them');
+  check(res.status === 200 && (res.body as any).order.on === true, 'server: a collaborator changes them');
+  const adm = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
+  await call('POST', `/api/admin/worlds/${w.id}/access`, { member: 'lichess:bob', access: 'viewer' }, adm);
+  res = await call('POST', '/api/order', { on: false }, bEnt.token, bob.token);
+  check(res.status === 403, 'server: a viewer cannot change them');
+  res = await call('POST', '/api/order', { checked: [{ id: c1!.id, ok: true, diff: 4, depth: 21 }] }, bEnt.token, bob.token);
+  check(res.status === 200, 'server: a viewer\'s depuración sends its checks');
 
   console.log(`order: ${ok} ok, ${bad} failed`);
   if (bad) process.exit(1);

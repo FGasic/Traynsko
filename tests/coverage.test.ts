@@ -301,18 +301,27 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   check(depurationState(withStats, lines, {}).state === 'ok' && depurationState(null, lines, {}).state === 'none', 'depuration: up to date, or never');
   check(depurationState(dep1.depuration, lines, { b: doorKey }).doorChanged, 'depuration: a door chosen since is pending too');
 
-  /* members see them, read-only */
+  /* whoever has it: a collaborator by default (changes them and depurates); a viewer only depurates */
   const bob = await login('Bob');
   await call('POST', `/api/mine/${w.id}/members`, { users: ['Bob'] }, undefined, ana.token);
   const bEnter = (await call('POST', '/api/enter', { world: w.id }, undefined, bob.token)).body as any;
   content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
-  check(content.coverage && content.coverage.canEdit === false, 'members: they see them, read-only');
+  check(content.coverage && content.coverage.canEdit === true && content.coverage.canDepurate === true, 'members: collaborators by default, like the owner');
   r = await call('GET', '/api/depuration', {}, bEnter.token, bob.token);
   check(r.status === 200 && (r.body as any).depuration?.coverage, 'members: they see the last depuration');
   r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
-  check(r.status === 403, 'members: cannot change them');
+  check(r.status === 200, 'collaborator: changes them');
+  await call('POST', '/api/coverage', { restore: gapId }, bEnter.token, bob.token);
   r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, bEnter.token, bob.token);
-  check(r.status === 403, 'members: cannot depurate');
+  check(r.status === 200 && (r.body as any).depuration.by === 'Bob', 'collaborator: depurates, named');
+  const adm0 = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
+  await call('POST', `/api/admin/worlds/${w.id}/access`, { member: 'lichess:bob', access: 'viewer' }, adm0);
+  content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
+  check(content.coverage.canEdit === false && content.coverage.canDepurate === true, 'viewer: sees them, read-only, and may depurate');
+  r = await call('POST', '/api/coverage', { ignore: gapId }, bEnter.token, bob.token);
+  check(r.status === 403, 'viewer: cannot change them');
+  r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, bEnter.token, bob.token);
+  check(r.status === 200, 'viewer: depurates (only when something changed)');
 
   /* the master, in any repertoire */
   const adm = ((await call('POST', '/api/admin/login', { password: 'Maestra-123' })).body as any).token;
@@ -328,7 +337,7 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   r = await call('PATCH', '/api/admin/config', { masterAccount: 'Bob' }, adm);
   check(r.status === 200 && (r.body as any).masterAccount === undefined, 'master: no Lichess account can be named as the master');
   content = (await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any;
-  check(content.coverage.canEdit === false, 'master: a member cannot depurate, whoever they are');
+  check(content.coverage.canEdit === false, 'master: a viewer stays a viewer, whoever they are');
   r = await call('POST', '/api/admin/login', { password: 'Maestra-123' }, undefined, bob.token);
   check(r.status === 200 && (r.body as any).linked === undefined && ((await call('GET', '/api/content', {}, bEnter.token, bob.token)).body as any).coverage.canEdit === false, 'master: opening the Sala links no account');
   r = await call('GET', '/api/admin/usage', {}, adm);

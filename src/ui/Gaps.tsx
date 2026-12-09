@@ -27,7 +27,7 @@ const DAY = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short' })
 const day = (iso: string) => DAY.format(new Date(iso));
 const SHOWN = 12;
 
-/** «Depuración del repertorio»: its state, the button (owner and master) and the progress of one running here. */
+/** «Depuración del repertorio»: its state, the button (everyone with access) and the progress of one running here. */
 export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
   reps: Repertoire[];
   settings: CoverageSettings;
@@ -54,11 +54,13 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
       <div class="dep-head">
         <div class="dep-id">
           <h2 class="section-title">Depuración del repertorio</h2>
-          <p class="help">{text} {settings.canEdit && !running && (upToDate
+          <p class="help">{text} {settings.canDepurate && !running && (upToDate
             ? 'Está al día: se podrá volver a depurar cuando cambien sus líneas.'
-            : 'Cuando termines de subir o cambiar líneas, depúralo: busca las variantes no consideradas y comprueba los órdenes indistintos. Mientras tanto puedes seguir usando Traynsko.')}</p>
+            : settings.canEdit
+              ? 'Cuando termines de subir o cambiar líneas, depúralo: busca las variantes no consideradas y comprueba los órdenes indistintos. Mientras tanto puedes seguir usando Traynsko.'
+              : `${st?.state === 'none' ? 'Depúralo' : 'Hay cambios: depúralo'} para ver las variantes no consideradas y los órdenes indistintos al día. Mientras tanto puedes seguir usando Traynsko.`)}</p>
         </div>
-        {settings.canEdit && onDepurate && (
+        {settings.canDepurate && onDepurate && (
           <button type="button" class={`btn ${upToDate ? 'ghost' : 'primary'}`} disabled={running || upToDate || !st} onClick={onDepurate} title={upToDate ? 'Sin cambios desde la última depuración' : undefined}>
             {running ? 'Depurando…' : upToDate ? 'Al día' : 'Depuración del repertorio'}
           </button>
@@ -190,7 +192,7 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
 
       {plan.doors.map((d) => <p class="gaps-door" key={d.color}>{doorText(d)}</p>)}
 
-      {dep === null && <p class="hint-text">{canEdit ? 'Aún no se ha depurado: pulsa «Depuración del repertorio».' : 'El repertorio aún no se ha depurado.'}</p>}
+      {dep === null && <p class="hint-text">{settings.canDepurate ? 'Aún no se ha depurado: pulsa «Depuración del repertorio».' : 'El repertorio aún no se ha depurado.'}</p>}
       {current && (
         <>
           {main.length === 0 ? (

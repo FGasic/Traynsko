@@ -91,7 +91,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
-  /** present when this repertoire is the player's own: they can edit and share it */
+  /** present when the player may edit it: its creator (who also shares it) or a collaborator */
   own: OwnEdit | null; onSaveAll: SaveAll; onRenameOwn(name: string): Promise<boolean>; onDeleteOwn(): Promise<void>; onSetCopyable(v: boolean): Promise<boolean>;
   /** present when it is shared with the player: whose it is, and whether lines may be copied */
   share: ShareInfo | null; room: boolean; onCopy(name: string, pick: Record<string, string[]>): Promise<boolean>; onLeave(): Promise<void>;
@@ -119,9 +119,9 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
     <div class="page-inner">
       <header class="page-head">
         <div>
-          <span class="eyebrow">{own ? 'Tu repertorio' : share ? `De ${share.ownerName}` : 'Repertorio abierto'}</span>
+          <span class="eyebrow">{own?.creator ? 'Tu repertorio' : share ? `De ${share.ownerName}` : 'Repertorio abierto'}</span>
           <h1>Biblioteca</h1>
-          <p class="lede">Elige qué líneas entrenas y ordénalas en tus propios conjuntos.{own ? ' Aquí también lo editas y lo compartes.' : ''}</p>
+          <p class="lede">Elige qué líneas entrenas y ordénalas en tus propios conjuntos.{own ? (own.creator ? ' Aquí también lo editas y lo compartes.' : ' Colaboras en él: aquí también lo editas.') : ''}</p>
         </div>
         {isMaster && <button type="button" class="btn ghost" onClick={onOpenMaster}><span class="star">★</span>Gestionar en la Sala</button>}
       </header>
@@ -139,7 +139,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           <OwnTools worldName={world.name} reps={reps} own={own} autoImport={autoImport} onAutoImportDone={onAutoImportDone}
             onSaveAll={onSaveAll} onRename={onRenameOwn} onDelete={onDeleteOwn} onShare={() => setSharing(true)} toast={toast} boardTheme={boardTheme} coords={coords} />
         )}
-        {share && loaded && !own && <MemberTools share={share} worldName={world.name} reps={reps} room={room} onCopy={onCopy} onLeave={onLeave} />}
+        {share && loaded && <MemberTools share={share} worldName={world.name} reps={reps} room={room} onCopy={onCopy} onLeave={onLeave} />}
         {undo && (
           <p class="notice gold undo-bar">Línea «{undo.title}» borrada.
             <button type="button" class="btn ghost small" onClick={async () => { const u = undo; setUndo(null); if (reps.some((r) => r.id === u.repId) && await onSaveAll(withLines(reps, u.repId, u.lines))) toast('Línea recuperada.', 'good'); }}>Deshacer</button>
@@ -173,7 +173,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         <LineEditSheet action={edit.action} rep={editRep} line={editLine} reps={reps} onClose={() => setEdit(null)} onSaveAll={onSaveAll}
           onDeleted={(r, before, title) => setUndo({ repId: r.id, lines: before, title })} />
       )}
-      {sharing && own && (
+      {sharing && own?.creator && (
         <ShareSheet name={world.name} copyable={own.copyable} onCopyable={onSetCopyable} onClose={() => setSharing(false)} toast={toast} onAuthError={onAuthError}
           ops={{ list: () => api.mine.members(world.id), invite: (u) => api.mine.invite(world.id, u), remove: (id) => api.mine.removeMember(world.id, id) }} />
       )}

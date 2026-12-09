@@ -3,13 +3,13 @@ import type { AccountInfo, AdminWorld, Emblem as EmblemName, GameRecord, GameSum
 import { OWN } from '../../shared/repertoire';
 import { ACCOUNT_PREFIX } from '../../shared/atlas';
 import { lichessProfile } from '../lib/lichess';
-import { api } from '../lib/api';
+import { api, type Access as Level } from '../lib/api';
 import { parseRepertoire, lineName, type ParseReport } from '../lib/pgn';
 import { Emblem, EMBLEMS, HUES } from './Emblem';
 import { GameList, fmtPts } from './GameList';
 import { GameViewer } from './GameViewer';
 import { Icon, PieceDot, Segmented, Toggle } from './parts';
-import { ShareSheet } from './Sharing';
+import { ROLE_HINT, ShareSheet } from './Sharing';
 
 type Toast = (t: string, k?: 'info' | 'good' | 'bad') => void;
 
@@ -61,8 +61,7 @@ export function AdminRoom(p: Props) {
   const pending = (accounts ?? []).filter((a) => a.status === 'pending');
   const setAccount = (a: AccountInfo, patch: { status?: 'approved' | 'rejected' | 'suspended'; repLimit?: number | null }, ok: string) =>
     guard(() => api.admin.updateAccount(p.token, a.id, patch), ok);
-  const setAccess = (w: { id: string; name: string }, id: string, name: string, allowed: boolean) =>
-    guard(() => api.admin.setAccess(p.token, w.id, id, !allowed, name), allowed ? `${name} vuelve a tener acceso a «${w.name}».` : `${name} ya no puede entrar a «${w.name}».`);
+  const setAccess: OnAccess = (w, id, name, to) => guard(() => api.admin.setAccess(p.token, w.id, id, to, name), LEVEL_OK[to](name, w.name));
 
   return (
     <div class="room">
@@ -156,7 +155,7 @@ export function AdminRoom(p: Props) {
 function WorldEditor({ world, token, boardTheme, toast, guard, keys, onPlay, onAuthFail, onDeleted, onReload, initialStudent, onAccess }: Props & {
   world: AdminWorld; guard(fn: () => Promise<unknown>, ok?: string): Promise<boolean>; onDeleted(): void; onReload(): void;
   keys: { keysUntil: string; keysActive: boolean } | null;
-  initialStudent: string | null; onAccess(w: AdminWorld, id: string, name: string, allowed: boolean): void;
+  initialStudent: string | null; onAccess: OnAccess;
 }) {
   const [name, setName] = useState(world.name);
   const [subtitle, setSubtitle] = useState(world.subtitle);
@@ -220,6 +219,11 @@ function WorldEditor({ world, token, boardTheme, toast, guard, keys, onPlay, onA
           </div>
         )}
         <div class="toggle-row">
+          <span class="tr-text"><b>Quien lo recibe</b><small>{world.memberRole === 'collab' ? 'Colabora: añade y cambia líneas y capítulos, ajusta el análisis y lo depura.' : 'Lo entrena y lo depura, sin cambiarlo.'} En «Personas» lo cambias para cada una.</small></span>
+          <Segmented id="world-role" value={world.memberRole} options={ROLE_OPTIONS}
+            onChange={(v) => v !== world.memberRole && guard(() => api.admin.updateWorld(token, world.id, { memberRole: v }), v === 'collab' ? 'Quien lo tiene ya puede cambiarlo y depurarlo.' : 'Quien lo tiene lo entrena sin cambiarlo (salvo a quien hagas colaborador).')} />
+        </div>
+        <div class="toggle-row">
           <span class="tr-text"><b>Abierto</b><small>Apagado, nadie entra (ni su dueño); tú sí, desde aquí.</small></span>
           <Toggle id="world-active" checked={world.active} label="Abierto" onChange={(v) => guard(() => api.admin.updateWorld(token, world.id, { active: v }), v ? 'Repertorio abierto.' : 'Repertorio cerrado: nadie puede entrar.')} />
         </div>
@@ -272,7 +276,7 @@ function WorldEditor({ world, token, boardTheme, toast, guard, keys, onPlay, onA
                     <td>{x.stats ? (x.stats.lineErrors / Math.max(1, x.stats.games)).toFixed(1) : '—'}</td>
                     <td>{fmtDay(x.last)}</td>
                     <td onClick={(e) => e.stopPropagation()}>
-                      <Toggle id={`acc-${world.id}-${x.id}`} checked={!x.member?.blocked} label={`Acceso de ${x.name}`} onChange={(v) => onAccess(world, x.id, x.name, v)} />
+                      <AccessSwitch id={`acc-${world.id}-${x.id}`} world={world} person={x.id} name={x.name} kind={x.kind} member={x.member} onAccess={onAccess} />
                     </td>
                   </tr>
                 ))}
@@ -539,6 +543,37 @@ interface Person { id: string; kind: Member['kind']; name: string; first: string
 interface WorldPerson { id: string; kind: Member['kind']; name: string; last: string; member?: Member; stats?: Stat }
 
 const kindOf = (id: string): Member['kind'] => (id.startsWith(ACCOUNT_PREFIX) ? 'account' : 'guest');
+
+/* ---------------- what each person may do in each repertoire ---------------- */
+
+type OnAccess = (w: AdminWorld, id: string, name: string, to: Level) => void;
+const ROLE_OPTIONS: { value: 'collab' | 'viewer'; label: string }[] = [{ value: 'collab', label: 'Colaborador' }, { value: 'viewer', label: 'Visualizador' }];
+const LEVELS: { value: Level; label: string }[] = [...ROLE_OPTIONS, { value: 'restricted', label: 'Restringir' }];
+const LEVEL_LABEL: Record<Level | 'creator', string> = { collab: 'Colaborador', viewer: 'Visualizador', restricted: 'Restringido', creator: 'Creador' };
+const LEVEL_OK: Record<Level, (n: string, w: string) => string> = {
+  collab: (n, w) => `${n} colabora en «${w}»: puede cambiarlo y depurarlo.`,
+  viewer: (n, w) => `${n} entrena «${w}» sin cambiarlo.`,
+  restricted: (n, w) => `${n} ya no puede entrar a «${w}».`,
+};
+/** What someone may do in a repertoire now: it is theirs, they are restricted, or their role (set for them, or the repertoire's). */
+const levelOf = (w: AdminWorld, id: string, m?: Member): Level | 'creator' =>
+  w.owner && id === ACCOUNT_PREFIX + w.owner ? 'creator' : m?.blocked ? 'restricted' : m?.role ?? w.memberRole;
+
+/** Colaborador · Visualizador · Restringir, for one person in one repertoire (its creator is not changed here). */
+function AccessSwitch({ id, world, person, name, kind, member, onAccess }: {
+  id: string; world: AdminWorld; person: string; name: string; kind: Member['kind']; member?: Member; onAccess: OnAccess;
+}) {
+  const level = levelOf(world, person, member);
+  if (level === 'creator') return <span class="ac-state creator" title="Lo creó: para quitárselo, cambia su dueño">Creador</span>;
+  // without a Lichess account nobody edits: those are trained or restricted
+  const options = kind === 'guest' ? LEVELS.filter((o) => o.value !== 'collab') : LEVELS;
+  const shown = kind === 'guest' && level === 'collab' ? 'viewer' : level;
+  return (
+    <div class={`access-switch lv-${shown}`} title={shown === 'restricted' ? 'No puede entrar' : ROLE_HINT[shown]}>
+      <Segmented id={id} value={shown} options={options} onChange={(v) => { if (v !== shown) onAccess(world, person, name, v); }} />
+    </div>
+  );
+}
 const fmtDay = (iso: string) => (iso ? new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' }) : '—');
 const later = (a: string, b: string) => (a > b ? a : b);
 
@@ -581,12 +616,12 @@ function UsersList({ people: list, onOpen }: { people: Person[]; onOpen(id: stri
         <div>
           <span class="eyebrow">Quién entra a tus repertorios</span>
           <h1>Usuarios</h1>
-          <p class="lede">Abre un perfil para ver sus repertorios y sus partidas, y bloquear o devolver el acceso a una persona sin cambiar la clave de nadie.</p>
+          <p class="lede">Abre un perfil para ver sus repertorios y sus partidas, y decidir en cada uno si colabora, solo lo entrena o queda fuera, sin cambiar nada a nadie más.</p>
         </div>
       </header>
       <div class="users-tools">
         <input id="user-search" class="input" type="search" value={q} placeholder="Buscar por nombre o repertorio" onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
-        <span class="hint-text">{q.trim() ? `${shown.length} de ${list.length}` : list.length} {list.length === 1 ? 'persona' : 'personas'}{blocked ? ` · ${blocked} con algún bloqueo` : ''}</span>
+        <span class="hint-text">{q.trim() ? `${shown.length} de ${list.length}` : list.length} {list.length === 1 ? 'persona' : 'personas'}{blocked ? ` · ${blocked} con alguna restricción` : ''}</span>
       </div>
       {list.length === 0 && <div class="empty"><h2>Todavía no hay usuarios</h2><p>Cuando alguien entre con la clave de un repertorio aparecerá aquí.</p></div>}
       {list.length > 0 && shown.length === 0 && <p class="help">Nadie coincide con «{q}».</p>}
@@ -601,7 +636,10 @@ function UsersList({ people: list, onOpen }: { people: Person[]; onOpen(id: stri
                   <span class="pr-meta">{games} {games === 1 ? 'partida' : 'partidas'} · última vez {fmtDay(x.last)}</span>
                 </span>
                 <span class="pr-access">
-                  {x.access.map((a) => <span class={`acc-chip ${a.member?.blocked ? 'off' : ''}`} style={{ '--h': a.world.hue } as any} title={a.member?.blocked ? 'Bloqueado' : 'Con acceso'}>{a.member?.blocked ? <Icon name="lock" size={12} /> : <i aria-hidden="true" />}{a.world.name}</span>)}
+                  {x.access.map((a) => {
+                    const lv = levelOf(a.world, x.id, a.member);
+                    return <span class={`acc-chip ${lv === 'restricted' ? 'off' : lv === 'viewer' ? 'view' : ''}`} style={{ '--h': a.world.hue } as any} title={LEVEL_LABEL[lv]}>{lv === 'restricted' ? <Icon name="lock" size={12} /> : <i aria-hidden="true" />}{a.world.name}</span>;
+                  })}
                 </span>
                 <Icon name="chevron" size={18} />
               </button>
@@ -613,7 +651,7 @@ function UsersList({ people: list, onOpen }: { people: Person[]; onOpen(id: stri
   );
 }
 
-function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w: AdminWorld, id: string, name: string, allowed: boolean): void; onGames(w: AdminWorld): void }) {
+function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess: OnAccess; onGames(w: AdminWorld): void }) {
   const games = x.access.reduce((n, a) => n + (a.stats?.games ?? 0), 0);
   const pts = x.access.reduce((n, a) => n + (a.stats?.points ?? 0), 0);
   const errs = x.access.reduce((n, a) => n + (a.stats?.lineErrors ?? 0), 0);
@@ -640,26 +678,27 @@ function Profile({ person: x, onAccess, onGames }: { person: Person; onAccess(w:
         <ul class="access-list">
           {x.access.map((a) => {
             const on = !a.member?.blocked;
+            const lv = levelOf(a.world, x.id, a.member);
             return (
-              <li class={`access ${on ? '' : 'off'}`}>
+              <li class={`access ${on ? '' : 'off'} lv-${lv}`}>
                 <Emblem emblem={a.world.emblem} hue={a.world.hue} size={40} />
                 <div class="ac-id">
                   <span class="ac-name">{a.world.name}{a.world.owner && <em class="tag own">De {a.world.ownerName}</em>}</span>
                   <span class="ac-meta">
                     {a.stats ? `${a.stats.games} ${a.stats.games === 1 ? 'partida' : 'partidas'} · ${Math.round((a.stats.points / Math.max(1, a.stats.games)) * 100)}% · ${(a.stats.lineErrors / Math.max(1, a.stats.games)).toFixed(1)} errores/partida` : 'Sin partidas guardadas'}
-                    {on ? '' : ` · bloqueado el ${fmtDay(a.member?.blockedAt ?? '')}`}
+                    {on ? '' : ` · restringido el ${fmtDay(a.member?.blockedAt ?? '')}`}
+                    {on && lv !== 'creator' && !a.member?.role ? ' · como todos en este repertorio' : ''}
                   </span>
                 </div>
                 <div class="ac-actions">
                   {a.stats && <button type="button" class="btn ghost small" onClick={() => onGames(a.world)}>Partidas</button>}
-                  <span class={`ac-state ${on ? 'on' : 'off'}`}>{on ? 'Con acceso' : 'Bloqueado'}</span>
-                  <Toggle id={`pacc-${a.world.id}`} checked={on} label={`Acceso a ${a.world.name}`} onChange={(v) => onAccess(a.world, x.id, x.name, v)} />
+                  <AccessSwitch id={`pacc-${a.world.id}`} world={a.world} person={x.id} name={x.name} kind={x.kind} member={a.member} onAccess={onAccess} />
                 </div>
               </li>
             );
           })}
         </ul>
-        <p class="help">Quitar el acceso no afecta a nadie más: esta persona queda fuera al instante. Sus partidas se conservan.</p>
+        <p class="help"><b>Colaborador</b>: añade y cambia líneas y capítulos, ajusta el análisis y lo depura. <b>Visualizador</b>: lo entrena y lo depura, sin cambiarlo. <b>Restringir</b>: queda fuera al instante; sus partidas se conservan. Nada de esto afecta a nadie más.</p>
       </section>
     </div>
   );

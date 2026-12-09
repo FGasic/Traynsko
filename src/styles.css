@@ -900,6 +900,20 @@ html.lm-dragging, html.lm-dragging * { cursor: grabbing !important; -webkit-user
 .ac-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .ac-state { font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; min-width: 7.5em; text-align: right; }
 .ac-state.on { color: var(--good); } .ac-state.off { color: var(--bad); }
+/* what each person may do: Colaborador · Visualizador · Restringir */
+.ac-state.creator { color: var(--gold-hi); min-width: 0; padding: 0 6px; }
+.access-switch .segmented { flex-wrap: nowrap; }
+.access-switch .segmented button { padding: 5px 10px; font-size: 12px; }
+.access-switch.lv-collab .segmented button.active { color: var(--good); }
+.access-switch.lv-viewer .segmented button.active { color: #9fd3ff; }
+.access-switch.lv-restricted .segmented button.active { color: #f2b3a3; background: var(--bad-soft); box-shadow: inset 0 0 0 1px rgba(226, 105, 76, 0.45); }
+.access.lv-viewer { border-style: dashed; }
+.acc-chip.view { box-shadow: inset 0 0 0 1px rgba(159, 211, 255, 0.4); border-radius: 3px; }
+.acc-chip.view i { background: transparent; box-shadow: inset 0 0 0 2px hsl(var(--h) 55% 55%); }
+table.students .access-switch .segmented button { padding: 4px 8px; font-size: 11.5px; }
+.role-tag { font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; cursor: help; }
+.role-tag.collab { color: var(--good); }
+.role-tag.viewer { color: #9fd3ff; }
 @media (max-width: 560px) {
   .room-top { grid-template-columns: auto 1fr auto; }
   .room-title { justify-self: center; }

@@ -64,12 +64,16 @@ export interface CoverageSettings {
   ignored: string[];
   /** the repertoire's content version */
   ver: number;
-  /** the player may change them and depurate (the owner, or the master) */
+  /** the player may change them (the owner, a collaborator, or the master) */
   canEdit: boolean;
+  /** the player may depurate it (everyone with access: a depuración only runs when the lines changed) */
+  canDepurate: boolean;
 }
 
-/** What the owner needs to edit the open repertoire (sent with its content, only to its owner). */
+/** What it takes to edit the open repertoire (sent with its content to its owner and its collaborators). */
 export interface OwnEdit {
+  /** the account that created it (renames it, shares it, deletes it); false: a collaborator */
+  creator: boolean;
   /** members may copy it and export its PGN */
   copyable: boolean;
   /** content version: an edit based on an older one is refused (changed on another device) */
@@ -118,7 +122,15 @@ export interface AdminWorld extends PublicWorld {
   gameCount: number;
   players: (PlayerStats & { key: string })[];
   members: Member[];
+  /** what someone it is shared with may do unless the master sets otherwise */
+  memberRole: Role;
 }
+
+/**
+ * What someone a repertoire is shared with may do: `collab` edits its lines and chapters, its settings and depurates
+ * it, like its owner; `viewer` trains it and depurates it, but does not change it. «Restringir» is a block.
+ */
+export type Role = 'collab' | 'viewer';
 
 /** Someone who entered a repertoire. `id` is the player key: `lichess:<id>` for accounts, the normalised name for guests. */
 export interface Member {
@@ -134,6 +146,8 @@ export interface Member {
   invitedAt?: string;
   /** false until they first open it (shown as «Nuevo») */
   entered?: boolean;
+  /** set by the master for this person; missing: the repertoire's `memberRole` */
+  role?: Role;
 }
 
 /** A repertoire someone shared with the player, as listed in «Compartidos conmigo». */
@@ -143,6 +157,7 @@ export interface SharedWorld extends PublicWorld {
   /** not opened yet */
   isNew: boolean;
   copyable: boolean;
+  role: Role;
 }
 
 /** What a member (not the owner) of the open repertoire needs. */
@@ -150,11 +165,13 @@ export interface ShareInfo {
   ownerName: string;
   /** the owner lets members copy it (and export its PGN) */
   copyable: boolean;
+  /** what the player may do in it */
+  role: Role;
 }
 
 /** The people a repertoire is shared with, as its owner (or the master) sees them. */
 export interface MemberList {
-  members: { id: string; name: string; last: string; entered: boolean; invitedBy?: string }[];
+  members: { id: string; name: string; last: string; entered: boolean; invitedBy?: string; role: Role }[];
   /** invited accounts that have never entered Traynsko: it appears to them at their first sign-in */
   pending: { id: string; at: string; by: string }[];
 }
