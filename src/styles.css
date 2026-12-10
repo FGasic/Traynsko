@@ -1622,6 +1622,9 @@ a.mb-name:hover { text-decoration: underline; }
 
 /* Sala › consumo del mes */
 .usage-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.dep-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-top: 12px; }
+.dep-all-text { flex: 1 1 320px; min-width: 0; }
+.dep-all-failed { display: block; margin-top: 4px; font-size: 13.5px; color: var(--text-mute); }
 .usage-top { font-size: 13px; color: var(--text-mute); }
 
 /* ---------------- Atlas: the collection of cards ---------------- */
@@ -1648,20 +1651,16 @@ a.mb-name:hover { text-decoration: underline; }
 .ring-text b.small { font-size: 18px; }
 .ring-text span { font-size: 13px; color: var(--text-dim); }
 .atlas-metals { display: flex; flex-wrap: wrap; gap: 8px 14px; }
-.atlas-mpill { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.atlas-mpill { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 800; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.atlas-mpill .leg-swatch:last-of-type { margin-right: 6px; }
 
-/* medals: silver the 3 most played, gold the 3 strongest of the rest, bronze the 3 longest of what is left */
-.m-plata { --metal: linear-gradient(135deg, #ffffff, #9aa6b5 42%, #eef2f7 58%, #7d8a9c); --m-ink: #e6ebf2; --m-glow: rgba(214, 224, 238, .42); }
-.m-oro { --metal: linear-gradient(135deg, #fff4c8, #d4a43f 42%, #ffe9a3 58%, #a8761f); --m-ink: #f6d77e; --m-glow: rgba(240, 198, 90, .5); }
-.m-bronce { --metal: linear-gradient(135deg, #f6cfa8, #a8642e 42%, #ebb487 58%, #7f4619); --m-ink: #eab27f; --m-glow: rgba(205, 128, 70, .45); }
+/* legendary cards: silver the 3 most played, gold the 3 strongest of the rest, bronze the 3 longest of what is left */
+.m-plata { --metal: linear-gradient(135deg, #ffffff, #9aa6b5 42%, #eef2f7 58%, #7d8a9c); --m-ink: #e6ebf2; --m-glow: rgba(214, 224, 238, .5); }
+.m-oro { --metal: linear-gradient(135deg, #fff4c8, #d4a43f 42%, #ffe9a3 58%, #a8761f); --m-ink: #f6d77e; --m-glow: rgba(240, 198, 90, .55); }
+.m-bronce { --metal: linear-gradient(135deg, #f6cfa8, #a8642e 42%, #ebb487 58%, #7f4619); --m-ink: #eab27f; --m-glow: rgba(205, 128, 70, .5); }
 b.m-plata, b.m-oro, b.m-bronce { color: var(--m-ink); }
-.acoin {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
-  background: var(--metal); color: #1a1408; font-family: var(--font-body, inherit); font-style: normal; font-size: 12px; font-weight: 800; line-height: 1;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), inset 0 1px 1px rgba(255, 255, 255, .7), 0 0 10px var(--m-glow);
-}
-.acoin.big { width: 28px; height: 28px; font-size: 16px; }
-.acard-metal .acoin { display: inline-flex; vertical-align: -4px; margin-right: 6px; }
+.leg-swatch { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 4px; background: var(--metal); box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), 0 0 6px var(--m-glow); vertical-align: -2px; }
+.acard-metal .leg-swatch { margin-right: 6px; }
 
 .atlas-head .atlas-bar { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; }
 .atlas-head h2 { flex: none; max-width: 60%; }
@@ -1683,8 +1682,21 @@ button.acard { cursor: pointer; }
 .acard.stale { filter: saturate(.35) brightness(.85); }
 .acard.hidden { --card-bg: linear-gradient(180deg, #101a2e, #0b1222); border-color: rgba(255, 255, 255, .08); box-shadow: inset 0 0 26px color-mix(in srgb, var(--r-glow) 40%, transparent); }
 /* a medal: a metal border of 2 px and its glow (hidden cards too: what the collection is missing) */
-.acard.m-plata, .acard.m-oro, .acard.m-bronce { --r-glow: var(--m-glow); --r-foil: .42; border: 2px solid transparent; background: var(--card-bg) padding-box, var(--metal) border-box; }
-.acard.m-plata:not(.earned), .acard.m-oro:not(.earned), .acard.m-bronce:not(.earned) { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .4), 0 0 14px var(--m-glow); }
+/* a legendary card: a thicker metal border that fades into a halo of its metal (hidden cards too: what the collection is missing) */
+.acard.m-plata, .acard.m-oro, .acard.m-bronce { --r-glow: var(--m-glow); --r-foil: .42; border: 3px solid transparent; background: var(--card-bg) padding-box, var(--metal) border-box; }
+.acard.m-plata:not(.earned), .acard.m-oro:not(.earned), .acard.m-bronce:not(.earned) { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .4); }
+.acard-grid li { position: relative; }
+.acard-grid li.leg::before { content: ""; position: absolute; inset: -4px; border-radius: 14px; background: var(--metal); filter: blur(9px); opacity: .7; pointer-events: none; }
+.acard-grid li.leg > .acard { position: relative; z-index: 1; }
+.acard.big.m-plata, .acard.big.m-oro, .acard.big.m-bronce { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 18px 50px rgba(0, 0, 0, .5), 0 0 34px 6px var(--m-glow); }
+/* won only with Netero: in greys (board, card, foil) until a game gives it its colours; the player's choices keep theirs */
+.acard.grey { --card-bg: linear-gradient(180deg, #2c3036, #17191d); --r-glow: rgba(200, 200, 200, .12); }
+.acard.grey:not(.m-plata):not(.m-oro):not(.m-bronce) { border-color: rgba(255, 255, 255, .2); }
+.acard.grey .acard-art { filter: grayscale(1) contrast(.95); }
+.acard.grey .acard-foil { display: none; }
+.acard.grey .acard-title { color: #e2e2e2; }
+.acard.grey.earned .acard-meta { color: #c9c9c9; }
+.acard-grid li.leg.grey::before { opacity: .4; }
 .acard:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
 .acard-band { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; }
 .acard-title { min-width: 0; font-family: var(--font-display); font-size: 14px; font-weight: 800; letter-spacing: .02em; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1708,7 +1720,7 @@ button.acard { cursor: pointer; }
 .atlas-legends { display: flex; flex-direction: column; gap: 6px; }
 .atlas-legend { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
 .atlas-legend-item { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
-.atlas-legend .acoin { width: 18px; height: 18px; font-size: 11px; }
+.atlas-legend .leg-swatch { width: 13px; height: 13px; }
 .atlas-legend .amv { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; }
 .atlas-legend .amv.t-n { background: linear-gradient(180deg, #e7c6ff, #a46ff0); color: #1c0b33; }
 .atlas-legend .amv.t-a { background: linear-gradient(180deg, #c9f1ff, #6cc6ef); color: #072a3b; }

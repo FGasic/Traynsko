@@ -139,7 +139,8 @@ export const api = {
   /** The player's selection of lines and sets in the open repertoire (`synced`: kept on the server for this person). */
   picks: (t: string) => call<{ picks: Picks | null; synced: boolean }>('GET', 'picks', undefined, t),
   savePicks: (t: string, picks: Picks, keepalive = false) => call<{ ok: true; synced: boolean }>('PUT', 'picks', { picks }, t, keepalive),
-  awardMedal: (t: string, m: { repId: string; lineId: string; startPly: number; errors: number; hints: number }) =>
+  /** `via`: a game (Entrenar) gives the card its colours; Netero unlocks it in greys */
+  awardMedal: (t: string, m: { repId: string; lineId: string; startPly: number; errors: number; hints: number; via: 'game' | 'netero' }) =>
     call<{ medal: Medal; isNew: boolean }>('POST', 'medals', m, t),
   /** Modo Netero in the open repertoire: records, best times, lines to review and the daily streak (account only). */
   netero: (t: string) => call<{ netero: NeteroState }>('GET', 'netero', undefined, t).then((r) => r.netero),

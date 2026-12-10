@@ -3,6 +3,7 @@ import type { AccountInfo, AdminWorld, Emblem as EmblemName, GameRecord, GameSum
 import { OWN } from '../../shared/repertoire';
 import { ACCOUNT_PREFIX } from '../../shared/atlas';
 import { lichessProfile } from '../lib/lichess';
+import { depBatch, depJob, depProgress, depurateAll, type DepBatch, type DepJob } from '../lib/depuration';
 import { api, type Access as Level } from '../lib/api';
 import { parseRepertoire, lineName, type ParseReport } from '../lib/pgn';
 import { Emblem, EMBLEMS, HUES } from './Emblem';
@@ -21,6 +22,8 @@ interface Props {
   onLogout(): void;
   onAuthFail(e: unknown): boolean;
   onPlay(token: string, world: PublicWorld): void;
+  /** this device's Lichess token: «Depurar los que no estén al día» needs it for the explorer */
+  lichessToken: string | null;
 }
 
 export function AdminRoom(p: Props) {
@@ -105,6 +108,7 @@ export function AdminRoom(p: Props) {
             </header>
             {keys && <KeysBanner keys={keys} onSet={(iso, ok) => guard(() => api.admin.setKeysUntil(p.token, iso), ok)} />}
             {usage && <UsagePanel usage={usage} />}
+            <DepurateAll worlds={worlds} token={p.token} lichessToken={p.lichessToken} />
             {worlds.length === 0 && (
               <div class="empty"><h2>Todavía no hay repertorios</h2><p>Crea el primero, por ejemplo «Benko», y compártelo con tus alumnos.</p></div>
             )}
@@ -423,6 +427,42 @@ function UsagePanel({ usage }: { usage: Awaited<ReturnType<typeof api.admin.usag
         {' '}Cada cuenta puede consultar {n(usage.perDay)} posiciones nuevas al día; lo que ya está en caché no cuenta, y Lichess atiende una depuración a la vez.
       </span>
       {usage.top.length > 0 && <span class="usage-top">{usage.top.map((t) => `${t.name}: ${n(t.n)}`).join(' · ')}</span>}
+    </section>
+  );
+}
+
+/** «Depurar los que no estén al día»: every repertoire checked, and those with changes depurated one after another. */
+function DepurateAll({ worlds, token, lichessToken }: { worlds: AdminWorld[]; token: string; lichessToken: string | null }) {
+  const [b, setB] = useState<DepBatch | null>(depBatch.get());
+  const [job, setJob] = useState<DepJob | null>(depJob.get());
+  useEffect(() => depBatch.subscribe(setB), []);
+  useEffect(() => depJob.subscribe(setJob), []);
+  const list = worlds.filter((w) => !w.deletedAt && w.lineCount > 0);
+  const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
+  const summary = (x: DepBatch) => {
+    const parts = [
+      x.depurated.length ? n(x.depurated.length, 'depurado', 'depurados') : '',
+      x.upToDate ? n(x.upToDate, 'ya estaba al día', 'ya estaban al día') : '',
+      x.empty ? n(x.empty, 'sin líneas', 'sin líneas') : '',
+    ].filter(Boolean);
+    return parts.length ? parts.join(' · ') : 'nada que depurar';
+  };
+  const running = b?.state === 'run';
+  return (
+    <section class="notice dep-all" aria-label="Depurar repertorios" aria-live="polite">
+      <span class="dep-all-text">
+        <b>Depuración</b>:{' '}
+        {running
+          ? <>revisando {Math.min(b!.seen + 1, b!.total)} de {b!.total}{b!.current ? <> · «{b!.current}»</> : ''}{job && job.state === 'run' && job.worldName === b!.current ? ` · ${Math.round(depProgress(job) * 100)} %` : ''}…</>
+          : b
+            ? <>{b.state === 'stopped' ? `se detuvo tras ${b.seen} de ${b.total}` : 'listo'}: {summary(b)}.{b.stop ? ` ${b.stop}` : ''}</>
+            : <>revisa {list.length === 1 ? 'el repertorio' : `los ${list.length} repertorios`} y depura {list.length === 1 ? 'si no está' : 'los que no están'} al día, uno tras otro, en este dispositivo y con tu cuenta de Lichess.</>}
+        {b && b.failed.length > 0 && <span class="dep-all-failed">{b.failed.map((f) => <>No se pudo depurar «{f.name}»: {f.error} </>)}</span>}
+        {!lichessToken && !running && <span class="dep-all-failed">Entra con tu cuenta de Lichess en este dispositivo para depurar desde la Sala.</span>}
+      </span>
+      {running
+        ? <button type="button" class="btn ghost small" onClick={() => depBatch.stop()}>Detener</button>
+        : <button type="button" class="btn small" disabled={!lichessToken || !list.length} onClick={() => lichessToken && depurateAll(list, token, lichessToken)}>Depurar los que no estén al día</button>}
     </section>
   );
 }

@@ -292,6 +292,22 @@ function validRedirect(v: unknown): string {
 }
 
 /** `autoApprove`: new accounts start approved (local development and automated checks only; never in production). */
+/** The line a saved game played without errors, as a medal's fingerprint (null if it erred or the moves do not replay). */
+function perfectLineFp(g: GameRecord): string | null {
+  if (g.lineErrors !== 0 || !g.linePlies || !Array.isArray(g.sans) || g.sans.length < g.linePlies) return null;
+  try {
+    const c = g.startFen ? new Chess(g.startFen) : new Chess();
+    const uci: string[] = [];
+    for (const san of g.sans.slice(0, g.linePlies)) {
+      const m = c.move(san);
+      uci.push(m.from + m.to + (m.promotion ?? ''));
+    }
+    return lineFingerprint(g.userColor, { fen: g.startFen, uci: uci.join(' ') });
+  } catch {
+    return null;
+  }
+}
+
 export function createApp(getKV: () => Promise<KV>, masterHash: string | undefined, opts: { lichess?: LichessClient; autoApprove?: boolean } = {}) {
   const keys = masterHash ? deriveKeys(masterHash) : null;
   const lichess = opts.lichess ?? lichessClient();
@@ -1037,6 +1053,23 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     if (a === 'medals' && !b && M === 'GET') {
       const u = await userOf(kv, req, true);
       const medals = (await kv.get<Record<string, Medal>>(K.medals(u.id))) ?? {};
+      // medals from before games were told apart: whether a saved game played the line without errors, once
+      if (Object.values(medals).some((m) => m.games === undefined)) {
+        const ids = await kv.smembers(K.userGames(u.id));
+        const games = ids.length ? ((await kv.mget<GameRecord>(ids.map(K.game))).filter(Boolean) as GameRecord[]) : [];
+        const played = new Map<string, string[]>();
+        for (const g of games) {
+          const fp = perfectLineFp(g);
+          if (fp) played.set(fp, [...(played.get(fp) ?? []), g.date]);
+        }
+        for (const m of Object.values(medals)) {
+          if (m.games !== undefined) continue;
+          const dates = (played.get(m.fp) ?? []).sort();
+          m.games = dates.length;
+          if (dates.length) m.firstGame = dates[0];
+        }
+        await kv.set(K.medals(u.id), medals);
+      }
       return { status: 200, body: { medals: Object.values(medals) } };
     }
 
@@ -1051,14 +1084,18 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (!line) fail(404, 'line_not_found', 'Esa línea ya no existe en el capítulo.');
       if (p.errors !== 0 || p.hints !== 0) fail(400, 'not_perfect', 'El emblema exige la línea sin errores ni ayudas.');
       if (p.startPly !== 0) fail(400, 'not_from_start', 'El emblema exige empezar desde la jugada 1.');
+      // in a game (Entrenar) the card takes its colours; Netero alone unlocks it in greys
+      const inGame = p.via === 'game';
       const fp = lineFingerprint(rep!.color, line!);
       const all = (await kv.get<Record<string, Medal>>(K.medals(user.id))) ?? {};
       const prev = all[fp];
       const now = new Date().toISOString();
+      const games = (prev?.games ?? 0) + (inGame ? 1 : 0);
+      const firstGame = prev?.firstGame ?? (inGame ? now : undefined);
       const medal: Medal = {
         fp, worldId: world.id, repId: rep!.id, repName: rep!.name, color: rep!.color,
         event: line!.event, white: line!.white, black: line!.black, plies: line!.uci.split(' ').length,
-        first: prev?.first ?? now, last: now, count: (prev?.count ?? 0) + 1,
+        first: prev?.first ?? now, last: now, count: (prev?.count ?? 0) + 1, games, ...(firstGame ? { firstGame } : {}),
       };
       all[fp] = medal;
       await kv.set(K.medals(user.id), all);

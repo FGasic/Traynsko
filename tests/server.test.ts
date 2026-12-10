@@ -7,6 +7,7 @@ import { lineFingerprint } from '../shared/atlas';
 import { lineKey } from '../shared/picks';
 import { lichessClient } from '../server/lichess';
 import { botAcceptsDraw, botOffersDraw, position } from '../src/lib/draws';
+import { Chess } from 'chess.js';
 
 const kv = memoryKV();
 const fakeLichess = {
@@ -127,14 +128,39 @@ const login = (code: string, ip = '2.2.2.2') => call('POST', '/api/auth/lichess'
   check(fp === lineFingerprint('w', line0), 'fingerprint shared with the app');
   r = await call('POST', '/api/medals', { repId, lineId: line0.id, startPly: 0, errors: 0, hints: 0 }, wt, '1.1.1.1', ut); check((r.body as any).isNew === false && (r.body as any).medal.count === 2, 'medal revalidated');
   r = await call('GET', '/api/medals', {}, undefined, '1.1.1.1', ut); check((r.body as any).medals.length === 1, 'medals list');
+  check((r.body as any).medals[0].games === 0 && !(r.body as any).medals[0].firstGame, 'a card won outside a game stays in greys');
+  r = await call('POST', '/api/medals', { repId, lineId: line0.id, startPly: 0, errors: 0, hints: 0, via: 'game' }, wt, '1.1.1.1', ut);
+  check((r.body as any).medal.games === 1 && !!(r.body as any).medal.firstGame && (r.body as any).medal.count === 3, 'won in a game: the card takes its colours');
+  r = await call('POST', '/api/medals', { repId, lineId: line0.id, startPly: 0, errors: 0, hints: 0, via: 'netero' }, wt, '1.1.1.1', ut);
+  check((r.body as any).medal.games === 1 && (r.body as any).medal.count === 4, 'Netero afterwards keeps the colours');
+  {
+    // medals from before games were told apart: a saved game that played the line without errors gives the colours, once
+    const [l1, l2] = [{ id: 'gone1', uci: 'd2d4 g8f6 c2c4 e7e6 b1c3 f8b4' }, { id: 'gone2', uci: 'd2d4 d7d5 c2c4' }];
+    const c = new Chess();
+    const sans = l1.uci.split(' ').map((u: string) => c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san);
+    r = await call('POST', '/api/games', { game: { ...game, repId, lineId: l1.id, sans: [...sans, ...(c.moves().slice(0, 1))], clocks: [...sans, 0].map(() => 1000), linePlies: sans.length, lineErrors: 0 } }, wt, '1.1.1.1', ut);
+    check(r.status === 200, 'a game playing a line without errors');
+    r = await call('POST', '/api/games', { game: { ...game, repId, lineId: l2.id, sans: ['d4', 'd5'], clocks: [1000, 1000], linePlies: 2, lineErrors: 0 } }, wt, '1.1.1.1', ut);
+    const all = (await kv.get<Record<string, any>>('tr:um:francogasic'))!;
+    const old = (l: any) => ({ fp: lineFingerprint('w', l), worldId: wid, repId, repName: 'Blancas', color: 'w', event: '', white: '', black: '', plies: l.uci.split(' ').length, first: '2026-11-01T00:00:00.000Z', last: '2026-11-01T00:00:00.000Z', count: 1 });
+    all[lineFingerprint('w', l1)] = old(l1);
+    all[lineFingerprint('w', l2)] = old(l2);
+    await kv.set('tr:um:francogasic', all);
+    r = await call('GET', '/api/medals', {}, undefined, '1.1.1.1', ut);
+    const m = new Map<string, any>((r.body as any).medals.map((x: any) => [x.fp, x]));
+    check(m.get(lineFingerprint('w', l1)).games === 1 && !!m.get(lineFingerprint('w', l1)).firstGame, 'old card: a perfect saved game of its line gives the colours');
+    check(m.get(lineFingerprint('w', l2)).games === 0, 'old card: a game that stopped short does not');
+    check(m.get(lineFingerprint('w', line0)).games === 1, 'cards already told apart are left as they are');
+    check(Object.values((await kv.get<Record<string, any>>('tr:um:francogasic'))!).every((x: any) => typeof x.games === 'number'), 'worked out once, then kept');
+  }
   check(lineFingerprint('w', { uci: 'd2d4 g8f6' }) !== lineFingerprint('b', { uci: 'd2d4 g8f6' }), 'colour is part of the fingerprint');
   check(lineFingerprint('w', { uci: 'd2d4  g8f6 ' }) === lineFingerprint('w', { fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', uci: 'd2d4 g8f6' }), 'fingerprint normalises');
   // sign out everywhere, then delete the account
   r = await call('POST', '/api/me/logout-all', {}, undefined, '1.1.1.1', ut); check(r.status === 200, 'logout all');
   r = await call('GET', '/api/me', {}, undefined, '1.1.1.1', ut); check(r.status === 401, 'old token dead after logout-all');
   r = await login('FrancoGasic'); const ut2 = (r.body as any).token;
-  r = await call('GET', '/api/medals', {}, undefined, '1.1.1.1', ut2); check((r.body as any).medals.length === 1, 'medals survive a new login');
-  r = await call('DELETE', '/api/me', {}, undefined, '1.1.1.1', ut2); check(r.status === 200 && (r.body as any).games === 3, 'delete account');
+  r = await call('GET', '/api/medals', {}, undefined, '1.1.1.1', ut2); check((r.body as any).medals.length === 3, 'medals survive a new login');
+  r = await call('DELETE', '/api/me', {}, undefined, '1.1.1.1', ut2); check(r.status === 200 && (r.body as any).games === 5, 'delete account');
   r = await call('GET', '/api/me', {}, undefined, '1.1.1.1', ut2); check(r.status === 401, 'deleted account token dead');
   r = await call('GET', '/api/admin/overview', {}, admin);
   check(!(r.body as any).worlds[0].players.some((p: any) => p.name === 'FrancoGasic'), 'account games removed');

@@ -52,7 +52,7 @@ interface Props {
   isMaster: boolean;
   account: boolean;
   medalFps: Set<string>;
-  onAwardMedal(rep: RepMeta, line: Line): Promise<AwardResult>;
+  onAwardMedal(rep: RepMeta, line: Line, via: 'game' | 'netero'): Promise<AwardResult>;
   onSaveGame(g: NewGame): Promise<SaveResult>;
   onUpdateSettings(p: Partial<Settings>): void;
   onOpenMaster(): void;
@@ -346,7 +346,7 @@ export function TrainScreen(p: Props) {
     const owner = sess.current;
     setMedal({ kind: 'pending' });
     try {
-      const r = await pRef.current.onAwardMedal(m.rep, m.line);
+      const r = await pRef.current.onAwardMedal(m.rep, m.line, 'game');
       if (sess.current === owner) setMedal({ kind: 'earned', ...r });
     } catch (e: any) {
       if (sess.current === owner) setMedal({ kind: 'error', message: e?.message ?? 'No se pudo registrar el emblema.' });

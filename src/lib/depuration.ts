@@ -5,7 +5,7 @@
  * device, only for candidates never checked), side by side, then keeps the result in the repertoire for everyone
  * with access. One at a time.
  */
-import { analyseCoverage, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { analyseCoverage, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, needsDepuration, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
 import { posKey, traceLine } from '../../shared/repertoire';
 import { judgeReplies, ORDER, orderCandidates, replyOk, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
@@ -230,4 +230,88 @@ async function run(inp: DepInput) {
   });
   j.state = 'done';
   emit();
+}
+
+/* ---------- «Depurar los que no estén al día», from the Sala ---------- */
+
+/** The master's round of the repertoires: each one checked, and depurated if it is not up to date, one after another. */
+export interface DepBatch {
+  state: 'run' | 'done' | 'stopped';
+  total: number;
+  /** repertoires already looked at */
+  seen: number;
+  /** the one being looked at or depurated */
+  current: string | null;
+  depurated: string[];
+  upToDate: number;
+  /** without lines to depurate */
+  empty: number;
+  failed: { name: string; error: string }[];
+  /** why the round stopped before the end (the Lichess connection, the daily quota, or the master) */
+  stop?: string;
+}
+
+let batch: DepBatch | null = null;
+const batchListeners = new Set<(b: DepBatch | null) => void>();
+const batchCopy = (b: DepBatch): DepBatch => ({ ...b, depurated: [...b.depurated], failed: [...b.failed] });
+const emitBatch = () => { const b = batch ? batchCopy(batch) : null; batchListeners.forEach((f) => f(b)); };
+
+export const depBatch = {
+  get: (): DepBatch | null => (batch ? batchCopy(batch) : null),
+  subscribe(f: (b: DepBatch | null) => void) { batchListeners.add(f); return () => { batchListeners.delete(f); }; },
+  running: () => batch?.state === 'run',
+  /** No new depuration starts; the one running finishes. */
+  stop() { if (batch?.state === 'run') { batch.state = 'stopped'; batch.stop = 'Detenida por el maestro: la depuración en curso termina.'; emitBatch(); } },
+};
+
+/** The current job's end (done or failed). */
+function jobEnd(): Promise<DepJob | null> {
+  return new Promise((done) => {
+    const off = depJob.subscribe((j) => { if (!j || (j.state !== 'run' && j.state !== 'saving')) { off(); done(j); } });
+  });
+}
+
+/**
+ * Goes through the repertoires as the master (each one entered with the Sala's key) and depurates those that are not
+ * up to date, one at a time on this device, with this device's Lichess token. A depuration already running finishes
+ * first. Without the Lichess connection or past the daily quota the round stops; any other failure is noted and it
+ * goes on with the next.
+ */
+export async function depurateAll(worlds: { id: string; name: string }[], adminToken: string, lichessToken: string): Promise<void> {
+  if (batch?.state === 'run') return;
+  const b: DepBatch = { state: 'run', total: worlds.length, seen: 0, current: null, depurated: [], upToDate: 0, empty: 0, failed: [] };
+  batch = b;
+  emitBatch();
+  for (const w of worlds) {
+    if (b.state !== 'run') break;
+    b.current = w.name;
+    emitBatch();
+    try {
+      const { token } = await api.admin.enter(adminToken, w.id);
+      const [c, prev] = await Promise.all([api.content(token), api.depuration(token)]);
+      const reps = c.reps.filter((r) => r.lines.length > 0);
+      if (!reps.length || !c.coverage || !c.order) b.empty++;
+      else if (!needsDepuration(prev, covLinesOf(reps), c.coverage.doors)) b.upToDate++;
+      else {
+        if (depJob.running()) await jobEnd();
+        const end = jobEnd();
+        if (!startDepuration({ worldId: w.id, worldName: w.name, worldToken: token, lichessToken, reps, coverage: c.coverage, order: c.order, account: false, prev })) {
+          throw new Error('Ya hay una depuración en marcha.');
+        }
+        const j = await end;
+        if (j?.state === 'done') b.depurated.push(w.name);
+        else {
+          b.failed.push({ name: w.name, error: j?.error ?? 'Se interrumpió.' });
+          if (j?.code === 'lichess_token' || j?.code === 'lichess_quota') { b.state = 'stopped'; b.stop = j.error; }
+        }
+      }
+    } catch (e) {
+      b.failed.push({ name: w.name, error: e instanceof Error ? e.message : String(e) });
+    }
+    b.seen++;
+    emitBatch();
+  }
+  if (b.state === 'run') b.state = 'done';
+  b.current = null;
+  emitBatch();
 }

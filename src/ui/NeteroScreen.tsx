@@ -48,7 +48,7 @@ interface Props {
   neteroError: string | null;
   onRetryLoad(): void;
   medalFps: Set<string>;
-  onAwardMedal(rep: RepMeta, line: Line): Promise<AwardResult>;
+  onAwardMedal(rep: RepMeta, line: Line, via: 'game' | 'netero'): Promise<AwardResult>;
   /** Saves a finished session (account only). Throws with a message when it fails. */
   onSave(s: NeteroSummary): Promise<NeteroResult>;
   onUpdateSettings(p: Partial<Settings>): void;
@@ -250,7 +250,7 @@ export function NeteroScreen(p: Props) {
     }
     // the first clean pass of a line earns its emblem, if the player didn't have it yet
     if (e.pass === 1 && pRef.current.account && !pRef.current.medalFps.has(lineFingerprint(item.rep.color, item.line))) {
-      pRef.current.onAwardMedal(item.rep, item.line).catch(() => { /* the line is still done; the Atlas shows what was saved */ });
+      pRef.current.onAwardMedal(item.rep, item.line, 'netero').catch(() => { /* the line is still done; the Atlas shows what was saved */ });
     }
   }
 
