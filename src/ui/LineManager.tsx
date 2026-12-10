@@ -86,7 +86,8 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
   }, [allViews, statOf]);
   const ranked = useMemo(() => {
     if (sort === 'mine') return null;
-    const pick = (v: LineView) => (sort === 'prob' ? shareOf.get(v) ?? null : statOf.get(v)?.e ?? null);
+    // «Más fuerte»: the opponent's strongest first, the worst score for the player (where attention is needed)
+    const pick = (v: LineView) => { if (sort === 'prob') return shareOf.get(v) ?? null; const e = statOf.get(v)?.e; return typeof e === 'number' ? -e : null; };
     const shown = hits ? allViews.filter((v) => hits.has(v.rep.id + ':' + v.key)) : allViews;
     return shown.map((v, i) => ({ v, i, x: pick(v) })).sort((a, b) => (a.x === null ? (b.x === null ? a.i - b.i : 1) : b.x === null ? -1 : b.x - a.x || a.i - b.i));
   }, [sort, statOf, shareOf, allViews, hits]);
@@ -166,7 +167,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
         <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: 'Mi orden' }, { value: 'prob', label: 'Más probable' }, { value: 'eval', label: 'Más fuerte' }]} onChange={(v) => setSort(v as Sort)} />
         {sort !== 'mine' && (
           <p class="lm-order-text">
-            {sort === 'prob' ? 'Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).' : 'Primero las que acaban mejor para ti, según Stockfish.'}
+            {sort === 'prob' ? 'Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).' : 'Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.'}
             {withData === 0 ? ' Aún no hay datos: pulsa «Depuración del repertorio».' : withData < total ? ` Sin datos (al final): ${total - withData}, nuevas o cambiadas desde la última depuración.` : ''}
             {' '}Es solo una vista: no cambia tus conjuntos ni el orden de entrenamiento.
           </p>
@@ -192,10 +193,10 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       )}
 
       {ranked && (
-        <ol class="lm-lines lm-ranked" aria-label={sort === 'prob' ? 'Líneas, de más a menos probable' : 'Líneas, de más a menos fuerte'}>
+        <ol class="lm-lines lm-ranked" aria-label={sort === 'prob' ? 'Líneas, de más a menos probable' : 'Líneas, de la más fuerte del rival a la más cómoda para ti'}>
           {ranked.map(({ v, x }, i) => (
             <LineRow v={v} key={v.rep.id + ':' + v.key} rank={i + 1} chapter={reps.length > 1 ? v.rep.name : undefined}
-              stat={x === null ? '—' : sort === 'prob' ? shareText(x) : scoreText(x)} statKind={x === null ? 'none' : sort === 'eval' ? (x > 40 ? 'good' : x < -80 ? 'bad' : 'even') : 'prob'}
+              stat={x === null ? '—' : sort === 'prob' ? shareText(x) : scoreText(-x)} statKind={x === null ? 'none' : sort === 'eval' ? (-x > 40 ? 'good' : -x < -80 ? 'bad' : 'even') : 'prob'}
               on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(v.rep.id + ':' + v.key)} full={full === v.rep.id + ':' + v.key}
               onFull={() => setFull(full === v.rep.id + ':' + v.key ? null : v.rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))}
               onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} dragging={false} />

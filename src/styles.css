@@ -1574,6 +1574,8 @@ a.mb-name:hover { text-decoration: underline; }
 .gap-chap { color: var(--text-mute); font-size: 12.5px; }
 .gap-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; max-width: 330px; }
 .gaps-more { align-self: flex-start; }
+.gaps-export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.gaps-export > span { font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--gold-mid); margin-right: 2px; }
 .gaps-fold { border-top: 1px solid var(--line); padding-top: 8px; }
 .gaps-fold > summary { cursor: pointer; color: var(--text-dim); font-size: 14px; padding: 4px 0; }
 .gaps-fold[open] > summary { margin-bottom: 8px; }
@@ -1685,18 +1687,15 @@ button.acard { cursor: pointer; }
 /* a legendary card: a thicker metal border that fades into a halo of its metal (hidden cards too: what the collection is missing) */
 .acard.m-plata, .acard.m-oro, .acard.m-bronce { --r-glow: var(--m-glow); --r-foil: .42; border: 3px solid transparent; background: var(--card-bg) padding-box, var(--metal) border-box; }
 .acard.m-plata:not(.earned), .acard.m-oro:not(.earned), .acard.m-bronce:not(.earned) { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .4); }
-.acard-grid li { position: relative; }
+.acard-grid li { position: relative; display: flex; }
+.acard-grid li > .acard { flex: 1; }
 .acard-grid li.leg::before { content: ""; position: absolute; inset: -4px; border-radius: 14px; background: var(--metal); filter: blur(9px); opacity: .7; pointer-events: none; }
 .acard-grid li.leg > .acard { position: relative; z-index: 1; }
 .acard.big.m-plata, .acard.big.m-oro, .acard.big.m-bronce { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 18px 50px rgba(0, 0, 0, .5), 0 0 34px 6px var(--m-glow); }
-/* won only with Netero: in greys (board, card, foil) until a game gives it its colours; the player's choices keep theirs */
-.acard.grey { --card-bg: linear-gradient(180deg, #2c3036, #17191d); --r-glow: rgba(200, 200, 200, .12); }
-.acard.grey:not(.m-plata):not(.m-oro):not(.m-bronce) { border-color: rgba(255, 255, 255, .2); }
-.acard.grey .acard-art { filter: grayscale(1) contrast(.95); }
+/* won only with Netero: the whole card in greys, border and halo too, until a game gives it its colours */
+.acard.grey { filter: grayscale(1); }
 .acard.grey .acard-foil { display: none; }
-.acard.grey .acard-title { color: #e2e2e2; }
-.acard.grey.earned .acard-meta { color: #c9c9c9; }
-.acard-grid li.leg.grey::before { opacity: .4; }
+.acard-grid li.leg.grey::before { filter: blur(9px) grayscale(1); }
 .acard:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
 .acard-band { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; }
 .acard-title { min-width: 0; font-family: var(--font-display); font-size: 14px; font-weight: 800; letter-spacing: .02em; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

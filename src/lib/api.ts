@@ -98,8 +98,9 @@ export const api = {
   explorer: (fen: string, token: string) => call<import('./explorer').ExplorerAnswer>('POST', 'explorer', { fen, token }),
   /** Many positions at once (null: not asked yet, ask again; `busy`: Lichess asked to wait). */
   /** `masters`: only the masters' base (the player's own moves against theory). */
-  explorerBatch: (fens: string[], token: string | null, masters = false) =>
-    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}), ...(masters ? { dbs: 'masters' } : {}) }),
+  /** `session`: the repertoire's session (the master's has no daily quota) */
+  explorerBatch: (fens: string[], token: string | null, masters = false, session?: string) =>
+    call<{ answers: (import('./explorer').ExplorerAnswer | null)[]; busy: boolean; queued?: boolean; quota?: boolean }>('POST', 'explorer/batch', { fens, ...(token ? { token } : {}), ...(masters ? { dbs: 'masters' } : {}) }, session),
   me: () => call<{ user: UserInfo; medals: number; hideRank: boolean; status: AccountStatus; request: { message: string; at: string } | null; repLimit: number }>('GET', 'me'),
   /** Ask the master for access (a new account), with an optional message. */
   requestAccess: (message: string) => call<{ status: AccountStatus }>('POST', 'me/request', { message }),
@@ -173,7 +174,7 @@ export const api = {
     removeMember: (t: string, world: string, user: string) => call<MemberList>('DELETE', `admin/worlds/${world}/members/${encodeURIComponent(user)}`, undefined, t),
     config: (t: string) => call<{ keysUntil: string; keysActive: boolean }>('GET', 'admin/config', undefined, t),
     /** This month's use of what everyone shares: positions Lichess answered (total, top accounts) and depurations. */
-    usage: (t: string) => call<{ month: string; lichess: number; depurations: number; perDay: number; top: { id: string; name: string; n: number }[] }>('GET', 'admin/usage', undefined, t),
+    usage: (t: string) => call<{ month: string; lichess: number; depurations: number; perDay: number; requests: number; calls: number; ms: number; bytes: number; top: { id: string; name: string; n: number }[] }>('GET', 'admin/usage', undefined, t),
     /** Until when the old keys open their repertoire (a past date ends them now). */
     setKeysUntil: (t: string, keysUntil: string) => call<{ keysUntil: string; keysActive: boolean }>('PATCH', 'admin/config', { keysUntil }, t),
     /** What happened in a repertoire, newest first. */

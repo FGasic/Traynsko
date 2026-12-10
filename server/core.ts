@@ -312,6 +312,13 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
   const keys = masterHash ? deriveKeys(masterHash) : null;
   const lichess = opts.lichess ?? lichessClient();
 
+  /** A request made with the master's session: the Sala's key, or a repertoire entered with it (signed, so no lookup). */
+  function masterSession(req: Req): boolean {
+    if (!keys || !req.auth) return false;
+    const s = readToken<Session>(req.auth.replace(/^Bearer\s+/i, ''), keys.sign);
+    return !!s && ((s.k === 'a' && s.exp >= Date.now()) || (s.k === 'w' && !!s.adm));
+  }
+
   async function limit(kv: KV, scope: string, ip: string, max: number, windowSec: number) {
     const n = await kv.hit(K.rl(scope, ip), windowSec);
     if (n > max) fail(429, 'too_many', 'Demasiados intentos. Espera unos minutos y vuelve a probar.');
@@ -908,7 +915,9 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
      */
     if (a === 'explorer' && b === 'batch' && !c && M === 'POST') {
       const u = await userOf(kv, req, true);
-      await limit(kv, 'explorer-batch', 'u:' + u.id, 300, 600);
+      // the master (the Sala's key, or a repertoire entered with it) has no limits: they are for everyone else
+      const master = masterSession(req);
+      if (!master) await limit(kv, 'explorer-batch', 'u:' + u.id, 300, 600);
       const raw = req.body?.fens;
       if (!Array.isArray(raw) || !raw.length || raw.length > EXPLORER_BATCH) fail(400, 'invalid', `Envía entre 1 y ${EXPLORER_BATCH} posiciones.`);
       const poss = (raw as unknown[]).map((f) => {
@@ -924,24 +933,27 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const tokenOk = !!t && t.length <= 200 && /^[\w.-]+$/.test(t) && !!lichess.explore;
       if (out.every(Boolean)) return { status: 200, body: { answers: out, busy: false } };
       if (!tokenOk) fail(401, 'lichess_token', 'Conecta con Lichess para analizar el repertorio.');
-      // what everyone shares: the daily quota (not for the master), then the turn to ask Lichess
+      // what everyone shares: the daily quota (not for the master), then the turn to ask Lichess (one at a time, so
+      // that Lichess does not turn everyone away)
       const day = new Date().toISOString().slice(0, 10);
-      const used = (await kv.get<number>(K.lxDay(u.id, day))) ?? 0;
-      if (used >= SHARED.perDay) return { status: 200, body: { answers: out, busy: false, quota: true } };
+      const used = master ? 0 : (await kv.get<number>(K.lxDay(u.id, day))) ?? 0;
+      const over = (n: number) => !master && n >= SHARED.perDay;
+      if (over(used)) return { status: 200, body: { answers: out, busy: false, quota: true } };
       if (!(await kv.setnx(K.lxLease, u.id, SHARED.leaseMs)) && (await kv.get<string>(K.lxLease)) !== u.id) {
         return { status: 200, body: { answers: out, busy: false, queued: true } };
       }
-      let busy = false, asked = 0;
+      let busy = false, asked = 0, requests = 0;
       const started = Date.now();
       try {
         for (const [i, p] of poss.entries()) {
           if (out[i] || busy) continue;
-          if (Date.now() - started > EXPLORER_BUDGET_MS || used + asked >= SHARED.perDay) break;
+          if (Date.now() - started > EXPLORER_BUDGET_MS || over(used + asked)) break;
           const got = { ...found[i] };
           let answered = true;
           for (const db of dbs) {
             if (got[db]) continue;
             try {
+              requests++;
               got[db] = await lichess.explore!(db, `${p} 0 1`, t);
               await kv.set(K.explorer(db, p), got[db], db === 'masters' ? 30 * 86400 : 7 * 86400);
             } catch (e) {
@@ -955,14 +967,18 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         }
       } finally {
         await kv.del(K.lxLease);
+        // what it cost, for the Sala: positions and requests answered by Lichess, and the server's time
+        const month = day.slice(0, 7);
         if (asked) {
-          await kv.incrby(K.lxDay(u.id, day), asked, 2 * 86400);
-          const month = day.slice(0, 7);
+          if (!master) await kv.incrby(K.lxDay(u.id, day), asked, 2 * 86400);
           await kv.hincrby(K.use(month), 'lichess', asked);
           await kv.hincrby(K.use(month), 'u:' + u.id, asked);
         }
+        if (requests) await kv.hincrby(K.use(month), 'requests', requests);
+        await kv.hincrby(K.use(month), 'calls', 1);
+        await kv.hincrby(K.use(month), 'ms', Date.now() - started);
       }
-      return { status: 200, body: { answers: out, busy, ...(used + asked >= SHARED.perDay ? { quota: true } : {}) } };
+      return { status: 200, body: { answers: out, busy, ...(over(used + asked) ? { quota: true } : {}) } };
     }
 
     if (a === 'me' && !b && M === 'GET') {
@@ -1313,6 +1329,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
       await kv.set(K.dep(w.id), doc);
       await kv.hincrby(K.use(doc.at.slice(0, 7)), 'depurations', 1);
+      await kv.hincrby(K.use(doc.at.slice(0, 7)), 'bytes', JSON.stringify(doc).length);
       await recount(kv, w);
       await kv.set(K.world(w.id), w);
       return { status: 200, body: { depuration: doc } };
@@ -1839,6 +1856,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           status: 200,
           body: {
             month, lichess: Number(all.lichess) || 0, depurations: Number(all.depurations) || 0, perDay: SHARED.perDay,
+            // what it cost: requests to Lichess, calls to the server and their time, and what the depurations keep
+            requests: Number(all.requests) || 0, calls: Number(all.calls) || 0, ms: Number(all.ms) || 0, bytes: Number(all.bytes) || 0,
             top: top.map((t, i) => ({ ...t, name: users[i]?.name ?? t.id })),
           },
         };

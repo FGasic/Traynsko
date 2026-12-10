@@ -20,6 +20,8 @@ import { MoveGuide } from './MoveGuide';
 import { MiniBoard } from './NeteroScreen';
 import { useEscape } from './OwnEditor';
 import { plural } from './format';
+import { Icon } from './parts';
+import { gapsToPgn, saveFile } from '../lib/pgnOut';
 
 const pct = (x: number) => (x >= 0.995 ? '100 %' : x < 0.01 ? '<1 %' : `${Math.round(x * 100)} %`);
 const games = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)} mil` : n.toLocaleString('es-ES'));
@@ -93,9 +95,11 @@ interface Props {
   boardTheme: string;
   coords: boolean;
   toast(t: string, k?: 'info' | 'good' | 'bad'): void;
+  /** the repertoire's name, for the downloaded PGN */
+  title: string;
 }
 
-export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardTheme, coords, toast }: Props) {
+export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardTheme, coords, toast, title }: Props) {
   const lines = useMemo(() => covLinesOf(reps.filter((r) => r.lines.length > 0)), [reps]);
   const colors = useMemo(() => [...new Set(lines.map((l) => l.color))], [lines]);
   const doors = settings.doors;
@@ -124,6 +128,16 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
     setBusy(null);
     busyRef.current = false;
     if (ok) toast(on ? `${g.label} ignorada: ya no cuenta.` : `${g.label} vuelve a la lista.`);
+  }
+
+  /** The brechas, the grietas or both (not the ignored ones) as a PGN database, one game each. */
+  function exportPgn(level: 'brecha' | 'grieta' | null) {
+    const list = main.filter((g) => !level || g.level === level);
+    if (!list.length) return;
+    const what = level === 'brecha' ? 'brechas' : level === 'grieta' ? 'grietas' : 'brechas y grietas';
+    const safe = title.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'Repertorio';
+    saveFile(`${safe} - ${what}.pgn`, gapsToPgn(list, title));
+    toast(`${plural(list.length, 'partida', 'partidas')} en el PGN: ${what}.`, 'good');
   }
 
   const row = (g: Gap, i: number) => {
@@ -201,6 +215,14 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
             <ul class="gap-list">{(all ? main : main.slice(0, SHOWN)).map(row)}</ul>
           )}
           {main.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${main.length})`}</button>}
+          {main.length > 0 && (
+            <div class="gaps-export" role="group" aria-label="Descargar en PGN">
+              <span>Descargar PGN</span>
+              {counts.brechas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn('brecha')}><Icon name="download" size={16} />Brechas</button>}
+              {counts.grietas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn('grieta')}><Icon name="download" size={16} />Grietas</button>}
+              {counts.brechas > 0 && counts.grietas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn(null)}><Icon name="download" size={16} />Todas</button>}
+            </div>
+          )}
           {grey.length > 0 && <Fold title={`Transponen o están en otro repertorio (${grey.length})`}>{() => <ul class="gap-list">{grey.map(row)}</ul>}</Fold>}
           {set.length > 0 && <Fold title={`Ignoradas (${set.length})`}>{() => <ul class="gap-list">{set.map(row)}</ul>}</Fold>}
           <p class="gaps-foot hint-text">

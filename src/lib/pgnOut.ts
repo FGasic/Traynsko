@@ -3,6 +3,7 @@ import { fmtClk } from './clock';
 import { START_FEN } from './pgn';
 
 import type { GameRecord } from '../../shared/types';
+import type { Gap } from '../../shared/coverage';
 export type { GameRecord };
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -84,4 +85,89 @@ export function linesToPgn(reps: { name: string; lines: import('../../shared/typ
     }
   }
   return out.join('\n\n') + '\n';
+}
+
+/** A percentage for a PGN comment: «41 %», «3,5 %». */
+const pctText = (x: number) => {
+  const v = x * 100;
+  return `${v >= 10 || v === 0 ? Math.round(v) : v.toFixed(1).replace('.', ',')} %`;
+};
+
+/**
+ * «Variantes no consideradas» as a PGN database: one game per brecha or grieta, from the start of the line to the
+ * opponent's move the repertoire does not cover, with what the databases say in a comment and the moves the
+ * repertoire plays there instead as variations. Ready for ChessBase or a Lichess study.
+ */
+export function gapsToPgn(gaps: Gap[], title: string): string {
+  const today = new Date();
+  const date = `${today.getFullYear()}.${String(today.getMonth() + 1).padStart(2, '0')}.${String(today.getDate()).padStart(2, '0')}`;
+  return gaps.flatMap((g, k) => {
+    try {
+    const level = g.level === 'brecha' ? 'Brecha' : 'Grieta';
+    const start = g.start && g.start.split(' ').slice(0, 4).join(' ') !== START_FEN.split(' ').slice(0, 4).join(' ') ? g.start : undefined;
+    const c = start ? new Chess(start) : new Chess();
+    const parts: string[] = [];
+    const num = () => Number(c.fen().split(' ')[5]);
+    let first = true;
+    for (const u of g.path) {
+      const white = c.turn() === 'w';
+      const n = num();
+      const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      if (white) parts.push(`${n}.`); else if (first) parts.push(`${n}...`);
+      parts.push(m.san);
+      first = false;
+    }
+    // the opponent's move the repertoire does not cover, then what the repertoire plays there instead
+    const before = c.fen();
+    const white = c.turn() === 'w';
+    const n = num();
+    const gap = c.move({ from: g.uci.slice(0, 2), to: g.uci.slice(2, 4), promotion: g.uci[4] });
+    parts.push(white ? `${n}.` : `${n}...`, gap.san);
+    const stats = [
+      g.masters?.games ? `maestros ${pctText(g.masters.share)} (${g.masters.games.toLocaleString('es-ES')} partidas)` : '',
+      g.lichess?.games ? `Lichess ${pctText(g.lichess.share)} (${g.lichess.games.toLocaleString('es-ES')} partidas)` : '',
+    ].filter(Boolean).join(' · ');
+    const cover = g.covered.map((x) => `${x.label}${x.share !== null ? ` (${pctText(x.share)})` : ''}`).join(', ');
+    parts.push(`{${level}: ${stats}.${cover ? ` El repertorio cubre ${cover}.` : ''}}`);
+    for (const x of g.covered) {
+      const alt = new Chess(before);
+      const m = alt.move({ from: x.uci.slice(0, 2), to: x.uci.slice(2, 4), promotion: x.uci[4] });
+      parts.push(`(${white ? `${n}.` : `${n}...`} ${m.san} {En el repertorio})`);
+    }
+    parts.push('*');
+    const tags: [string, string][] = [
+      ['Event', `${title} · ${level} ${k + 1}: ${g.label}`],
+      ['Site', 'Traynsko'],
+      ['Date', date],
+      ['Round', String(k + 1)],
+      ['White', g.color === 'w' ? 'Repertorio' : 'Rival'],
+      ['Black', g.color === 'b' ? 'Repertorio' : 'Rival'],
+      ['Result', '*'],
+      ['Annotator', 'Traynsko · Variantes no consideradas'],
+    ];
+    if (start) tags.push(['SetUp', '1'], ['FEN', start]);
+    const lines: string[] = [];
+    let cur = '';
+    for (const p of parts.filter(Boolean)) {
+      if (cur && (cur + ' ' + p).length > 80) { lines.push(cur); cur = p; }
+      else cur = cur ? cur + ' ' + p : p;
+    }
+    if (cur) lines.push(cur);
+    // no double quotes inside a tag: some readers do not take them even escaped
+    return [tags.map(([t, v]) => `[${t} "${esc(v.replace(/"/g, "'"))}"]`).join('\n') + '\n\n' + lines.join('\n') + '\n'];
+    } catch {
+      return [];   // a move that no longer replays: that one is left out
+    }
+  }).join('\n');
+}
+
+/** Saves text as a file in the device's downloads. */
+export function saveFile(name: string, text: string, type = 'application/x-chess-pgn') {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }

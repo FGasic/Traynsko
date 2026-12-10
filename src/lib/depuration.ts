@@ -143,7 +143,7 @@ async function run(inp: DepInput) {
 
   // the rival's replies of the candidates first (few positions, most of them cached): Stockfish needs them
   const replies: Promise<Map<string, CovAnswer>> = replyPositions.size
-    ? fetchPositions([...replyPositions.values()], inp.lichessToken, (p) => { j.ord.replies = { done: p.done, total: p.total }; waitFor(p); }, signal)
+    ? fetchPositions([...replyPositions.values()], inp.lichessToken, (p) => { j.ord.replies = { done: p.done, total: p.total }; waitFor(p); }, signal, inp.worldToken)
         .finally(() => { delete j.ord.replies; emit(); })
     : Promise.resolve(new Map());
 
@@ -153,10 +153,10 @@ async function run(inp: DepInput) {
     const colors = [...new Set(lines.map((l) => l.color))];
     const elsewhere = inp.account ? await loadElsewhere(colors, inp.worldId).catch(() => ({ map: new Map<string, string>(), sig: '' })) : { map: new Map<string, string>(), sig: '' };
     const answers = plan.nodes.length
-      ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal)
+      ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal, inp.worldToken)
       : new Map();
     const masters = own.size
-      ? await fetchMasters([...own.values()], inp.lichessToken, (p) => { j.th.done = p.done; j.th.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal)
+      ? await fetchMasters([...own.values()], inp.lichessToken, (p) => { j.th.done = p.done; j.th.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal, inp.worldToken)
       : new Map();
     j.cov.finished = true;
     emit();
