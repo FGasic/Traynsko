@@ -53,30 +53,43 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
 }
 
 /**
- * A card's rarity in the Atlas: how often the opponent goes into its line (its chance from the repertoire's door,
- * worked out by the «Depuración»), compared with the other lines of the same repertoire — long lines are all
- * unlikely in absolute terms, so the tiers go by rank, like a pack of cards: the likeliest half are common, then
- * a quarter rare, then epic, and the last 8 % legendary. The rarer, the harder to come across, and the more it is
- * worth having.
+ * The Atlas's medals (in place of rarity): silver for the 3 lines the opponent plays most, then, among the rest,
+ * gold for the 3 strongest (the final score from the player's side), then, among what is left, bronze for the 3
+ * longest. Ties go by frequency, then strength, then length (more moves weigh more), then the order given. A line
+ * without a chance can't be silver, nor one without a score gold; and with no chances at all (the repertoire was
+ * never depurated) there are no medals: bronze alone would move once silver and gold are known.
  */
-export type Rarity = 'comun' | 'rara' | 'epica' | 'legendaria';
-export const RARITY: Record<Rarity, { label: string; upTo: number }> = {
-  comun: { label: 'Común', upTo: 0.5 },
-  rara: { label: 'Rara', upTo: 0.75 },
-  epica: { label: 'Épica', upTo: 0.92 },
-  legendaria: { label: 'Legendaria', upTo: 1 },
+export type Metal = 'plata' | 'oro' | 'bronce';
+export const METALS: Metal[] = ['plata', 'oro', 'bronce'];
+export const METAL: Record<Metal, { label: string; what: string; glyph: string }> = {
+  plata: { label: 'Plata', what: 'de las 3 que más te jugarán', glyph: '%' },
+  oro: { label: 'Oro', what: 'de las 3 más fuertes', glyph: '+' },
+  bronce: { label: 'Bronce', what: 'de las 3 más largas', glyph: '↔' },
 };
-export const RARITIES: Rarity[] = ['comun', 'rara', 'epica', 'legendaria'];
+/** How many lines get each medal. */
+export const PER_METAL = 3;
 
-/** The rarity of each chance (aligned; null without one: not depurated yet, or out of the analysis). */
-export function rarities(ps: (number | null | undefined)[]): (Rarity | null)[] {
-  const known = ps.filter((p): p is number => typeof p === 'number' && isFinite(p)).sort((a, b) => b - a);
-  return ps.map((p) => {
-    if (typeof p !== 'number' || !isFinite(p)) return null;
-    // the place of the first line as likely as this one (equal chances, equal rarity)
-    const q = known.indexOf(p) / known.length;
-    return RARITIES.find((r) => q < RARITY[r].upTo) ?? 'legendaria';
-  });
+/** Each line's medal (aligned; null for none): `p` its chance, `e` its final score (centipawns, its side), `plies` its length. */
+export function metals(xs: { p?: number | null; e?: number | null; plies: number }[], per = PER_METAL): (Metal | null)[] {
+  const num = (v: number | null | undefined) => (typeof v === 'number' && isFinite(v) ? v : -Infinity);
+  const val = { p: (i: number) => num(xs[i].p), e: (i: number) => num(xs[i].e), n: (i: number) => xs[i].plies };
+  type K = keyof typeof val;
+  const by = (...ks: K[]) => (a: number, b: number) => {
+    for (const k of ks) {
+      const x = val[k](a), y = val[k](b);
+      if (x !== y) return y > x ? 1 : -1;
+    }
+    return a - b;
+  };
+  const out: (Metal | null)[] = xs.map(() => null);
+  if (!xs.some((_, i) => val.p(i) > -Infinity)) return out;
+  const award = (metal: Metal, order: (a: number, b: number) => number, ok: (i: number) => boolean) => {
+    xs.map((_, i) => i).filter((i) => out[i] === null && ok(i)).sort(order).slice(0, per).forEach((i) => (out[i] = metal));
+  };
+  award('plata', by('p', 'e', 'n'), (i) => val.p(i) > -Infinity);
+  award('oro', by('e', 'p', 'n'), (i) => val.e(i) > -Infinity);
+  award('bronce', by('n', 'p', 'e'), () => true);
+  return out;
 }
 
 /**

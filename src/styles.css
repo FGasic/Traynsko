@@ -1647,17 +1647,21 @@ a.mb-name:hover { text-decoration: underline; }
 .ring-text b { font-family: var(--font-display); font-size: 32px; font-weight: 800; color: var(--gold-hi); }
 .ring-text b.small { font-size: 18px; }
 .ring-text span { font-size: 13px; color: var(--text-dim); }
-.atlas-rarities { display: flex; flex-wrap: wrap; gap: 6px; }
-.atlas-rpill { font-size: 12.5px; font-weight: 800; padding: 3px 9px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.atlas-metals { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.atlas-mpill { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
 
-/* rarity colours (cards, pills, words) */
-.r-comun { --r: #a9b5c4; --r-ink: #d3dbe6; --r-glow: rgba(169, 181, 196, .35); --r-foil: .18; }
-.r-rara { --r: #4ea1ff; --r-ink: #9ccbff; --r-glow: rgba(78, 161, 255, .45); --r-foil: .28; }
-.r-epica { --r: #b07cff; --r-ink: #cdb0ff; --r-glow: rgba(176, 124, 255, .5); --r-foil: .38; }
-.r-legendaria { --r: #dcb75e; --r-ink: #f3d27a; --r-glow: rgba(220, 183, 94, .6); --r-foil: .5; }
-.r-none { --r: rgba(220, 183, 94, .35); --r-ink: var(--text-mute); --r-glow: rgba(220, 183, 94, .18); --r-foil: .2; }
-b.r-comun, b.r-rara, b.r-epica, b.r-legendaria { color: var(--r-ink); }
-.atlas-rpill { background: color-mix(in srgb, var(--r) 18%, transparent); color: var(--r-ink); }
+/* medals: silver the 3 most played, gold the 3 strongest of the rest, bronze the 3 longest of what is left */
+.m-plata { --metal: linear-gradient(135deg, #ffffff, #9aa6b5 42%, #eef2f7 58%, #7d8a9c); --m-ink: #e6ebf2; --m-glow: rgba(214, 224, 238, .42); }
+.m-oro { --metal: linear-gradient(135deg, #fff4c8, #d4a43f 42%, #ffe9a3 58%, #a8761f); --m-ink: #f6d77e; --m-glow: rgba(240, 198, 90, .5); }
+.m-bronce { --metal: linear-gradient(135deg, #f6cfa8, #a8642e 42%, #ebb487 58%, #7f4619); --m-ink: #eab27f; --m-glow: rgba(205, 128, 70, .45); }
+b.m-plata, b.m-oro, b.m-bronce { color: var(--m-ink); }
+.acoin {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--metal); color: #1a1408; font-family: var(--font-body, inherit); font-style: normal; font-size: 12px; font-weight: 800; line-height: 1;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), inset 0 1px 1px rgba(255, 255, 255, .7), 0 0 10px var(--m-glow);
+}
+.acoin.big { width: 28px; height: 28px; font-size: 16px; }
+.acard-metal .acoin { display: inline-flex; vertical-align: -4px; margin-right: 6px; }
 
 .atlas-head .atlas-bar { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; }
 .atlas-head h2 { flex: none; max-width: 60%; }
@@ -1666,8 +1670,9 @@ b.r-comun, b.r-rara, b.r-epica, b.r-legendaria { color: var(--r-ink); }
 .acard-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 18px; }
 .acard {
   position: relative; display: flex; flex-direction: column; width: 100%; padding: 0; text-align: left; font: inherit; color: inherit;
-  border-radius: 10px; overflow: hidden; border: 1px solid var(--r);
-  background: linear-gradient(180deg, #183a66, #0e2140);
+  --card-bg: linear-gradient(180deg, #183a66, #0e2140); --r-glow: rgba(220, 183, 94, .18); --r-foil: .3;
+  border-radius: 10px; overflow: hidden; border: 1px solid rgba(220, 183, 94, .3);
+  background: var(--card-bg);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .4);
   transition: transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .35s;
 }
@@ -1676,16 +1681,17 @@ button.acard { cursor: pointer; }
 .acard.earned:hover { transform: perspective(900px) rotateX(6deg) rotateY(-8deg) scale(1.06); z-index: 2; }
 .acard.earned:hover .acard-foil { opacity: calc(var(--r-foil) + .3); }
 .acard.stale { filter: saturate(.35) brightness(.85); }
-.acard.hidden { background: linear-gradient(180deg, #101a2e, #0b1222); border-color: rgba(255, 255, 255, .08); box-shadow: inset 0 0 26px color-mix(in srgb, var(--r-glow) 40%, transparent); }
+.acard.hidden { --card-bg: linear-gradient(180deg, #101a2e, #0b1222); border-color: rgba(255, 255, 255, .08); box-shadow: inset 0 0 26px color-mix(in srgb, var(--r-glow) 40%, transparent); }
+/* a medal: a metal border of 2 px and its glow (hidden cards too: what the collection is missing) */
+.acard.m-plata, .acard.m-oro, .acard.m-bronce { --r-glow: var(--m-glow); --r-foil: .42; border: 2px solid transparent; background: var(--card-bg) padding-box, var(--metal) border-box; }
+.acard.m-plata:not(.earned), .acard.m-oro:not(.earned), .acard.m-bronce:not(.earned) { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .4), 0 0 14px var(--m-glow); }
 .acard:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
 .acard-band { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; }
 .acard-title { min-width: 0; font-family: var(--font-display); font-size: 14px; font-weight: 800; letter-spacing: .02em; color: var(--gold-hi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .acard.hidden .acard-title { color: var(--text-mute); letter-spacing: .2em; }
-.acard-no { flex: none; font-family: var(--font-display); font-size: 12px; font-weight: 800; color: var(--r-ink); font-variant-numeric: tabular-nums; }
+.acard-no { flex: none; font-family: var(--font-display); font-size: 12px; font-weight: 800; color: var(--m-ink, var(--gold-mid)); font-variant-numeric: tabular-nums; }
 .acard.hidden .acard-no { color: var(--text-mute); }
 .acard-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 3px; min-width: 0; }
-.acard-rarity { display: inline-flex; align-items: center; gap: 4px; flex: none; font-family: var(--font-display); font-size: 10.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--r-ink); }
-.acard-rarity i { font-style: normal; font-size: 9px; filter: drop-shadow(0 0 4px var(--r-glow)); }
 .acard-subrow { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
 /* the player's own choices on the card: the move itself, celeste when curated, violet when a novelty */
 .acard-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
@@ -1699,7 +1705,10 @@ button.acard { cursor: pointer; }
   .acard-marks .amv { font-size: 10.5px; padding: 1px 5px; }
   .acard-more { font-size: 10px; }
 }
-.atlas-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
+.atlas-legends { display: flex; flex-direction: column; gap: 6px; }
+.atlas-legend { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-dim); }
+.atlas-legend-item { display: inline-flex; align-items: center; gap: 5px; margin-right: 6px; }
+.atlas-legend .acoin { width: 18px; height: 18px; font-size: 11px; }
 .atlas-legend .amv { font-size: 11.5px; padding: 1px 7px; border-radius: 999px; }
 .atlas-legend .amv.t-n { background: linear-gradient(180deg, #e7c6ff, #a46ff0); color: #1c0b33; }
 .atlas-legend .amv.t-a { background: linear-gradient(180deg, #c9f1ff, #6cc6ef); color: #072a3b; }
@@ -1770,6 +1779,9 @@ button.acard { cursor: pointer; }
   .atlas-mini { padding: 14px; }
   .atlas-mini .ring { display: none; }
   .atlas-chip { flex: 1 1 auto; padding: 0 10px; font-size: 12px; }
+  /* four orders: two by two under their label, none stretched alone */
+  .atlas-sort { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+  .atlas-sort > span { grid-column: 1 / -1; }
   .atlas-head h2 { max-width: 50%; }
   .acard-sheet { gap: 16px; padding: 16px; }
   /* on a phone the card up close takes the whole screen: nothing of the page behind shows through the text */

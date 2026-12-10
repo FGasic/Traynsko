@@ -7,7 +7,7 @@ import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
 import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
-import { dexOrder, rarities } from '../shared/atlas';
+import { dexOrder, metals } from '../shared/atlas';
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -71,10 +71,21 @@ put(`${TRUNK} cxd5 Nxd5 e4 Nxc3`, { bxc3: 300 });
 put(`${TRUNK} Bf4 Bg7`, { e3: 140, Rc1: 10 });
 const res = analyseCoverage(plan, A);
 
-/* ---------- the Atlas: a card's rarity by its line's chance, against the repertoire's other lines ---------- */
-check(rarities([0.5, 0.3, 0.2, 0.1, null]).join() === 'comun,comun,rara,epica,', 'rarity: by rank, none without a chance');
-check(rarities(Array.from({ length: 13 }, (_, i) => 1 / (i + 2))).slice(-1)[0] === 'legendaria' && rarities(Array.from({ length: 13 }, (_, i) => 1 / (i + 2))).filter((r) => r === 'legendaria').length === 1, 'rarity: the rarest 8 % are legendary');
-check(rarities([0.2, 0.2, 0.01]).join() === 'comun,comun,rara', 'rarity: equal chances, equal rarity');
+/* ---------- the Atlas: medals — silver the most played, gold the strongest of the rest, bronze the longest of what is left ---------- */
+{
+  const L = (p: number | null, e: number | null, plies: number) => ({ p, e, plies });
+  const xs = [L(0.30, 10, 20), L(0.25, -40, 18), L(0.20, 5, 22), L(0.15, 90, 16), L(0.10, 60, 24), L(0.05, 80, 18), L(0.04, -10, 30), L(0.03, 0, 28), L(0.02, 20, 26), L(0.01, 30, 12)];
+  check(metals(xs).map((m) => m ?? '-').join() === 'plata,plata,plata,oro,oro,oro,bronce,bronce,bronce,-', 'medals: 3 silver by frequency, 3 gold by strength among the rest, 3 bronze by length among what is left');
+  // equal frequency: the stronger first, then the longer
+  check(metals([L(0.2, 0, 10), L(0.2, 50, 10), L(0.2, 0, 14), L(0.2, 0, 12)], 1).join() === ',plata,oro,bronce', 'medals: ties in frequency go to strength');
+  check(metals([L(0.2, 0, 10), L(0.2, 0, 14), L(0.2, 0, 12)], 1)[1] === 'plata', 'medals: then to length (more moves weigh more)');
+  // equal strength: the more frequent, then the longer
+  check(metals([L(0.5, 0, 10), L(0.1, 40, 10), L(0.2, 40, 10), L(0.2, 40, 16)], 1).join() === 'plata,,bronce,oro', 'medals: ties in strength go to frequency, then length');
+  // equal length: the more frequent, then the stronger
+  check(metals([L(0.5, 0, 10), L(0.4, 90, 10), L(0.1, 0, 20), L(0.2, -5, 20), L(0.2, 5, 20)], 1).join() === 'plata,oro,,,bronce', 'medals: ties in length go to frequency, then strength');
+  check(metals([L(null, 10, 20), L(null, 20, 22)]).every((m) => m === null), 'medals: none before the repertoire is depurated');
+  check(metals([L(0.5, null, 10), L(null, null, 12), L(0.1, null, 9), L(0.2, 30, 8), L(0.3, null, 30)]).join() === 'plata,bronce,bronce,plata,plata', 'medals: no silver without a chance, no gold without a score');
+}
 
 /* ---------- the Atlas's numbers: the tree of moves, the most played branches first ---------- */
 {
