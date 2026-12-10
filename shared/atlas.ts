@@ -23,6 +23,11 @@ export interface Medal {
   first: string;       // ISO date of the first perfect run
   last: string;        // ISO date of the latest perfect run
   count: number;       // perfect runs from move 1
+  /** of those, the ones played in a game (Entrenar: the line, then the game against the bot): the card's colour.
+   *  Netero alone unlocks it in greys. Missing on medals from before this was kept: worked out once from the saved games. */
+  games?: number;
+  /** ISO date of the first perfect run in a game */
+  firstGame?: string;
 }
 
 const START4 = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
@@ -53,7 +58,7 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
 }
 
 /**
- * The Atlas's medals (in place of rarity): silver for the 3 lines the opponent plays most, then, among the rest,
+ * The Atlas's legendary cards (in place of rarity), each with a metal border: silver for the 3 lines the opponent plays most, then, among the rest,
  * gold for the 3 strongest (the final score from the player's side), then, among what is left, bronze for the 3
  * longest. Ties go by frequency, then strength, then length (more moves weigh more), then the order given. A line
  * without a chance can't be silver, nor one without a score gold; and with no chances at all (the repertoire was
@@ -61,10 +66,10 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
  */
 export type Metal = 'plata' | 'oro' | 'bronce';
 export const METALS: Metal[] = ['plata', 'oro', 'bronce'];
-export const METAL: Record<Metal, { label: string; what: string; glyph: string }> = {
-  plata: { label: 'Plata', what: 'de las 3 que más te jugarán', glyph: '%' },
-  oro: { label: 'Oro', what: 'de las 3 más fuertes', glyph: '+' },
-  bronce: { label: 'Bronce', what: 'de las 3 más largas', glyph: '↔' },
+export const METAL: Record<Metal, { label: string; what: string }> = {
+  plata: { label: 'Plata', what: 'las 3 que más te jugarán' },
+  oro: { label: 'Oro', what: 'las 3 más fuertes' },
+  bronce: { label: 'Bronce', what: 'las 3 más largas' },
 };
 /** How many lines get each medal. */
 export const PER_METAL = 3;

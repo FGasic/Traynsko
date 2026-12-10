@@ -206,10 +206,10 @@ export function App() {
   useEffect(loadMedals, [user?.token, approved]);
   const medalFps = new Set((medals ?? []).map((m) => m.fp));
 
-  async function awardMedal(rep: RepMeta, line: Line): Promise<AwardResult> {
+  async function awardMedal(rep: RepMeta, line: Line, via: 'game' | 'netero'): Promise<AwardResult> {
     if (!session) throw new Error('Entra a un repertorio.');
     try {
-      const r = await api.awardMedal(session.token, { repId: rep.id, lineId: line.id, startPly: 0, errors: 0, hints: 0 });
+      const r = await api.awardMedal(session.token, { repId: rep.id, lineId: line.id, startPly: 0, errors: 0, hints: 0, via });
       setMedals((prev) => [...(prev ?? []).filter((m) => m.fp !== r.medal.fp), r.medal]);
       return { isNew: r.isNew, count: r.medal.count };
     } catch (e) {
@@ -713,6 +713,7 @@ export function App() {
           onLogout={() => { prefs.saveAdminToken(null); setAdminToken(null); setView(session ? 'world' : 'portal'); toast('Sesión de maestro cerrada.'); }}
           onAuthFail={handleAuth}
           onPlay={(t, w) => enterWorld(t, w, user?.name || session?.name || prefs.lastName() || 'Maestro', true)}
+          lichessToken={user?.lichess?.token ?? null}
         />
       )}
 

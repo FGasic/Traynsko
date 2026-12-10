@@ -153,6 +153,10 @@ type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
 /** One card: its line, state, medal (null: none, or not depurated) and chance, and the last position (its picture). */
 interface Card extends Entry {
   rep: Repertoire; metal: Metal | null; p: number | null; fen: string | null; moves: number; plies: number; labels: string[];
+  /** its place among the lines of its colour: by frequency, by strength, by length (1 = first; null without data) */
+  ranks: { p: number | null; e: number | null; n: number };
+  /** won only with Netero: the card shows in greys until it is won in a game */
+  grey: boolean;
   /** its weight in the repertoire: its chance against all of its colour's lines (they add up to 1) */
   share: number | null;
   /** which plies are the player's own */
@@ -164,11 +168,22 @@ interface Card extends Entry {
 }
 
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
-/** A medal in words: «Plata: de las 3 que más te jugarán». */
-const metalText = (m: Metal) => `${METAL[m].label}: ${METAL[m].what}`;
-/** A medal's coin: its metal, and a sign for what it rewards (frequency, strength, length). */
-function Coin({ metal, big }: { metal: Metal; big?: boolean }) {
-  return <i class={`acoin m-${metal} ${big ? 'big' : ''}`} title={metalText(metal)} aria-hidden="true">{METAL[metal].glyph}</i>;
+/** Each value's place, 1 the highest (equal values share it; null without a value). */
+function places(vals: (number | null)[]): (number | null)[] {
+  return vals.map((v) => (v === null ? null : 1 + vals.filter((w) => w !== null && w > v).length));
+}
+/** Why a card is legendary, with its place in the repertoire: «la 2.ª línea que más te juegan del repertorio (pesa el 13 %)». */
+function legendWhy(c: Card): string {
+  const k = c.metal === 'plata' ? c.ranks.p : c.metal === 'oro' ? c.ranks.e : c.ranks.n;
+  const nth = k && k > 1 ? `${k}.ª ` : '';
+  const where = nth ? 'del repertorio' : 'de todo el repertorio';
+  if (c.metal === 'plata') return `la ${nth}línea que más te juegan ${where}${c.share !== null ? ` (pesa el ${shareText(c.share)})` : ''}`;
+  if (c.metal === 'oro') return `la ${nth}evaluación más fuerte contra el rival ${where}${typeof c.stat?.e === 'number' ? ` (${scoreText(c.stat.e)} para ti, Stockfish)` : ''}`;
+  return `la ${nth}línea más larga ${where} (${c.moves} jugadas)`;
+}
+/** The three borders, as a legend. */
+function LegendSwatch({ metal }: { metal: Metal }) {
+  return <i class={`leg-swatch m-${metal}`} aria-hidden="true" />;
 }
 
 type Filter = 'all' | 'earned' | 'missing';
@@ -201,12 +216,16 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
     const chanceOf = new Map<Line, number | null>();
     const shareOf = new Map<Line, number | null>();
     const metalOf = new Map<Line, Metal | null>();
+    const rankOf = new Map<Line, Card['ranks']>();
     for (const color of ['w', 'b'] as const) {
       const ls = reps.filter((r) => r.color === color).flatMap((r) => r.lines);
       const ps = ls.map((l) => dep?.stats?.[lineFp(color, l)]?.p ?? null);
       const sh = lineShares(ps);
-      const ms = metals(ls.map((l, i) => ({ p: ps[i], e: dep?.stats?.[lineFp(color, l)]?.e ?? null, plies: plyCount(l) })));
-      ls.forEach((l, i) => { chanceOf.set(l, ps[i]); shareOf.set(l, sh[i]); metalOf.set(l, ms[i]); });
+      const es = ls.map((l) => dep?.stats?.[lineFp(color, l)]?.e ?? null);
+      const ns = ls.map(plyCount);
+      const ms = metals(ls.map((_, i) => ({ p: ps[i], e: es[i], plies: ns[i] })));
+      const rp = places(ps), re = places(es), rn = places(ns);
+      ls.forEach((l, i) => { chanceOf.set(l, ps[i]); shareOf.set(l, sh[i]); metalOf.set(l, ms[i]); rankOf.set(l, { p: rp[i], e: re[i], n: rn[i]! }); });
     }
     return reps.map((rep) => {
       const dex = dexOrder(rep.lines, rep.lines.map((l) => chanceOf.get(l) ?? null));
@@ -215,11 +234,12 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         const t = traceLine(line);
         const p = chanceOf.get(line) ?? null;
         const base = {
-          rep, line, index, metal: metalOf.get(line) ?? null, p, share: shareOf.get(line) ?? null, fen: t?.endFen ?? null, moves: Math.ceil(plyCount(line) / 2), plies: plyCount(line),
+          rep, line, index, metal: metalOf.get(line) ?? null, ranks: rankOf.get(line) ?? { p: null, e: null, n: 0 }, grey: false,
+          p, share: shareOf.get(line) ?? null, fen: t?.endFen ?? null, moves: Math.ceil(plyCount(line) / 2), plies: plyCount(line),
           labels: t?.steps.map((x) => x.label) ?? [], own: t?.steps.map((x) => x.turn === rep.color) ?? [], no: noOf.get(index) ?? index + 1, diverge: dex.diverge[index], stat: dep?.stats?.[lineFp(rep.color, line)] ?? null,
         };
         const medal = byFp.get(lineFingerprint(rep.color, line));
-        if (medal) return { ...base, state: 'earned', medal };
+        if (medal) return { ...base, state: 'earned', medal, grey: !medal.games };
         // same chapter, same name, different moves: the line was edited after the medal
         const named = !!(line.white.trim() || line.black.trim());
         const old = named ? medals.find((m) => (m.repId === rep.id || m.repName === rep.name) && m.white === line.white && m.black === line.black) : undefined;
@@ -237,8 +257,10 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const earned = all.filter((c) => c.state === 'earned').length;
   const stale = all.filter((c) => c.state === 'stale').length;
   const rated = all.some((c) => c.p !== null);
-  // the medals still to get: what the collection is missing most
-  const missing = METALS.map((m) => [m, all.filter((c) => c.metal === m && c.state !== 'earned').length] as const).filter(([, n]) => n > 0);
+  // the legendary cards (the nine with a metal border): how many are won, and those won only with Netero
+  const legends = all.filter((c) => c.metal);
+  const legendsWon = legends.filter((c) => c.state === 'earned').length;
+  const greys = all.filter((c) => c.state === 'earned' && c.grey).length;
 
   return (
     <div class="page-inner atlas">
@@ -246,7 +268,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         <div>
           <span class="eyebrow">{user ? `Colección de ${user.name}` : 'Tu colección'}</span>
           <h1>Atlas</h1>
-          <p class="lede">Cada línea que completas sin errores desde la jugada 1 se convierte en una carta. Las medallas marcan las 3 que más te jugarán (plata), las 3 más fuertes (oro) y las 3 más largas (bronce).</p>
+          <p class="lede">Cada línea que completas sin errores desde la jugada 1 se convierte en una carta: con Netero, en grises; en una partida, a todo color. Las de borde de plata, oro y bronce son las legendarias.</p>
         </div>
       </header>
 
@@ -274,19 +296,17 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                   <h2>{worldName}</h2>
                   <p>
                     {earned === total ? 'Colección completa: todas las líneas, sin errores desde la jugada 1.'
-                      : <>Te faltan {total - earned}.{missing.length > 0 && <> Entre ellas, {missing.map(([m, n], i) => <>{i ? (i === missing.length - 1 ? ' y ' : ', ') : ''}<b class={`m-${m}`}>{n} de {METAL[m].label.toLowerCase()}</b></>)}.</>}</>}
+                      : <>Te faltan {total - earned}.{legends.length > legendsWon && <> Entre ellas, <b>{legends.length - legendsWon === 1 ? 'una legendaria' : `${legends.length - legendsWon} legendarias`}</b>.</>}</>}
+                    {greys > 0 && <> {greys === 1 ? 'Una carta ganada con Netero espera' : `${greys} cartas ganadas con Netero esperan`} una partida para tomar color.</>}
                     {stale > 0 && <> {stale === 1 ? 'Una carta cambió y espera' : `${stale} cartas cambiaron y esperan`} a que la vuelvas a completar.</>}
                   </p>
                   {rated
                     ? (
                       <div class="atlas-metals">
-                        {METALS.map((m) => {
-                          const of = all.filter((c) => c.metal === m);
-                          return of.length ? <span class={`atlas-mpill m-${m}`} title={metalText(m)}><Coin metal={m} />{METAL[m].label} {of.filter((c) => c.state === 'earned').length}/{of.length}</span> : null;
-                        })}
+                        <span class="atlas-mpill">{METALS.map((m) => <LegendSwatch metal={m} />)}Legendarias {legendsWon}/{legends.length}</span>
                       </div>
                     )
-                    : <p class="hint-text">Las medallas aparecen al depurar el repertorio (Biblioteca › Depuración del repertorio).</p>}
+                    : <p class="hint-text">Las legendarias aparecen al depurar el repertorio (Biblioteca › Depuración del repertorio).</p>}
                 </div>
               </div>
               <NeteroCard netero={netero} worldId={worldId} worldName={worldName} fp={neteroFps.world} me={user?.id} onOpen={onOpenNetero} />
@@ -303,7 +323,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
               </div>
               {rated && (
                 <div class="atlas-legends">
-                  <p class="atlas-legend"><span>Medallas:</span>{METALS.map((m) => <span class="atlas-legend-item"><Coin metal={m} />{METAL[m].what}</span>)}</p>
+                  <p class="atlas-legend"><span>Legendarias:</span>{METALS.map((m) => <span class="atlas-legend-item"><LegendSwatch metal={m} />{METAL[m].what}</span>)}</p>
                   <p class="atlas-legend"><span>Tus elecciones:</span><span class="amv t-n">Novedad</span><span>ningún maestro la jugó</span><span class="amv t-a">Curaduría</span><span>no es la principal de los maestros</span></p>
                 </div>
               )}
@@ -334,7 +354,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                   {got === cards.length && <span class="atlas-set">Set completo</span>}
                 </header>
                 <ul class="acard-grid">
-                  {shown.map((c) => <li><AtlasCard card={c} onOpen={() => setOpen(c)} /></li>)}
+                  {shown.map((c) => <li class={c.metal ? `leg m-${c.metal} ${c.grey ? 'grey' : ''}` : ''}><AtlasCard card={c} onOpen={() => setOpen(c)} /></li>)}
                 </ul>
               </section>
             );
@@ -481,13 +501,12 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
         </span>
         <span class="acard-foot">
           <span class="acard-meta">{meta}</span>
-          {c.metal && <Coin metal={c.metal} />}
         </span>
       </span>
     </>
   );
-  const cls = `acard ${c.state} ${c.metal ? `m-${c.metal}` : ''}`;
-  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.metal ? `, medalla de ${METAL[c.metal].label.toLowerCase()} (${METAL[c.metal].what})` : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
+  const cls = `acard ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''}`;
+  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.metal ? `, legendaria de ${METAL[c.metal].label.toLowerCase()} (${METAL[c.metal].what})` : ''}${c.grey ? ', ganada con Netero' : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
   return hidden
     ? <div class={cls} aria-label={label}>{inner}</div>
     : <button type="button" class={cls} aria-label={`${label}. Ver su ficha`} onClick={onOpen}>{inner}</button>;
@@ -534,7 +553,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
   });
   const facts: [string, any][] = [
     ['Nº', dexNo(c.no)],
-    ...(c.metal ? [['Medalla', <span class="acard-metal"><Coin metal={c.metal} /><b class={`m-${c.metal}`}>{METAL[c.metal].label}</b>: {METAL[c.metal].what}</span>] as [string, any]] : []),
+    ...(c.metal ? [['Legendaria', <span class="acard-metal"><LegendSwatch metal={c.metal} /><b class={`m-${c.metal}`}>{METAL[c.metal].label}</b>: {legendWhy(c)}</span>] as [string, any]] : []),
     ['Peso en el repertorio', c.share !== null ? `${shareText(c.share)} (entre todas tus líneas suman el 100 %)` : '—'],
     ['Partidas de maestros', typeof c.stat?.g === 'number' ? `${c.stat.g.toLocaleString('es-ES')} llegan a su última posición conocida` : '—'],
     ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
@@ -546,7 +565,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
     <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class="acard-sheet" role="dialog" aria-label={`Ficha: ${title}`}>
         <div
-          class={`acard big ${c.state} ${c.metal ? `m-${c.metal}` : ''}`}
+          class={`acard big ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''}`}
           style={{ transform: `perspective(1100px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`, transition: `transform ${tilt.on ? '.08s' : '.5s'} ease-out`, '--fx': `${(tilt.x * 100).toFixed(0)}%`, '--fy': `${(tilt.y * 100).toFixed(0)}%` } as any}
           onPointerMove={move as any} onPointerLeave={() => setTilt({ x: 0.5, y: 0.5, on: false })}
         >
@@ -564,7 +583,6 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
               : <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>}
             <span class="acard-foot">
               <span class="acard-meta">{c.state === 'earned' && c.medal ? <>★ ×{c.medal.count} · {fmtShort(c.medal.first)}</> : c.state === 'stale' ? 'A revalidar' : ''}</span>
-              {c.metal && <Coin metal={c.metal} big />}
             </span>
           </span>
         </div>
@@ -573,7 +591,9 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
           <dl class="acard-facts">
             {facts.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
-          {c.state === 'earned' && c.medal && <p>Ganada el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, completada sin errores <b>{c.medal.count} veces</b></> : ''}.</p>}
+          {c.state === 'earned' && c.medal && (c.grey
+            ? <p>Ganada con Netero el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, <b>{c.medal.count} veces</b></> : ''}. Juégala sin errores en una partida (Entrenar) para darle su color.</p>
+            : <p>Ganada en una partida el {fmtDate(c.medal.firstGame ?? c.medal.first)}{c.medal.count > 1 ? <>; completada sin errores <b>{c.medal.count} veces</b>{c.medal.games! < c.medal.count ? <>, {c.medal.games === 1 ? 'una' : c.medal.games} en partida</> : ''}</> : ''}.</p>)}
           {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
           <p class="acard-moves" aria-label="La línea">
             {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? 'Aquí se separa de las demás líneas' : undefined}>{k.text}</span>{' '}</>)}
