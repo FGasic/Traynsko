@@ -8,6 +8,7 @@ import { LichessError, type ExplorerData } from '../server/lichess';
 import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 import { dexOrder, metals } from '../shared/atlas';
+import { gapsToPgn } from '../src/lib/pgnOut';
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -74,17 +75,28 @@ const res = analyseCoverage(plan, A);
 /* ---------- the Atlas: medals — silver the most played, gold the strongest of the rest, bronze the longest of what is left ---------- */
 {
   const L = (p: number | null, e: number | null, plies: number) => ({ p, e, plies });
-  const xs = [L(0.30, 10, 20), L(0.25, -40, 18), L(0.20, 5, 22), L(0.15, 90, 16), L(0.10, 60, 24), L(0.05, 80, 18), L(0.04, -10, 30), L(0.03, 0, 28), L(0.02, 20, 26), L(0.01, 30, 12)];
-  check(metals(xs).map((m) => m ?? '-').join() === 'plata,plata,plata,oro,oro,oro,bronce,bronce,bronce,-', 'medals: 3 silver by frequency, 3 gold by strength among the rest, 3 bronze by length among what is left');
-  // equal frequency: the stronger first, then the longer
-  check(metals([L(0.2, 0, 10), L(0.2, 50, 10), L(0.2, 0, 14), L(0.2, 0, 12)], 1).join() === ',plata,oro,bronce', 'medals: ties in frequency go to strength');
+  const xs = [L(0.30, -10, 20), L(0.25, 40, 18), L(0.20, -5, 22), L(0.15, -90, 16), L(0.10, -60, 24), L(0.05, -80, 18), L(0.04, 10, 30), L(0.03, 0, 28), L(0.02, -20, 26), L(0.01, -30, 12)];
+  check(metals(xs).map((m) => m ?? '-').join() === 'plata,plata,plata,oro,oro,oro,bronce,bronce,bronce,-', 'medals: 3 silver by frequency, 3 gold by the opponent\'s strength (the worst score for the player) among the rest, 3 bronze by length among what is left');
+  // equal frequency: the stronger for the opponent (lower score) first, then the longer
+  check(metals([L(0.2, 0, 10), L(0.2, -50, 10), L(0.2, 0, 14), L(0.2, 0, 12)], 1).join() === ',plata,oro,bronce', 'medals: ties in frequency go to strength');
   check(metals([L(0.2, 0, 10), L(0.2, 0, 14), L(0.2, 0, 12)], 1)[1] === 'plata', 'medals: then to length (more moves weigh more)');
   // equal strength: the more frequent, then the longer
-  check(metals([L(0.5, 0, 10), L(0.1, 40, 10), L(0.2, 40, 10), L(0.2, 40, 16)], 1).join() === 'plata,,bronce,oro', 'medals: ties in strength go to frequency, then length');
-  // equal length: the more frequent, then the stronger
-  check(metals([L(0.5, 0, 10), L(0.4, 90, 10), L(0.1, 0, 20), L(0.2, -5, 20), L(0.2, 5, 20)], 1).join() === 'plata,oro,,,bronce', 'medals: ties in length go to frequency, then strength');
-  check(metals([L(null, 10, 20), L(null, 20, 22)]).every((m) => m === null), 'medals: none before the repertoire is depurated');
-  check(metals([L(0.5, null, 10), L(null, null, 12), L(0.1, null, 9), L(0.2, 30, 8), L(0.3, null, 30)]).join() === 'plata,bronce,bronce,plata,plata', 'medals: no silver without a chance, no gold without a score');
+  check(metals([L(0.5, 0, 10), L(0.1, -40, 10), L(0.2, -40, 10), L(0.2, -40, 16)], 1).join() === 'plata,,bronce,oro', 'medals: ties in strength go to frequency, then length');
+  // equal length: the more frequent, then the stronger for the opponent
+  check(metals([L(0.5, 0, 10), L(0.4, -90, 10), L(0.1, 0, 20), L(0.2, 5, 20), L(0.2, -5, 20)], 1).join() === 'plata,oro,,,bronce', 'medals: ties in length go to frequency, then strength');
+  check(metals([L(null, -10, 20), L(null, -20, 22)]).every((m) => m === null), 'medals: none before the repertoire is depurated');
+  check(metals([L(0.5, null, 10), L(null, null, 12), L(0.1, null, 9), L(0.2, -30, 8), L(0.3, null, 30)]).join() === 'plata,bronce,bronce,plata,plata', 'medals: no silver without a chance, no gold without a score');
+}
+{
+  /* «Variantes no consideradas» as a PGN database: one game per gap, to the uncovered move, the repertoire's as a variation */
+  const g: any = { id: 'x', level: 'brecha', color: 'b', key: '', fen: '', start: '', path: ['d2d4', 'g8f6', 'c2c4', 'g7g6', 'b1c3', 'd7d5'], labels: [], doorAt: 0, uci: 'c4d5', san: 'cxd5', label: '4.cxd5', base: 'masters', share: 0.4, games: 1200, masters: { share: 0.4, games: 1200 }, lichess: { share: 0.35, games: 50000 }, covered: [{ uci: 'g1f3', san: 'Nf3', label: '4.Cf3', share: 0.3 }], reach: 0.4, repIds: [] };
+  const pgn = gapsToPgn([g, { ...g, level: 'grieta', uci: 'a1a8' }, { ...g, level: 'grieta', uci: 'g1f3', label: '4.Cf3', covered: [] }], 'Grünfeld "Traynsko"');
+  const games = pgn.split(/\n\n(?=\[Event)/);
+  check(games.length === 2 && /Brecha 1: 4\.cxd5/.test(games[0]) && /Grieta 3: 4\.Cf3/.test(games[1]), 'pgn: one game per gap; a move that no longer replays is left out');
+  check(/4\. cxd5\s+\{Brecha: maestros 40 % \(1200 partidas\) · Lichess 35 %/.test(games[0]) && /\(4\. Nf3 \{En el repertorio\}\) \*/.test(games[0]), 'pgn: the uncovered move, the databases in a comment, the repertoire\'s move as a variation');
+  const c = new Chess();
+  c.loadPgn(games[0]);
+  check(c.history().join(' ') === 'd4 Nf6 c4 g6 Nc3 d5 cxd5' && !games[0].includes('\\"'), 'pgn: readable by other programs (no escaped quotes in the tags)');
 }
 
 /* ---------- the Atlas's numbers: the tree of moves, the most played branches first ---------- */
@@ -365,6 +377,18 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   r = await call('POST', '/api/depuration', { depuration: depDoc(1) }, mEnter.token);
   check(r.status === 200 && (r.body as any).depuration.by === 'Maestro', 'master: can depurate');
 
+  /* the master (the Sala's key, or a repertoire entered with it) has no daily quota: it is for everyone else */
+  SHARED.perDay = 0;
+  calls.length = 0;
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('a3')], token: 'lip_ana' }, enter.token, ana.token);
+  check((r.body as any).quota === true && calls.length === 0, 'quota: a member\'s depuration keeps it');
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('a3'), fenAfter('h3')], token: 'lip_ana' }, mEnter.token, ana.token);
+  b = r.body as any;
+  check(!b.quota && b.answers.every(Boolean) && calls.length === 4, 'quota: none for a repertoire entered from the Sala');
+  r = await call('POST', '/api/explorer/batch', { fens: [fenAfter('h4')], token: 'lip_ana' }, adm, ana.token);
+  check(!(r.body as any).quota && calls.length === 6, 'quota: none with the Sala\'s own key');
+  SHARED.perDay = 2000;
+
   /* the master is the master key, never a Lichess account: a member stays a member */
   r = await call('PATCH', '/api/admin/config', { masterAccount: 'Bob' }, adm);
   check(r.status === 200 && (r.body as any).masterAccount === undefined, 'master: no Lichess account can be named as the master');
@@ -375,6 +399,7 @@ const login = async (code: string) => ((await call('POST', '/api/auth/lichess', 
   r = await call('GET', '/api/admin/usage', {}, adm);
   b = r.body as any;
   check(r.status === 200 && b.lichess >= 3 && b.depurations >= 1 && b.top[0]?.name === 'Ana' && b.perDay === 2000, 'usage: this month in the Sala');
+  check(b.requests >= 2 * 3 && b.calls >= 1 && b.ms >= 0 && b.bytes > 0, 'usage: what it cost (requests to Lichess, server calls and time, bytes kept)');
   r = await call('GET', '/api/admin/usage', {}, enter.token, ana.token);
   check(r.status !== 200, 'usage: only for the master');
 

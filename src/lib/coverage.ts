@@ -40,7 +40,7 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
 });
 
 /** The explorer's answers for every position worth asking about. Throws ApiError (e.g. `lichess_token`). */
-export async function fetchAnswers(plan: CoveragePlan, token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer>> {
+export async function fetchAnswers(plan: CoveragePlan, token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal, session?: string): Promise<Map<string, CovAnswer>> {
   const answers = new Map<string, CovAnswer>();
   for (const n of plan.nodes) { const a = seen.get(n.key); if (a) answers.set(n.key, a); }
   let empty = 0;
@@ -51,7 +51,7 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
     onProgress({ done: alive.length - todo.length, total: alive.length, waiting: false });
     if (!todo.length) return answers;
     const batch = todo.slice(0, BATCH);
-    const r = await api.explorerBatch(batch.map((n) => n.fen), token);
+    const r = await api.explorerBatch(batch.map((n) => n.fen), token, false, session);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
     if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
     let got = 0;
@@ -78,7 +78,7 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
  * The explorer's answer for each of these positions (both bases, or only the masters' with `mastersOnly`), through
  * the same server batches, turn and daily quota as `fetchAnswers`.
  */
-async function askPositions(positions: { key: string; fen: string }[], mastersOnly: boolean, token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer>> {
+async function askPositions(positions: { key: string; fen: string }[], mastersOnly: boolean, token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal, session?: string): Promise<Map<string, CovAnswer>> {
   const out = new Map<string, CovAnswer>();
   for (const p of positions) { const a = seen.get(p.key); if (a && (a.masters || !mastersOnly)) out.set(p.key, a); }
   let empty = 0;
@@ -88,7 +88,7 @@ async function askPositions(positions: { key: string; fen: string }[], mastersOn
     onProgress({ done: positions.length - todo.length, total: positions.length, waiting: false });
     if (!todo.length) return out;
     const batch = todo.slice(0, BATCH);
-    const r = await api.explorerBatch(batch.map((p) => p.fen), token, mastersOnly);
+    const r = await api.explorerBatch(batch.map((p) => p.fen), token, mastersOnly, session);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
     if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
     let got = 0;
@@ -108,14 +108,14 @@ async function askPositions(positions: { key: string; fen: string }[], mastersOn
 }
 
 /** The masters' answer for each of these positions (the player's own moves, against theory). */
-export async function fetchMasters(positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer['masters']>> {
-  const all = await askPositions(positions, true, token, onProgress, signal);
+export async function fetchMasters(positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal, session?: string): Promise<Map<string, CovAnswer['masters']>> {
+  const all = await askPositions(positions, true, token, onProgress, signal, session);
   return new Map([...all].map(([k, a]) => [k, a.masters]));
 }
 
 /** Both bases' answers for these positions (the rival's replies of «Orden indistinto»). */
-export const fetchPositions = (positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal) =>
-  askPositions(positions, false, token, onProgress, signal);
+export const fetchPositions = (positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal, session?: string) =>
+  askPositions(positions, false, token, onProgress, signal, session);
 
 /** Positions of the player's other repertoires of each colour → that repertoire's name (and a signature of them). */
 export async function loadElsewhere(colors: ('w' | 'b')[], except: string): Promise<{ map: Map<string, string>; sig: string }> {

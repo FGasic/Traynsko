@@ -59,8 +59,8 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
 
 /**
  * The Atlas's legendary cards (in place of rarity), each with a metal border: silver for the 3 lines the opponent plays most, then, among the rest,
- * gold for the 3 strongest (the final score from the player's side), then, among what is left, bronze for the 3
- * longest. Ties go by frequency, then strength, then length (more moves weigh more), then the order given. A line
+ * gold for the 3 strongest — the opponent's strongest: the worst final score for the player, the most critical,
+ * where attention is most needed — then, among what is left, bronze for the 3 longest. Ties go by frequency, then strength, then length (more moves weigh more), then the order given. A line
  * without a chance can't be silver, nor one without a score gold; and with no chances at all (the repertoire was
  * never depurated) there are no medals: bronze alone would move once silver and gold are known.
  */
@@ -68,16 +68,17 @@ export type Metal = 'plata' | 'oro' | 'bronce';
 export const METALS: Metal[] = ['plata', 'oro', 'bronce'];
 export const METAL: Record<Metal, { label: string; what: string }> = {
   plata: { label: 'Plata', what: 'las 3 que más te jugarán' },
-  oro: { label: 'Oro', what: 'las 3 más fuertes' },
+  oro: { label: 'Oro', what: 'las 3 más fuertes del rival' },
   bronce: { label: 'Bronce', what: 'las 3 más largas' },
 };
 /** How many lines get each medal. */
 export const PER_METAL = 3;
 
-/** Each line's medal (aligned; null for none): `p` its chance, `e` its final score (centipawns, its side), `plies` its length. */
+/** Each line's medal (aligned; null for none): `p` its chance, `e` its final score (centipawns, the player's side: the lower, the stronger for the opponent), `plies` its length. */
 export function metals(xs: { p?: number | null; e?: number | null; plies: number }[], per = PER_METAL): (Metal | null)[] {
   const num = (v: number | null | undefined) => (typeof v === 'number' && isFinite(v) ? v : -Infinity);
-  const val = { p: (i: number) => num(xs[i].p), e: (i: number) => num(xs[i].e), n: (i: number) => xs[i].plies };
+  // strength: the opponent's, so the player's score turned round
+  const val = { p: (i: number) => num(xs[i].p), e: (i: number) => num(typeof xs[i].e === 'number' ? -(xs[i].e as number) : null), n: (i: number) => xs[i].plies };
   type K = keyof typeof val;
   const by = (...ks: K[]) => (a: number, b: number) => {
     for (const k of ks) {

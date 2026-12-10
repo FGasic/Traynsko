@@ -50,6 +50,8 @@ export function AdminRoom(p: Props) {
     catch (e: any) { if (!p.onAuthFail(e)) setErr(e.message); }
   };
   useEffect(() => { load(); }, []);
+  // after a round of depurations, what it cost
+  useEffect(() => depBatch.subscribe((b) => { if (b && b.state !== 'run') api.admin.usage(p.token).then(setUsage).catch(() => undefined); }), []);
 
   const guard = async (fn: () => Promise<unknown>, ok?: string) => {
     try { await fn(); if (ok) p.toast(ok, 'good'); await load(); return true; }
@@ -412,21 +414,25 @@ function KeysBanner({ keys, onSet }: { keys: { keysUntil: string; keysActive: bo
   );
 }
 
-/**
- * The master's own Lichess account: entering any repertoire with it, the master changes «Variantes no consideradas»
- * and «Orden indistinto» and depurates, without coming through the Sala.
- */
-/** This month's use of what everyone shares (Lichess, the database): what the master may need to restrict. */
+/** This month's use of what everyone shares (Lichess, the server, the database): what the depurations cost. */
 function UsagePanel({ usage }: { usage: Awaited<ReturnType<typeof api.admin.usage>> }) {
   const month = new Date(usage.month + '-01T12:00:00Z').toLocaleDateString('es-ES', { month: 'long' });
-  const n = (x: number) => x.toLocaleString('es-ES');
+  const n = (x: number) => Math.round(x).toLocaleString('es-ES');
+  const mins = (ms: number) => (ms < 60_000 ? `${Math.round(ms / 1000)} s` : `${(ms / 60_000).toFixed(1).replace('.', ',')} min`);
+  const mb = (b: number) => (b < 1e6 ? `${n(b / 1000)} kB` : `${(b / 1e6).toFixed(1).replace('.', ',')} MB`);
+  const d = usage.depurations;
   return (
     <section class="notice usage-panel" aria-label="Consumo del mes">
       <span>
-        <b>Consumo de {month}</b>: {n(usage.lichess)} {usage.lichess === 1 ? 'posición nueva consultada' : 'posiciones nuevas consultadas'} a Lichess · {n(usage.depurations)} {usage.depurations === 1 ? 'depuración' : 'depuraciones'}.
-        {' '}Cada cuenta puede consultar {n(usage.perDay)} posiciones nuevas al día; lo que ya está en caché no cuenta, y Lichess atiende una depuración a la vez.
+        <b>Consumo de {month}</b>: {n(d)} {d === 1 ? 'depuración' : 'depuraciones'} · Lichess respondió {n(usage.lichess)} {usage.lichess === 1 ? 'posición nueva' : 'posiciones nuevas'}
+        {usage.requests > 0 && <> en {n(usage.requests)} {usage.requests === 1 ? 'consulta' : 'consultas'}</>}
+        {usage.calls > 0 && <> · servidor: {n(usage.calls)} {usage.calls === 1 ? 'llamada' : 'llamadas'}, {mins(usage.ms)}</>}
+        {usage.bytes > 0 && <> · base de datos: {mb(usage.bytes)} guardados</>}.
       </span>
-      {usage.top.length > 0 && <span class="usage-top">{usage.top.map((t) => `${t.name}: ${n(t.n)}`).join(' · ')}</span>}
+      {d > 0 && usage.calls > 0 && (
+        <span>Por depuración, de media: {n(usage.lichess / d)} posiciones nuevas, {n(usage.requests / d)} consultas a Lichess, {mins(usage.ms / d)} de servidor y {mb(usage.bytes / d)}. Stockfish corre en el dispositivo de quien depura y no cuesta nada aquí.</span>
+      )}
+      <span class="usage-top">Cada cuenta puede consultar {n(usage.perDay)} posiciones nuevas al día (el maestro, sin límite); lo que ya está en caché no cuenta, y Lichess atiende una depuración a la vez.{usage.top.length > 0 && <> {usage.top.map((t) => `${t.name}: ${n(t.n)}`).join(' · ')}</>}</span>
     </section>
   );
 }

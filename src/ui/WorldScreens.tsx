@@ -160,7 +160,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         <>
           <DepurationBar reps={reps} settings={coverage} dep={dep} job={job} onDepurate={onDepurate} />
           <GapsPanel reps={reps} settings={coverage} dep={dep} onSettings={onCoverage}
-            onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} />
+            onAnswer={own ? (g) => setAnswer(g) : undefined} boardTheme={boardTheme} coords={coords} toast={toast} title={world.name} />
           <OrderPanel reps={reps} order={order} coverage={coverage} onOrder={onOrder} />
         </>
       )}

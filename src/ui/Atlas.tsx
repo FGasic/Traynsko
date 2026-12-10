@@ -167,7 +167,6 @@ interface Card extends Entry {
   stat: LineStat | null;
 }
 
-const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
 /** Each value's place, 1 the highest (equal values share it; null without a value). */
 function places(vals: (number | null)[]): (number | null)[] {
   return vals.map((v) => (v === null ? null : 1 + vals.filter((w) => w !== null && w > v).length));
@@ -178,7 +177,10 @@ function legendWhy(c: Card): string {
   const nth = k && k > 1 ? `${k}.ª ` : '';
   const where = nth ? 'del repertorio' : 'de todo el repertorio';
   if (c.metal === 'plata') return `la ${nth}línea que más te juegan ${where}${c.share !== null ? ` (pesa el ${shareText(c.share)})` : ''}`;
-  if (c.metal === 'oro') return `la ${nth}evaluación más fuerte contra el rival ${where}${typeof c.stat?.e === 'number' ? ` (${scoreText(c.stat.e)} para ti, Stockfish)` : ''}`;
+  if (c.metal === 'oro') {
+    const e = typeof c.stat?.e === 'number' ? scoreText(c.stat.e) : null;
+    return nth ? `la ${nth}línea más fuerte del rival ${where}${e ? ` (${e} para ti, Stockfish)` : ''}` : `la línea más fuerte del rival ${where}: la peor evaluación para ti${e ? ` (${e}, Stockfish)` : ''}`;
+  }
   return `la ${nth}línea más larga ${where} (${c.moves} jugadas)`;
 }
 /** The three borders, as a legend. */
@@ -190,7 +192,8 @@ type Filter = 'all' | 'earned' | 'missing';
 /** The Atlas's order: its own numbers (the tree, like a Pokédex), the likeliest, the strongest or the longest first. */
 type Sort = 'dex' | 'prob' | 'eval' | 'len';
 const SORTS: [Sort, string][] = [['dex', 'Nº'], ['prob', 'Más probable'], ['eval', 'Más fuerte'], ['len', 'Más larga']];
-const sortVal = (sort: Sort, c: Card) => (sort === 'prob' ? c.p : sort === 'eval' ? c.stat?.e ?? null : c.plies);
+// «Más fuerte»: the opponent's strongest first (the worst score for the player), like the gold legendaries
+const sortVal = (sort: Sort, c: Card) => (sort === 'prob' ? c.p : sort === 'eval' ? (typeof c.stat?.e === 'number' ? -c.stat.e : null) : c.plies);
 const byKey = (sort: Sort) => (a: Card, b: Card) => {
   if (sort === 'dex') return a.no - b.no;
   const x = sortVal(sort, a), y = sortVal(sort, b);
@@ -224,7 +227,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
       const es = ls.map((l) => dep?.stats?.[lineFp(color, l)]?.e ?? null);
       const ns = ls.map(plyCount);
       const ms = metals(ls.map((_, i) => ({ p: ps[i], e: es[i], plies: ns[i] })));
-      const rp = places(ps), re = places(es), rn = places(ns);
+      const rp = places(ps), re = places(es.map((e) => (e === null ? null : -e))), rn = places(ns);
       ls.forEach((l, i) => { chanceOf.set(l, ps[i]); shareOf.set(l, sh[i]); metalOf.set(l, ms[i]); rankOf.set(l, { p: rp[i], e: re[i], n: rn[i]! }); });
     }
     return reps.map((rep) => {
@@ -331,7 +334,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                 <span>Orden</span>
                 {SORTS.map(([id, label]) => (
                   <button type="button" class={`atlas-chip small ${sort === id ? 'on' : ''}`} aria-pressed={sort === id} onClick={() => setSort(id)} disabled={(id === 'prob' || id === 'eval') && !rated}
-                    title={id === 'dex' ? 'El número de cada carta: el árbol de jugadas, primero las ramas más jugadas' : (id === 'prob' || id === 'eval') && !rated ? 'Aparece al depurar el repertorio' : undefined}>{label}</button>
+                    title={id === 'dex' ? 'El número de cada carta: el árbol de jugadas, primero las ramas más jugadas' : (id === 'prob' || id === 'eval') && !rated ? 'Aparece al depurar el repertorio' : id === 'eval' ? 'Primero las más fuertes del rival: la peor evaluación para ti' : undefined}>{label}</button>
                 ))}
               </div>
             </div>
@@ -484,7 +487,8 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
   const title = hidden ? '???' : cardTitle(c);
   const sub = hidden ? 'Por descubrir' : c.line.black.trim() && c.line.black !== '?' ? c.line.black : `${c.moves} jugadas`;
   const marks = hidden ? [] : marksOf(c);
-  const meta = c.state === 'earned' ? <>★ ×{c.medal!.count} · {fmtShort(c.medal!.first)}</> : c.state === 'stale' ? 'A revalidar' : `${c.moves} jugadas`;
+  // when it was won does not help to remember the line: that is in the file, not on the face
+  const meta = c.state === 'stale' ? 'A revalidar' : hidden ? `${c.moves} jugadas` : null;
   const inner = (
     <>
       <span class="acard-band">
@@ -499,9 +503,11 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
         <span class="acard-subrow">
           {marks.length ? <FaceMarks marks={marks} /> : <span class="acard-sub">{sub}</span>}
         </span>
-        <span class="acard-foot">
-          <span class="acard-meta">{meta}</span>
-        </span>
+        {meta && (
+          <span class="acard-foot">
+            <span class="acard-meta">{meta}</span>
+          </span>
+        )}
       </span>
     </>
   );
@@ -559,6 +565,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
     ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
     ['Se separa en', c.labels[c.diverge] ?? '—'],
     ['Longitud', `${c.moves} jugadas`],
+    ...(c.state === 'earned' && c.medal ? [['Ganada', `${c.grey ? 'con Netero' : 'en una partida'}, el ${fmtDate(c.grey ? c.medal.first : c.medal.firstGame ?? c.medal.first)}${c.medal.count > 1 ? ` · ${c.medal.count} veces sin errores${!c.grey && c.medal.games! < c.medal.count ? ` (${c.medal.games} en partida)` : ''}` : ''}`] as [string, any]] : []),
     ['Tus elecciones', !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>{' '}</>)}</> : 'Todas son la principal de los maestros'],
   ];
   return (
@@ -581,9 +588,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
             {marks.length
               ? <span class="acard-subrow"><FaceMarks marks={marks} /></span>
               : <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>}
-            <span class="acard-foot">
-              <span class="acard-meta">{c.state === 'earned' && c.medal ? <>★ ×{c.medal.count} · {fmtShort(c.medal.first)}</> : c.state === 'stale' ? 'A revalidar' : ''}</span>
-            </span>
+            {c.state === 'stale' && <span class="acard-foot"><span class="acard-meta">A revalidar</span></span>}
           </span>
         </div>
         <div class="acard-info">
@@ -591,9 +596,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
           <dl class="acard-facts">
             {facts.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
-          {c.state === 'earned' && c.medal && (c.grey
-            ? <p>Ganada con Netero el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, <b>{c.medal.count} veces</b></> : ''}. Juégala sin errores en una partida (Entrenar) para darle su color.</p>
-            : <p>Ganada en una partida el {fmtDate(c.medal.firstGame ?? c.medal.first)}{c.medal.count > 1 ? <>; completada sin errores <b>{c.medal.count} veces</b>{c.medal.games! < c.medal.count ? <>, {c.medal.games === 1 ? 'una' : c.medal.games} en partida</> : ''}</> : ''}.</p>)}
+          {c.state === 'earned' && c.grey && <p>En grises: la ganaste con Netero. Juégala sin errores en una partida (Entrenar) para darle su color.</p>}
           {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
           <p class="acard-moves" aria-label="La línea">
             {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? 'Aquí se separa de las demás líneas' : undefined}>{k.text}</span>{' '}</>)}
