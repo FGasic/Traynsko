@@ -229,8 +229,10 @@ export function lineFp(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>): strin
 /**
  * The rules a depuración follows (how the order candidates are found, what it adds per line). A depuración from
  * older rules is incomplete: one more is allowed, and worth it. 2: only quiet changes of order (`quietSwap`).
+ * 3: changes of order of one move, checked against the rival's replies too; a reply nobody played counts as half a
+ * game (no line's chance is 0).
  */
-export const DEP_RULES = 2;
+export const DEP_RULES = 3;
 
 /** What the last «Depuración» is about, kept on the server for everyone with access. */
 export interface Depuration {
@@ -290,16 +292,38 @@ export function lineTheory(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>, ma
   return { t, g };
 }
 
+/**
+ * Each line's weight in its repertoire, aligned with `ps` (their chances, of one colour): its chance against the sum of
+ * all of them, so that the lines add up to 100 %. Null without a chance.
+ */
+export function lineShares(ps: (number | null | undefined)[]): (number | null)[] {
+  const sum = ps.reduce<number>((n, p) => n + (typeof p === 'number' && isFinite(p) && p > 0 ? p : 0), 0);
+  return ps.map((p) => (typeof p === 'number' && isFinite(p) && sum > 0 ? Math.max(0, p) / sum : null));
+}
+
 /** The most a stored score may be (a mate is ±100000 minus the moves to it). */
 export const STAT_MAX_CP = 100000;
 
 /**
  * How likely each line is, aligned with `lines`: from its door to its end, the product of the share of each of the
  * opponent's moves in its position (masters, or Lichess games where masters have too few; positions without data
- * count as certain, a move no one played as 0). Null for a line out of the analysis or without any data.
+ * count as certain, a move no one played as half a game, so that no line is 0 and they can still be compared). Null
+ * for a line out of the analysis or without any data.
  */
 export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<string, CovAnswer>): (number | null)[] {
   const out: (number | null)[] = lines.map(() => null);
+  // the opponent's moves the repertoire takes up at each of the opponent's positions (per colour)
+  const takes = new Map<string, Set<string>>();
+  for (const { t, from } of plan.runs) {
+    for (let i = from; i < t.steps.length; i++) {
+      const s = t.steps[i];
+      if (s.turn === t.l.color) continue;
+      const k = `${t.l.color}|${s.key}`;
+      let set = takes.get(k);
+      if (!set) takes.set(k, (set = new Set()));
+      set.add(s.uci);
+    }
+  }
   for (const { t, from } of plan.runs) {
     let p = 1, known = false;
     for (let i = from; i < t.steps.length; i++) {
@@ -307,12 +331,12 @@ export function lineChances(plan: CoveragePlan, lines: CovLine[], answers: Map<s
       if (s.turn === t.l.color) continue;
       const a = answers.get(s.key);
       const base = baseOf(a);
-      if (!base) continue;
+      // without games to go by, the lines leaving the position share its weight evenly
+      if (!base) { p /= takes.get(`${t.l.color}|${s.key}`)?.size || 1; continue; }
       const d = a![base]!;
       const m = d.moves.find((x) => x.uci === s.uci);
-      p *= m ? (m.white + m.draws + m.black) / total(d) : 0;
+      p *= m ? (m.white + m.draws + m.black) / total(d) : 0.5 / (total(d) + 0.5);
       known = true;
-      if (!p) break;
     }
     if (known) out[t.li] = Number(p.toPrecision(6));
   }

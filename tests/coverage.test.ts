@@ -5,7 +5,7 @@ import { createApp, SHARED } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 import { dexOrder, rarities } from '../shared/atlas';
 
@@ -104,7 +104,27 @@ check(near(ch[0], 0.3 * (200 / 750) * 1 * 1 * (8 / 30)), 'chances: the Russian, 
 check(near(ch[1], 0.4 * (300 / 370)) && near(ch[2], 0.15 * (140 / 150)), 'chances: the Exchange and 4.Bf4');
 check(ch[1]! > ch[2]! && ch[2]! > ch[0]!, 'chances: the Exchange is the likeliest');
 check(lineChances(plan, lines, new Map()).every((x) => x === null), 'chances: none without data');
+{
+  // a reply nobody played counts as half a game: the line is unlikely, never impossible, and still comparable
+  const A2 = new Map(A);
+  const k = keyAfter(`${TRUNK} Nf3 Bg7 Qb3 dxc4 Qxc4 Be6 Qb5+ Bd7`);   // 8.Qxb7: as if no master had played it
+  const prev = A2.get(k);
+  if (prev?.masters) A2.set(k, { ...prev, masters: { ...prev.masters, moves: prev.masters.moves.filter((x) => x.san !== 'Qxb7') } });
+  const ch2 = lineChances(plan, lines, A2);
+  check(ch2.some((x, i) => x !== ch[i]) && ch2.every((x) => x === null || x > 0), 'chances: none is 0 (a move nobody played is half a game)');
+  // weights in the repertoire: they add up to 100 %, in the same order as the chances
+  const sh = lineShares(ch);
+  check(Math.abs(sh.reduce<number>((n, x) => n + (x ?? 0), 0) - 1) < 1e-9 && sh[1]! > sh[2]! && sh[2]! > sh[0]!, 'shares: the lines add up to 100 %, in order');
+  const s3 = lineShares([0.2, null, 0.6]);
+  check(Math.abs(s3[0]! - 0.25) < 1e-9 && s3[1] === null && Math.abs(s3[2]! - 0.75) < 1e-9 && lineShares([null, null]).every((x) => x === null), 'shares: lines without a chance have no weight');
+}
 check(lineChances(planCoverage(lines, { b: keyAfter(`${TRUNK} cxd5 Nxd5`) }), lines, A).map((x) => x === null).join() === 'true,false,true', 'chances: none for lines out of the analysis');
+{
+  // where the explorer has too few games, the lines leaving the position share its weight evenly (never more than it has)
+  const more = [...lines, L('g1', `${TRUNK} Bg5 Ne4 Bh4 c5`), L('g2', `${TRUNK} Bg5 Ne4 cxd5 Nxg5`)];
+  const c = lineChances(planCoverage(more), more, A);
+  check(near(c[3], 0.1 / 2) && near(c[4], 0.1 / 2) && near(c[1], ch[1]!), 'chances: two lines out of a position without games, half of its weight each');
+}
 const byLabel = (l: string) => res.gaps.find((g) => g.label === l);
 const qb3 = byLabel('8.Qb3');
 check(!!qb3 && qb3.level === 'brecha', 'example: 8.Qb3 is a Brecha (the most played, and more than 8.Qxb7)');

@@ -16,3 +16,9 @@ export function scoreText(e: number): string {
   const v = (Math.abs(e) / 100).toFixed(2).replace('.', ',');
   return e > 0 ? `+${v}` : e < 0 ? `−${v}` : v;
 }
+
+/** A line's weight in its repertoire: «12 %», «1,4 %», «0,3 %», «<0,1 %». */
+export function shareText(x: number): string {
+  const v = x * 100;
+  return v >= 10 ? `${Math.round(v)} %` : v >= 0.1 ? `${v.toFixed(1).replace('.', ',')} %` : '<0,1 %';
+}

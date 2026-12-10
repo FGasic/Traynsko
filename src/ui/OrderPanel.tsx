@@ -1,12 +1,13 @@
 /**
- * Biblioteca › «Orden indistinto»: which of the player's later moves training accepts first. The candidates come from
- * the lines (the same position after one or two of the player's moves, in every line that plays the repertoire's move
- * there), only from the door on: before it, the order of the moves is what defines the opening. Stockfish checks them
- * during the «Depuración del repertorio»; everyone sees the list, the owner and the master switch them off or on.
+ * Biblioteca › «Orden indistinto»: which of the player's next moves training accepts one move early. The candidates
+ * come from the lines (a direct transposition, in every line that plays the repertoire's move there), only from the
+ * door on: before it, the order of the moves is what defines the opening. The «Depuración del repertorio» checks the
+ * rival's replies (opening explorer) and the evaluation (Stockfish); everyone sees the list, those who edit it switch
+ * them off or on.
  */
 import { useMemo, useState } from 'preact/hooks';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
-import { accepted, DEFAULT_ORDER, ORDER, orderCandidates, type OrderCand, type OrderSettings } from '../../shared/order';
+import { accepted, DEFAULT_ORDER, ORDER, orderCandidates, replyOk, type OrderCand, type OrderSettings } from '../../shared/order';
 import { doorFrom } from '../../shared/coverage';
 import type { OrderPatch } from '../lib/api';
 import { covLinesOf, pathText } from '../lib/coverage';
@@ -14,6 +15,7 @@ import { Toggle } from './parts';
 import { plural } from './format';
 
 const pawns = (cp: number) => (cp / 100).toFixed(2).replace('.', ',');
+const pct = (x: number) => `${Math.round(x * 100)} %`;
 const SHOWN = 8;
 
 export function OrderPanel({ reps, order, coverage, onOrder }: {
@@ -38,15 +40,21 @@ export function OrderPanel({ reps, order, coverage, onOrder }: {
   }
 
   const inRep = cands.filter((c) => c.inRep);
-  const checked = cands.filter((c) => !c.inRep && s.checked[c.id]);
-  const good = checked.filter((c) => s.checked[c.id].ok);
-  const pending = cands.filter((c) => !c.inRep && !s.checked[c.id]).length;
-  const shown = [...inRep, ...good, ...checked.filter((c) => !s.checked[c.id].ok)];
+  // a check from before the rival's replies counted is pending again
+  const checked = cands.filter((c) => !c.inRep && s.checked[c.id]?.reply);
+  const good = checked.filter((c) => s.checked[c.id].ok && replyOk(s.checked[c.id].reply));
+  const pending = cands.length - inRep.length - checked.length;
+  const shown = [...inRep, ...good, ...checked.filter((c) => !good.includes(c))];
   const status = (c: OrderCand) => {
     if (c.inRep) return { cls: 'st-rep', text: 'Las dos órdenes están en el repertorio' };
     const k = s.checked[c.id];
-    if (!k) return { cls: 'st-wait', text: 'Pendiente' };
-    if (k.ok) return { cls: 'st-ok', text: `Vale · diferencia ${pawns(k.diff)}` };
+    if (!k?.reply) return { cls: 'st-wait', text: 'Pendiente' };
+    const r = k.reply;
+    if (r.a === null || r.b === null) return { cls: 'st-no', text: 'Sin partidas suficientes para ver cómo responde el rival' };
+    if (!r.same) return { cls: 'st-no', text: 'El rival responde otra cosa: su jugada principal cambia' };
+    const reply = `el rival responde igual ${pct(r.a)} → ${pct(r.b)}`;
+    if (!replyOk(r)) return { cls: 'st-no', text: `La respuesta del rival cambia de frecuencia (${pct(r.a)} → ${pct(r.b)})` };
+    if (k.ok) return { cls: 'st-ok', text: `Vale · ${reply} · diferencia ${pawns(k.diff)}` };
     if (k.depth < ORDER.minDepth) return { cls: 'st-no', text: 'Sin evaluación fiable' };
     return { cls: 'st-no', text: k.diff >= 10000 ? 'Cambia la evaluación (mate)' : `Cambia la evaluación (${pawns(k.diff)})` };
   };
@@ -56,7 +64,7 @@ export function OrderPanel({ reps, order, coverage, onOrder }: {
       <div class="gaps-top">
         <div class="gaps-title">
           <h2 class="section-title">Orden indistinto</h2>
-          <p class="help">Jugadas propias que se pueden adelantar una o dos jugadas sin cambiar nada: se llega a la misma posición, por el camino nada cambia para el rival (ni capturas, ni jaques, ni piezas que quedan atacadas) y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Solo desde donde las líneas empiezan a separarse: antes, el orden define la apertura. Al entrenar cuentan como acierto y se sigue en el orden del jugador.</p>
+          <p class="help">Tu jugada siguiente adelantada una jugada, cuando es una trasposición directa: se llega a la misma posición, por el camino nada cambia para el rival (ni capturas, ni jaques, ni piezas que quedan atacadas), el rival responde igual en los dos órdenes (la misma jugada principal, y la de la línea con frecuencia parecida, según el explorador de Lichess) y Stockfish las valora igual (diferencia de {pawns(ORDER.maxDiffCp)} como máximo). Solo desde donde las líneas empiezan a separarse: antes, el orden define la apertura. Al entrenar cuentan como acierto y se sigue en el orden del jugador.</p>
         </div>
         {canEdit
           ? <label class="order-switch" for="order-on"><span>Aceptarlas</span><Toggle id="order-on" checked={s.on} label="Aceptar órdenes indistintos" onChange={(v) => onOrder({ on: v })} /></label>
@@ -82,7 +90,7 @@ export function OrderPanel({ reps, order, coverage, onOrder }: {
                     <span class="gap-path">{c.labels.length ? `tras ${pathText(c.labels, 8)}` : 'desde la posición inicial'}</span>
                     <span class={`order-status ${st.cls}`}>{st.text}{s.off.includes(c.id) ? ' · desactivada' : ''}</span>
                   </div>
-                  {canEdit && !c.inRep && s.checked[c.id]?.ok && (
+                  {canEdit && !c.inRep && good.includes(c) && (
                     <button type="button" class="btn ghost small" disabled={busy === c.id} onClick={() => switchOne(c, s.off.includes(c.id))}>
                       {s.off.includes(c.id) ? 'Activar' : 'Desactivar'}
                     </button>

@@ -9,12 +9,15 @@
  * worth the same (checked during a depuración, kept in the repertoire) and nobody switched it off.
  */
 import { Chess } from 'chess.js';
+import { COVERAGE, type CovAnswer, type CovDb, type CovDbAnswer } from './coverage';
 import { posKey, reorder, swapped, traceLine } from './repertoire';
 export { swapped };
 
 export const ORDER = {
-  /** the early move comes at most this many of the player's moves later in the line */
-  window: 2,
+  /** the early move is the player's very next one in the line (a direct transposition, nothing further) */
+  window: 1,
+  /** the rival's reply of the line must be about as frequent in both orders: the smaller share at least this part of the larger */
+  replyRatio: 0.75,
   /** the most the evaluation may change (centipawns, from the player's side) */
   maxDiffCp: 20,
   /** an evaluation shallower than this is not reliable: not accepted */
@@ -28,7 +31,16 @@ export const ORDER = {
 };
 
 /** One check by Stockfish: worth the same (difference in centipawns, depth reached). */
-export interface OrderCheck { ok: boolean; diff: number; depth: number }
+/**
+ * The rival's side of a change of order, from the opening explorer (masters, or Lichess where the masters have too few
+ * games, the same base for both positions): `a` and `b`, how often the rival answers as the line does after the
+ * repertoire's move and after the early one (the least alike, when the lines answer in more than one way; null: no
+ * data); `same`, whether the rival's most played answer is the same in both.
+ */
+export interface ReplyCheck { a: number | null; b: number | null; same: boolean }
+
+/** A candidate's checks: Stockfish's (`diff`, `depth`) and the rival's (`reply`); `ok`: both passed. */
+export interface OrderCheck { ok: boolean; diff: number; depth: number; reply?: ReplyCheck }
 
 /** A repertoire's settings: accept the checked ones, those switched off, and the checks done. */
 export interface OrderSettings { on: boolean; off: string[]; checked: Record<string, OrderCheck> }
@@ -49,6 +61,8 @@ export interface OrderCand {
   mLabel: string;
   /** how many of the player's moves early (the most among the lines) */
   d: number;
+  /** the rival's replies in between, as the lines play them (one move each with a window of one) */
+  replies: string[];
   /** the repertoire has this other order too (a line playing M here and then the same moves) */
   inRep: boolean;
 }
@@ -154,7 +168,7 @@ export function primeOrder(color: 'w' | 'b', line: { fen?: string; uci: string }
 }
 
 function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: string } }[], from?: (number | null)[]): OrderCand[] {
-  type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string; quiet: boolean; inRep: boolean }> };
+  type Entry = { key: string; fen: string; color: 'w' | 'b'; labels: string[]; e: string; eLabel: string; lines: number; ms: Map<string, { n: number; d: number; label: string; quiet: boolean; inRep: boolean; replies: Set<string> }> };
   const entries = new Map<string, Entry>();
   // what the repertoire plays from each position, a few plies ahead: is the player's order one of its lines too?
   const ahead = new Set<string>();
@@ -190,8 +204,9 @@ function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: st
         const orig = moves.slice(i, j + 1);
         const kind = swapOf(s.key, s.fen, orig);
         if (kind === Swap.No) continue;
-        const x = en.ms.get(m) ?? { n: 0, d, label: steps[j].label, quiet: true, inRep: true };
+        const x = en.ms.get(m) ?? { n: 0, d, label: steps[j].label, quiet: true, inRep: true, replies: new Set<string>() };
         x.n++;
+        x.replies.add(moves[i + 1]);
         x.d = Math.max(x.d, d);
         x.quiet &&= kind === Swap.Quiet;
         x.inRep &&= ahead.has(`${s.key}|${swapped(orig).join(' ')}`);
@@ -206,17 +221,52 @@ function findCandidates(lines: { color: 'w' | 'b'; line: { fen?: string; uci: st
       if (!x.inRep && !x.quiet) continue;   // the rival's moves would stop being answers: another plan
       out.push({
         id: `${en.key}|${en.e}|${m}`, key: en.key, fen: en.fen, color: en.color, labels: en.labels,
-        e: en.e, m, eLabel: en.eLabel, mLabel: x.label, d: x.d, inRep: x.inRep,
+        e: en.e, m, eLabel: en.eLabel, mLabel: x.label, d: x.d, inRep: x.inRep, replies: [...x.replies].sort(),
       });
     }
   }
   return out.sort((a, b) => a.labels.length - b.labels.length || (a.id < b.id ? -1 : 1));
 }
 
-/** A candidate is accepted in training. */
+/** The rival's reply is «broadly the same» in both orders: the same main answer, and the line's about as frequent. */
+export function replyOk(r: ReplyCheck | undefined): boolean {
+  if (!r || r.a === null || r.b === null || !r.same) return false;
+  const hi = Math.max(r.a, r.b), lo = Math.min(r.a, r.b);
+  return hi > 0 && lo / hi >= ORDER.replyRatio;
+}
+
+const gamesOf = (m: { white: number; draws: number; black: number }) => m.white + m.draws + m.black;
+const totalOf = (d: CovDbAnswer) => d.white + d.draws + d.black;
+
+/**
+ * The rival's answers after the repertoire's move (`a`) and after the early one (`b`), for the line's `replies`.
+ * Both positions are judged in the same base: masters when both have enough of their games, else Lichess.
+ */
+export function judgeReplies(a: CovAnswer | null | undefined, b: CovAnswer | null | undefined, replies: string[]): ReplyCheck {
+  const none: ReplyCheck = { a: null, b: null, same: false };
+  const enough = (x: CovAnswer | null | undefined, db: CovDb) => !!x?.[db] && totalOf(x[db]!) >= COVERAGE.minNode[db];
+  const db: CovDb | null = enough(a, 'masters') && enough(b, 'masters') ? 'masters' : enough(a, 'lichess') && enough(b, 'lichess') ? 'lichess' : null;
+  if (!db) return none;
+  const da = a![db]!, dbb = b![db]!;
+  const share = (d: CovDbAnswer, u: string) => { const m = d.moves.find((x) => x.uci === u); return m ? gamesOf(m) / Math.max(1, totalOf(d)) : 0; };
+  const top = (d: CovDbAnswer) => [...d.moves].sort((x, y) => gamesOf(y) - gamesOf(x))[0]?.uci ?? null;
+  // the least alike of the line's replies speaks for all of them
+  let worst: { a: number; b: number; r: number } | null = null;
+  for (const u of replies) {
+    const x = share(da, u), y = share(dbb, u);
+    const r = Math.max(x, y) > 0 ? Math.min(x, y) / Math.max(x, y) : 0;
+    if (!worst || r < worst.r) worst = { a: x, b: y, r };
+  }
+  if (!worst) return none;
+  const round = (x: number) => Math.round(x * 1000) / 1000;
+  return { a: round(worst.a), b: round(worst.b), same: top(da) !== null && top(da) === top(dbb) };
+}
+
+/** A candidate is accepted in training: in the repertoire in both orders, or checked by Stockfish and the explorer. */
 export function accepted(c: OrderCand, s: OrderSettings): boolean {
   if (c.inRep) return true;
-  return s.on && !s.off.includes(c.id) && !!s.checked[c.id]?.ok;
+  const k = s.checked[c.id];
+  return s.on && !s.off.includes(c.id) && !!k?.ok && replyOk(k.reply);
 }
 
 /** What training gets when the player plays a move early that is accepted. */
@@ -239,7 +289,7 @@ export function orderRules(lines: { color: 'w' | 'b'; line: { fen?: string; uci:
     try { c = new Chess(start); for (let i = 0; i < p; i++) c.move({ from: moves[i].slice(0, 2), to: moves[i].slice(2, 4), promotion: moves[i][4] }); } catch { return null; }
     const cand = cands.get(`${posKey(c)}|${moves[p]}|${uci}`);
     if (!cand) return null;
-    const r = reorder(start, moves, p, uci);
+    const r = reorder(start, moves, p, uci, ORDER.window);
     if (!r) return null;
     return { ...r, cand, text: `En tu repertorio: ${cand.eLabel} y después ${cand.mLabel}.` };
   };

@@ -2,7 +2,9 @@
 // Netero and Entrenar going on in the player's order, and the server's settings.
 import { Chess } from 'chess.js';
 import { planImport, problems, reorder, sameOrder, START_FEN, traceLine, type Entry } from '../shared/repertoire';
-import { accepted, DEFAULT_ORDER, orderCandidates, orderRules, quietSwap, Swap, swapped, type OrderSettings } from '../shared/order';
+import { accepted, DEFAULT_ORDER, judgeReplies, ORDER, orderCandidates, orderRules, quietSwap, replyOk, Swap, swapped, type OrderSettings } from '../shared/order';
+/** the rival answers broadly the same in both orders (as the explorer would say for a real transposition) */
+const SAME = { a: 0.42, b: 0.4, same: true };
 import { NeteroRun, ANIM_MS, type Plan } from '../src/lib/netero';
 import { lineKey } from '../shared/picks';
 import { Session } from '../src/lib/session';
@@ -74,7 +76,7 @@ check(orderCandidates([{ color: 'w', line: { ...a } }]) === orderCandidates([{ c
   let loud = 0;
   const pos = new Chess();
   for (let i = 0; i < mv.length; i += 2) {
-    for (let d = 1; d <= 2; d++) {
+    for (let d = 1; d <= ORDER.window; d++) {
       const r = i + 2 * d < mv.length ? reorder(START_FEN, mv, i, mv[i + 2 * d], d) : null;
       if (!r || r.d !== d) continue;
       if (quietSwap(pos.fen(), mv.slice(i, i + 2 * d + 1), r.slice) === Swap.Quiet) want.add(`${mv[i]}|${mv[i + 2 * d]}|${d}`); else loud++;
@@ -95,8 +97,8 @@ check(traceLine({ uci: 'e2e4 e7e5 e4e5' }) === null && traceLine({ uci: 'e2e4' }
   check(quietSwap(at.fen(), pm.slice(6, 9), swapped(pm.slice(6, 9))) === Swap.Loud, 'quiet: 4.h3 e6 5.c4 leaves the bishop to be won on the way');
   const cs = orderCandidates([{ color: 'w', line: pin }]);
   check(!cs.some((c) => c.e === 'c2c4' && c.m === 'h2h3'), 'quiet: 4.h3 is not a candidate for 4.c4');
-  const allOk: OrderSettings = { on: true, off: [], checked: Object.fromEntries(cs.map((c) => [c.id, { ok: true, diff: 0, depth: 30 }])) };
-  allOk.checked[`${keyAfter('d4 d5 Nf3 Nf6 e3 Bg4')}|c2c4|h2h3`] = { ok: true, diff: 5, depth: 24 };
+  const allOk: OrderSettings = { on: true, off: [], checked: Object.fromEntries(cs.map((c) => [c.id, { ok: true, diff: 0, depth: 30, reply: SAME }])) };
+  allOk.checked[`${keyAfter('d4 d5 Nf3 Nf6 e3 Bg4')}|c2c4|h2h3`] = { ok: true, diff: 5, depth: 24, reply: SAME };
   check(orderRules([{ color: 'w', line: pin }], allOk)(START_FEN, pm, 6, 'h2h3') === null, 'quiet: not taken even with an old «ok» from Stockfish');
   // a capture brought forward changes the material on the way
   const cap = L('cap', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Bxc6 dxc6');
@@ -110,24 +112,53 @@ check(traceLine({ uci: 'e2e4 e7e5 e4e5' }) === null && traceLine({ uci: 'e2e4' }
   const gc = orderCandidates([{ color: 'b', line: gru }]);
   check(!gc.some((c) => c.m === 'c5d4'), 'quiet: …cxd4 is never brought forward (the material changes on the way)');
   const gid = `${keyAfter('d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Be3 c5 Qd2 Qa5 Rc1 Nc6 Nf3 O-O Be2')}|a7a6|c5d4`;
-  check(orderRules([{ color: 'b', line: gru }], { on: true, off: [], checked: { [gid]: { ok: true, diff: 10, depth: 22 } } })(START_FEN, gru.uci.split(' '), 21, 'c5d4') === null, 'quiet: in training, …cxd4 for …a6 is a mistake (even with an old «ok»)');
+  check(orderRules([{ color: 'b', line: gru }], { on: true, off: [], checked: { [gid]: { ok: true, diff: 10, depth: 22, reply: SAME } } })(START_FEN, gru.uci.split(' '), 21, 'c5d4') === null, 'quiet: in training, …cxd4 for …a6 is a mistake (even with an old «ok»)');
   // «in the repertoire» means its own other order: a line with 3.Nc3 and another plan does not count
   const other = orderCandidates([{ color: 'w', line: a }, { color: 'w', line: nimzo }]).find((c) => c.id === id('d4 Nf6 c4 e6', 'g1f3', 'b1c3'));
   check(!!other && other.inRep === false, 'inRep: 3.Nc3 Bb4 is another plan, not the other order');
 }
 
+/* ---------- one move early, and the rival answering the same ---------- */
+{
+  check(ORDER.window === 1, 'window: only the very next move of the player');
+  const two = orderCandidates([{ color: 'w', line: L('two', 'd4 Nf6 c4 e6 Nf3 d5 Bg5 Be7 Nc3') }]);
+  check(two.every((c) => c.d === 1), 'window: never two moves early (3.Bg5 d5 4.Nf3 Be7 5.Nc3 is not a candidate any more)');
+  const k1 = orderCandidates([{ color: 'w', line: a }]).find((c) => c.e === 'g1f3' && c.m === 'b1c3');
+  check(!!k1 && k1.replies.join() === 'd7d5', 'replies: the rival\'s move in between, from the line');
+  const db = (total: number, moves: [string, number][]) => ({ white: total, draws: 0, black: 0, moves: moves.map(([uci, n]) => ({ uci, san: uci, white: n, draws: 0, black: 0 })) });
+  const ans = (m: ReturnType<typeof db> | null, l: ReturnType<typeof db> | null = null) => ({ masters: m, lichess: l });
+  // after 3.Nf3 the masters answer 3...d5 41 %; after 3.Nc3, 3...Bb4 (the Nimzo) is the main answer: not the same
+  const nf3 = ans(db(1000, [['d7d5', 410], ['b7b6', 350], ['f8b4', 120]]));
+  const nc3 = ans(db(1000, [['f8b4', 550], ['d7d5', 320], ['c7c5', 60]]));
+  const nimzo = judgeReplies(nf3, nc3, ['d7d5']);
+  check(nimzo.a === 0.41 && nimzo.b === 0.32 && nimzo.same === false && !replyOk(nimzo), 'replies: 3.Nc3 for 3.Nf3 changes the rival\'s main answer (Nimzo): not indistinct');
+  const alike = judgeReplies(ans(db(800, [['d7d5', 500], ['c7c5', 200]])), ans(db(600, [['d7d5', 360], ['c7c5', 150]])), ['d7d5']);
+  check(alike.same && replyOk(alike), 'replies: the same main answer, about as often (63 % and 60 %): indistinct');
+  const drop = judgeReplies(ans(db(800, [['d7d5', 500], ['c7c5', 200]])), ans(db(800, [['d7d5', 300], ['c7c5', 250]])), ['d7d5']);
+  check(drop.same && !replyOk(drop), 'replies: the same main answer, but much less often (63 % → 38 %): not indistinct');
+  check(judgeReplies(ans(db(5, [['d7d5', 5]])), nc3, ['d7d5']).a === null, 'replies: too few games to tell: no data');
+  check(!replyOk(judgeReplies(ans(db(5, [['d7d5', 5]])), nc3, ['d7d5'])), 'replies: without data it is not accepted');
+  const online = judgeReplies(ans(db(4, [['d7d5', 4]]), db(900, [['d7d5', 600]])), ans(db(500, [['d7d5', 400]]), db(1000, [['d7d5', 640]])), ['d7d5']);
+  check(online.a === 0.667 && online.b === 0.64 && replyOk(online), 'replies: both positions in the same base (Lichess, when the masters have too few games in either)');
+  // an «ok» from Stockfish alone (before the rival counted) is no longer enough
+  const k1ok = { on: true, off: [], checked: { [k1!.id]: { ok: true, diff: 3, depth: 25 } } };
+  check(!accepted(k1!, k1ok), 'accepted: not with a check from before the rival\'s replies');
+  check(!accepted(k1!, { ...k1ok, checked: { [k1!.id]: { ok: true, diff: 3, depth: 25, reply: nimzo } } }), 'accepted: not when the rival answers otherwise');
+  check(accepted(k1!, { ...k1ok, checked: { [k1!.id]: { ok: true, diff: 3, depth: 25, reply: alike } } }), 'accepted: Stockfish and the rival agree');
+}
+
 /* ---------- acceptance ---------- */
 const S = (o: Partial<OrderSettings>): OrderSettings => ({ ...DEFAULT_ORDER, ...o });
 check(!accepted(c1!, S({})), 'accepted: not before Stockfish checks it');
-check(accepted(c1!, S({ checked: { [c1!.id]: { ok: true, diff: 5, depth: 20 } } })), 'accepted: checked');
+check(accepted(c1!, S({ checked: { [c1!.id]: { ok: true, diff: 5, depth: 20, reply: SAME } } })), 'accepted: checked');
 check(!accepted(c1!, S({ checked: { [c1!.id]: { ok: false, diff: 40, depth: 20 } } })), 'accepted: not when the evaluation changes');
-check(!accepted(c1!, S({ off: [c1!.id], checked: { [c1!.id]: { ok: true, diff: 5, depth: 20 } } })), 'accepted: not when switched off');
-check(!accepted(c1!, S({ on: false, checked: { [c1!.id]: { ok: true, diff: 5, depth: 20 } } })), 'accepted: not with the setting off');
+check(!accepted(c1!, S({ off: [c1!.id], checked: { [c1!.id]: { ok: true, diff: 5, depth: 20, reply: SAME } } })), 'accepted: not when switched off');
+check(!accepted(c1!, S({ on: false, checked: { [c1!.id]: { ok: true, diff: 5, depth: 20, reply: SAME } } })), 'accepted: not with the setting off');
 const inRep = both.find((x) => x.id === c1!.id)!;
 check(accepted(inRep, S({ on: false })), 'accepted: always when the repertoire plays both orders');
 
-const checkedAllAt = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20 }])) });
-const checkedAll = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20 }])) });
+const checkedAllAt = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20, reply: SAME }])) });
+const checkedAll = (lines: Line[]) => S({ checked: Object.fromEntries(orderCandidates(lines.map((l) => ({ color: 'w' as const, line: l }))).map((c) => [c.id, { ok: true, diff: 0, depth: 20, reply: SAME }])) });
 const rules = orderRules([{ color: 'w', line: a }], checkedAll([a]));
 const alt = rules(START_FEN, a.uci.split(' '), 4, 'b1c3');
 check(!!alt && alt.text === 'En tu repertorio: 3.Nf3 y después 4.Nc3.' && alt.slice[0] === 'b1c3', 'rules: the early move and the repertoire\'s order');
@@ -224,7 +255,12 @@ const step = (run: NeteroRun, clock: { t: number }, moves: string[]) => {
   let content = (await call('GET', '/api/content', {}, ent.token, ana.token)).body as any;
   check(content.order && content.order.on === true && content.order.off.length === 0, 'server: the rules come with the content');
   res = await call('POST', '/api/order', { checked: [{ id: c1!.id, ok: true, diff: 4, depth: 21 }] }, ent.token, ana.token);
-  check(res.status === 200 && (res.body as any).order.checked[c1!.id].ok, 'server: a check is kept');
+  check(res.status === 200 && (res.body as any).order.checked[c1!.id].ok && (res.body as any).order.checked[c1!.id].reply === undefined, 'server: a check is kept');
+  res = await call('POST', '/api/order', { checked: [{ id: c1!.id, ok: true, diff: 4, depth: 21, reply: { a: 0.4123, b: null, same: false } }] }, ent.token, ana.token);
+  check(res.status === 200 && JSON.stringify((res.body as any).order.checked[c1!.id].reply) === '{"a":0.412,"b":null,"same":false}', 'server: the rival\'s replies are kept with it');
+  res = await call('POST', '/api/order', { checked: [{ id: c1!.id, ok: true, diff: 4, depth: 21, reply: { a: 2, b: 0.3, same: true } }] }, ent.token, ana.token);
+  check(res.status === 400, 'server: a share is between 0 and 1');
+  res = await call('POST', '/api/order', { checked: [{ id: c1!.id, ok: true, diff: 4, depth: 21, reply: SAME }] }, ent.token, ana.token);
   res = await call('POST', '/api/order', { off: c1!.id }, ent.token, ana.token);
   check((res.body as any).order.off.includes(c1!.id), 'server: one switched off');
   res = await call('POST', '/api/order', { restore: c1!.id, on: false }, ent.token, ana.token);

@@ -6,11 +6,13 @@
  * with access. One at a time.
  */
 import { analyseCoverage, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
-import { traceLine } from '../../shared/repertoire';
-import { ORDER, orderCandidates, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
+import { posKey, traceLine } from '../../shared/repertoire';
+import { judgeReplies, ORDER, orderCandidates, replyOk, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
 import { api, ApiError } from './api';
-import { covLinesOf, fetchAnswers, fetchMasters, loadElsewhere } from './coverage';
+import { covLinesOf, fetchAnswers, fetchMasters, fetchPositions, loadElsewhere } from './coverage';
+import { Chess } from 'chess.js';
+import type { CovAnswer } from '../../shared/coverage';
 import { Engine } from './engine';
 
 export interface DepJob {
@@ -19,8 +21,8 @@ export interface DepJob {
   state: 'run' | 'saving' | 'done' | 'error';
   /** «Variantes no consideradas»: positions answered of those to ask; `waiting`: Lichess asked to wait */
   cov: { done: number; total: number; waiting: boolean; queued?: boolean; finished: boolean };
-  /** «Orden indistinto»: candidates checked by Stockfish of those to check */
-  ord: { done: number; total: number; finished: boolean };
+  /** «Orden indistinto»: candidates checked of those to check; `replies`: the rival's answers asked first (explorer) */
+  ord: { done: number; total: number; finished: boolean; replies?: { done: number; total: number } };
   /** the score of each line's last position (Stockfish), for «Más fuerte» */
   ev: { done: number; total: number };
   /** the player's own moves against the masters' games (theory, curated choices, novelties) */
@@ -33,7 +35,7 @@ export interface DepJob {
 
 let job: DepJob | null = null;
 const listeners = new Set<(j: DepJob | null) => void>();
-const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord }, ev: { ...x.ev }, th: { ...x.th } });
+const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord, ...(x.ord.replies ? { replies: { ...x.ord.replies } } : {}) }, ev: { ...x.ev }, th: { ...x.th } });
 const emit = () => { const j = job ? copy(job) : null; listeners.forEach((f) => f(j)); };
 
 export const depJob = {
@@ -51,7 +53,7 @@ export function depProgress(j: DepJob): number {
 }
 
 /** Stockfish's verdict on one candidate: both moves from the position, at the deepest depth both reached. */
-export async function checkOne(engine: Engine, c: OrderCand): Promise<OrderCheck> {
+export async function checkOne(engine: Engine, c: OrderCand): Promise<Omit<OrderCheck, 'reply'>> {
   const a = await engine.analyse(c.fen, ORDER.evalMs, [c.e, c.m]);
   const de = a.byDepth.get(c.e), dm = a.byDepth.get(c.m);
   let depth = 0;
@@ -106,7 +108,13 @@ async function run(inp: DepInput) {
   const lines = covLinesOf(inp.reps.filter((r) => r.lines.length > 0));
   const doors = inp.coverage.doors;
   const plan = planCoverage(lines, doors);
-  const cands = orderCandidates(lines, doorFrom(lines, doors)).filter((c) => !c.inRep && !inp.order.checked[c.id]);
+  // «Orden indistinto»: the candidates never checked, or checked before the rival's replies counted
+  const cands = orderCandidates(lines, doorFrom(lines, doors)).filter((c) => !c.inRep && !inp.order.checked[c.id]?.reply);
+  // the rival to move after the repertoire's move and after the early one: how they answer in each
+  const after = (fen: string, u: string) => { const c = new Chess(fen); c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); return { key: posKey(c), fen: c.fen() }; };
+  const sides = new Map(cands.map((c) => [c.id, { a: after(c.fen, c.e), b: after(c.fen, c.m) }]));
+  const replyPositions = new Map<string, { key: string; fen: string }>();
+  for (const x of sides.values()) { replyPositions.set(x.a.key, x.a); replyPositions.set(x.b.key, x.b); }
   // «Más fuerte»: the last position of each line (once per position), except those scored in the last depuration
   const fps = lines.map((l) => lineFp(l.color, l.line));
   const scores = new Map<number, number | null>();
@@ -130,10 +138,18 @@ async function run(inp: DepInput) {
   j.th.total = own.size;
   emit();
   const signal = new AbortController().signal;
+  if ((plan.nodes.length || cands.length) && !inp.lichessToken) throw new ApiError(401, 'lichess_token', 'Conecta con Lichess para depurar el repertorio.');
+  const waitFor = (p: { waiting: boolean; queued?: boolean }) => { j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); };
+
+  // the rival's replies of the candidates first (few positions, most of them cached): Stockfish needs them
+  const replies: Promise<Map<string, CovAnswer>> = replyPositions.size
+    ? fetchPositions([...replyPositions.values()], inp.lichessToken, (p) => { j.ord.replies = { done: p.done, total: p.total }; waitFor(p); }, signal)
+        .finally(() => { delete j.ord.replies; emit(); })
+    : Promise.resolve(new Map());
 
   // «Variantes no consideradas»: the network (and Lichess's waits)
   const coverage = (async () => {
-    if (plan.nodes.length && !inp.lichessToken) throw new ApiError(401, 'lichess_token', 'Conecta con Lichess para depurar el repertorio.');
+    await replies.catch(() => undefined);
     const colors = [...new Set(lines.map((l) => l.color))];
     const elsewhere = inp.account ? await loadElsewhere(colors, inp.worldId).catch(() => ({ map: new Map<string, string>(), sig: '' })) : { map: new Map<string, string>(), sig: '' };
     const answers = plan.nodes.length
@@ -167,9 +183,18 @@ async function run(inp: DepInput) {
         j.ev.done++;
         emit();
       }
-      let batch: { id: string; ok: boolean; diff: number; depth: number }[] = [];
+      // without the rival's replies nothing is checked: they stay for the next one
+      const answers = cands.length ? await replies.catch(() => null) : null;
+      let batch: ({ id: string } & OrderCheck)[] = [];
       for (const [i, c] of cands.entries()) {
-        try { batch.push({ id: c.id, ...(await checkOne(engine, c)) }); } catch { /* left for the next one */ }
+        if (answers) {
+          const x = sides.get(c.id)!;
+          const reply = judgeReplies(answers.get(x.a.key), answers.get(x.b.key), c.replies);
+          try {
+            // a rival who answers otherwise is enough: no need for Stockfish
+            batch.push({ id: c.id, ...(replyOk(reply) ? await checkOne(engine, c) : { ok: false, diff: 0, depth: 0 }), reply });
+          } catch { /* left for the next one */ }
+        }
         j.ord.done = i + 1;
         emit();
         if (batch.length >= 5 || i === cands.length - 1) {

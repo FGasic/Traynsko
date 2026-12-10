@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { PIECE_SVG } from '../generated/pieces';
 import { dexOrder, lineFingerprint, rarities, RARITIES, RARITY, type Medal, type Rarity, type UserInfo } from '../../shared/atlas';
-import { lineFp, type Depuration, type LineStat } from '../../shared/coverage';
+import { lineFp, lineShares, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { MiniBoard } from './NeteroScreen';
 import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
@@ -9,7 +9,7 @@ import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign'
 import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
-import { fmtDate, pct, scoreText } from './format';
+import { fmtDate, pct, scoreText, shareText } from './format';
 
 
 /** One Netero record, in a line: precision, pace, time, fails, date and device. */
@@ -153,6 +153,8 @@ type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
 /** One card: its line, state, rarity (null: not depurated) and chance, and the last position (its picture). */
 interface Card extends Entry {
   rep: Repertoire; rarity: Rarity | null; p: number | null; fen: string | null; moves: number; labels: string[];
+  /** its weight in the repertoire: its chance against all of its colour's lines (they add up to 1) */
+  share: number | null;
   /** which plies are the player's own */
   own: boolean[];
   /** its number in the chapter's Atlas (the tree of moves, the most played branches first), and the ply where it leaves the others */
@@ -162,11 +164,8 @@ interface Card extends Entry {
 }
 
 const fmtShort = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short' });
-/** «12 %», «1,4 %», «0,4 %», «<0,1 %». */
-const chance = (p: number) => { const v = p * 100; return v >= 10 ? `el ${Math.round(v)} %` : v >= 0.1 ? `el ${v.toFixed(1).replace('.', ',')} %` : 'menos del 0,1 %'; };
-/** Where a rarity stands among the repertoire's lines. */
-const RANK_TEXT: Record<Rarity, string> = {
-  comun: 'una de las líneas que más te jugarán en este repertorio',
+/** Where a rarity stands among the repertoire's lines (common ones say nothing: half the cards are). */
+const RANK_TEXT: Record<Exclude<Rarity, 'comun'>, string> = {
   rara: 'el rival la juega menos que la mitad de tus líneas',
   epica: 'una de las que menos te jugarán en este repertorio',
   legendaria: 'una de las más raras de tu repertorio',
@@ -197,13 +196,14 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
     const byFp = new Map(medals.map((m) => [m.fp, m]));
     // rarity: each line's chance against the others of its colour in the repertoire
     const chanceOf = new Map<Line, number | null>();
+    const shareOf = new Map<Line, number | null>();
     const rarityOf = new Map<Line, Rarity | null>();
     for (const color of ['w', 'b'] as const) {
       const ls = reps.filter((r) => r.color === color).flatMap((r) => r.lines);
       const ps = ls.map((l) => dep?.stats?.[lineFp(color, l)]?.p ?? null);
-      ls.forEach((l, i) => chanceOf.set(l, ps[i]));
+      const sh = lineShares(ps);
       const rs = rarities(ps);
-      ls.forEach((l, i) => rarityOf.set(l, rs[i]));
+      ls.forEach((l, i) => { chanceOf.set(l, ps[i]); shareOf.set(l, sh[i]); rarityOf.set(l, rs[i]); });
     }
     return reps.map((rep) => {
       const dex = dexOrder(rep.lines, rep.lines.map((l) => chanceOf.get(l) ?? null));
@@ -212,7 +212,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         const t = traceLine(line);
         const p = chanceOf.get(line) ?? null;
         const base = {
-          rep, line, index, rarity: rarityOf.get(line) ?? null, p, fen: t?.endFen ?? null, moves: Math.ceil(line.uci.split(' ').filter(Boolean).length / 2),
+          rep, line, index, rarity: rarityOf.get(line) ?? null, p, share: shareOf.get(line) ?? null, fen: t?.endFen ?? null, moves: Math.ceil(line.uci.split(' ').filter(Boolean).length / 2),
           labels: t?.steps.map((x) => x.label) ?? [], own: t?.steps.map((x) => x.turn === rep.color) ?? [], no: noOf.get(index) ?? index + 1, diverge: dex.diverge[index], stat: dep?.stats?.[lineFp(rep.color, line)] ?? null,
         };
         const medal = byFp.get(lineFingerprint(rep.color, line));
@@ -235,8 +235,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const stale = all.filter((c) => c.state === 'stale').length;
   const rated = all.some((c) => c.rarity);
   // the rarest card still to get: what the collection is missing most
-  const rarest = all.filter((c) => c.state !== 'earned' && c.p !== null).sort((a, b) => a.p! - b.p!)[0];
-  const doorText = (color: 'w' | 'b') => { const d = dep?.doors.find((x) => x.color === color); return d?.labels.length ? `desde ${d.labels[d.labels.length - 1]}` : 'desde donde las líneas se separan'; };
+  const rarest = all.filter((c) => c.state !== 'earned' && c.share !== null && c.rarity && c.rarity !== 'comun').sort((a, b) => a.share! - b.share!)[0];
 
   return (
     <div class="page-inner atlas">
@@ -272,7 +271,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                   <h2>{worldName}</h2>
                   <p>
                     {earned === total ? 'Colección completa: todas las líneas, sin errores desde la jugada 1.'
-                      : <>Te faltan {total - earned}.{rarest && <> La más rara por descubrir es <b class={`r-${rarest.rarity}`}>{RARITY[rarest.rarity!].label}</b>: llega a ella {chance(rarest.p!)} de las partidas.</>}</>}
+                      : <>Te faltan {total - earned}.{rarest && <> La más rara por descubrir es <b class={`r-${rarest.rarity}`}>{RARITY[rarest.rarity!].label}</b>: pesa el {shareText(rarest.share!)} del repertorio.</>}</>}
                     {stale > 0 && <> {stale === 1 ? 'Una carta cambió y espera' : `${stale} cartas cambiaron y esperan`} a que la vuelvas a completar.</>}
                   </p>
                   {rated
@@ -299,6 +298,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                   <button type="button" class={`atlas-chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
                 ))}
               </div>
+              {rated && <p class="atlas-legend"><span>Tus elecciones:</span><span class="amv t-a">Curaduría</span><span>no es la principal de los maestros</span><span class="amv t-n">Novedad</span><span>ningún maestro la jugó</span></p>}
               <div class="atlas-sort" role="group" aria-label="Ordenar cartas">
                 <span>Orden</span>
                 {SORTS.map(([id, label]) => (
@@ -353,7 +353,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         </>
       )}
 
-      {open && <CardSheet card={open} door={doorText(open.rep.color)} onClose={() => setOpen(null)} />}
+      {open && <CardSheet card={open} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -420,11 +420,30 @@ function cardTitle(c: Card) {
 }
 
 /** What makes a line special, from its own moves against the masters' games. */
-function theoryOf(c: Card): { alt: number; nov: number; firstNov: number } {
+/** The player's own moves that are not the masters' main one (curated) or that no master played (novelty), in order. */
+function marksOf(c: Card): { label: string; mark: 'a' | 'n' }[] {
   const t = c.stat?.t ?? '';
-  let alt = 0, nov = 0, firstNov = -1;
-  for (const [i, m] of [...t].entries()) { if (m === 'a') alt++; if (m === 'n') { nov++; if (firstNov < 0) firstNov = i; } }
-  return { alt, nov, firstNov };
+  const out: { label: string; mark: 'a' | 'n' }[] = [];
+  let own = -1;
+  c.labels.forEach((l, i) => {
+    if (!c.own[i]) return;
+    const m = t[++own];
+    if (m === 'a' || m === 'n') out.push({ label: l, mark: m });
+  });
+  return out;
+}
+
+const MARK_NAME = { a: 'Curaduría', n: 'Novedad' } as const;
+
+/** The moves that make the line the player's own, on the card's face: novelties first, then curated ones, at most three. */
+function FaceMarks({ marks }: { marks: { label: string; mark: 'a' | 'n' }[] }) {
+  const face = [...marks.filter((x) => x.mark === 'n'), ...marks.filter((x) => x.mark === 'a')].slice(0, 3).sort((x, y) => marks.indexOf(x) - marks.indexOf(y));
+  return (
+    <span class="acard-marks">
+      {face.map((x) => <span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>)}
+      {marks.length > face.length && <span class="acard-more">+{marks.length - face.length}</span>}
+    </span>
+  );
 }
 
 /**
@@ -435,8 +454,9 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
   const hidden = c.state === 'hidden';
   const title = hidden ? '???' : cardTitle(c);
   const sub = hidden ? 'Por descubrir' : c.line.black.trim() && c.line.black !== '?' ? c.line.black : `${c.moves} jugadas`;
-  const th = theoryOf(c);
+  const marks = hidden ? [] : marksOf(c);
   const meta = c.state === 'earned' ? <>★ ×{c.medal!.count} · {fmtShort(c.medal!.first)}</> : c.state === 'stale' ? 'A revalidar' : `${c.moves} jugadas`;
+  const rare = c.rarity && c.rarity !== 'comun' ? RARITY[c.rarity].label : null;
   const inner = (
     <>
       <span class="acard-band">
@@ -449,19 +469,17 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
       </span>
       <span class="acard-text">
         <span class="acard-subrow">
-          <span class="acard-sub">{sub}</span>
-          {!hidden && th.nov > 0 && <span class="acard-mark nov" title="Tiene una jugada que ningún maestro jugó en esa posición">Novedad</span>}
-          {!hidden && !th.nov && th.alt > 0 && <span class="acard-mark alt" title="Jugadas propias que no son la principal de los maestros">Curaduría</span>}
+          {marks.length ? <FaceMarks marks={marks} /> : <span class="acard-sub">{sub}</span>}
         </span>
         <span class="acard-foot">
           <span class="acard-meta">{meta}</span>
-          {c.rarity && <span class="acard-rarity"><i aria-hidden="true">◆</i>{RARITY[c.rarity].label}</span>}
+          {rare && <span class="acard-rarity"><i aria-hidden="true">◆</i>{rare}</span>}
         </span>
       </span>
     </>
   );
   const cls = `acard ${c.state} r-${c.rarity ?? 'none'}`;
-  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.rarity ? `, ${RARITY[c.rarity].label}` : ''}`;
+  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${rare ? `, ${rare}` : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
   return hidden
     ? <div class={cls} aria-label={label}>{inner}</div>
     : <button type="button" class={cls} aria-label={`${label}. Ver su ficha`} onClick={onOpen}>{inner}</button>;
@@ -474,7 +492,7 @@ const MARK_TEXT: Record<string, string> = { a: 'Curaduría: los maestros juegan 
  * line's file: number, rarity, chance, master games, final score, where it branches off, and its moves, the
  * player's own choices coloured by what the masters play.
  */
-function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClose(): void }) {
+function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
   const [tilt, setTilt] = useState<{ x: number; y: number; on: boolean }>({ x: 0.5, y: 0.5, on: false });
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -496,9 +514,10 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
   const ry = tilt.on ? (tilt.x - 0.5) * 22 : -5;
   const rx = tilt.on ? (0.5 - tilt.y) * 18 : 3;
   const title = cardTitle(c);
-  const rarity = c.rarity ? RARITY[c.rarity].label : null;
-  const th = theoryOf(c);
+  // «Común» says nothing (half the cards are): only the rarer tiers are named
+  const rarity = c.rarity && c.rarity !== 'comun' ? RARITY[c.rarity].label : null;
   const t = c.stat?.t ?? '';
+  const marks = marksOf(c);
   // the moves, the player's own ones marked by what the masters play
   let own = -1;
   const tokens = c.labels.map((l, i) => {
@@ -507,16 +526,15 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
     const mark = mine ? t[++own] ?? '' : '';
     return { text, mark, branch: i === c.diverge };
   });
-  const ownLabels = c.labels.filter((_, i) => c.own[i]);
   const facts: [string, any][] = [
     ['Nº', dexNo(c.no)],
-    ['Rareza', rarity ? <b class={`r-${c.rarity}`}>◆ {rarity}</b> : '—'],
-    ['Probabilidad', c.p !== null ? `${chance(c.p).replace(/^el /, '')} de las partidas ${door}` : '—'],
+    ...(rarity ? [['Rareza', <b class={`r-${c.rarity}`}>◆ {rarity}</b>] as [string, any]] : []),
+    ['Peso en el repertorio', c.share !== null ? `${shareText(c.share)} (entre todas tus líneas suman el 100 %)` : '—'],
     ['Partidas de maestros', typeof c.stat?.g === 'number' ? `${c.stat.g.toLocaleString('es-ES')} llegan a su última posición conocida` : '—'],
     ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
     ['Se separa en', c.labels[c.diverge] ?? '—'],
     ['Longitud', `${c.moves} jugadas`],
-    ['Tus elecciones', t ? `${th.alt} de curaduría${th.nov ? ` · novedad en ${ownLabels[th.firstNov]}` : ''}` : '—'],
+    ['Tus elecciones', !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>{' '}</>)}</> : 'Todas son la principal de los maestros'],
   ];
   return (
     <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -535,10 +553,12 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
             {c.state === 'earned' && <i class="acard-foil live" aria-hidden="true" />}
           </span>
           <span class="acard-text">
-            <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>
+            {marks.length
+              ? <span class="acard-subrow"><FaceMarks marks={marks} /></span>
+              : <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>}
             <span class="acard-foot">
               <span class="acard-meta">{c.state === 'earned' && c.medal ? <>★ ×{c.medal.count} · {fmtShort(c.medal.first)}</> : c.state === 'stale' ? 'A revalidar' : ''}</span>
-              {c.rarity && <span class="acard-rarity"><i aria-hidden="true">◆</i>{rarity}</span>}
+              {rarity && <span class="acard-rarity"><i aria-hidden="true">◆</i>{rarity}</span>}
             </span>
           </span>
         </div>
@@ -547,7 +567,7 @@ function CardSheet({ card: c, door, onClose }: { card: Card; door: string; onClo
           <dl class="acard-facts">
             {facts.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
-          {rarity && c.p !== null && <p><b class={`r-${c.rarity}`}>{rarity}</b>: {RANK_TEXT[c.rarity!]}.</p>}
+          {rarity && <p><b class={`r-${c.rarity}`}>{rarity}</b>: {RANK_TEXT[c.rarity as Exclude<Rarity, 'comun'>]}.</p>}
           {c.state === 'earned' && c.medal && <p>Ganada el {fmtDate(c.medal.first)}{c.medal.count > 1 ? <>, completada sin errores <b>{c.medal.count} veces</b></> : ''}.</p>}
           {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
           <p class="acard-moves" aria-label="La línea">
