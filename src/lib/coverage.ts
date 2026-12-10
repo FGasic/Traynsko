@@ -75,12 +75,12 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
 }
 
 /**
- * The masters' answer for each of these positions (the player's own moves, against theory), through the same
- * server batches, turn and daily quota as `fetchAnswers`.
+ * The explorer's answer for each of these positions (both bases, or only the masters' with `mastersOnly`), through
+ * the same server batches, turn and daily quota as `fetchAnswers`.
  */
-export async function fetchMasters(positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer['masters']>> {
-  const out = new Map<string, CovAnswer['masters']>();
-  for (const p of positions) { const a = seen.get(p.key); if (a?.masters) out.set(p.key, a.masters); }
+async function askPositions(positions: { key: string; fen: string }[], mastersOnly: boolean, token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer>> {
+  const out = new Map<string, CovAnswer>();
+  for (const p of positions) { const a = seen.get(p.key); if (a && (a.masters || !mastersOnly)) out.set(p.key, a); }
   let empty = 0;
   for (;;) {
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
@@ -88,11 +88,17 @@ export async function fetchMasters(positions: { key: string; fen: string }[], to
     onProgress({ done: positions.length - todo.length, total: positions.length, waiting: false });
     if (!todo.length) return out;
     const batch = todo.slice(0, BATCH);
-    const r = await api.explorerBatch(batch.map((p) => p.fen), token, true);
+    const r = await api.explorerBatch(batch.map((p) => p.fen), token, mastersOnly);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
     if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
     let got = 0;
-    r.answers.forEach((a, i) => { if (a) { out.set(batch[i].key, a.masters); got++; } });
+    r.answers.forEach((a, i) => {
+      if (!a) return;
+      const ans: CovAnswer = { masters: a.masters, lichess: a.lichess ?? null };
+      out.set(batch[i].key, ans);
+      if (!mastersOnly) seen.set(batch[i].key, ans);
+      got++;
+    });
     if (got) { empty = 0; continue; }
     if (r.queued) { onProgress({ done: positions.length - todo.length, total: positions.length, waiting: false, queued: true }); await sleep(4_000, signal); continue; }
     if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
@@ -100,6 +106,16 @@ export async function fetchMasters(positions: { key: string; fen: string }[], to
     await sleep(r.busy ? 60_000 : 3_000, signal);
   }
 }
+
+/** The masters' answer for each of these positions (the player's own moves, against theory). */
+export async function fetchMasters(positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal): Promise<Map<string, CovAnswer['masters']>> {
+  const all = await askPositions(positions, true, token, onProgress, signal);
+  return new Map([...all].map(([k, a]) => [k, a.masters]));
+}
+
+/** Both bases' answers for these positions (the rival's replies of «Orden indistinto»). */
+export const fetchPositions = (positions: { key: string; fen: string }[], token: string | null, onProgress: (p: CovProgress) => void, signal: AbortSignal) =>
+  askPositions(positions, false, token, onProgress, signal);
 
 /** Positions of the player's other repertoires of each colour → that repertoire's name (and a signature of them). */
 export async function loadElsewhere(colors: ('w' | 'b')[], except: string): Promise<{ map: Map<string, string>; sig: string }> {

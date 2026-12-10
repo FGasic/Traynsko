@@ -6,7 +6,7 @@ import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
 import { COVERAGE, DEP_RULES, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
-import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderSettings } from '../shared/order';
+import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderCheck, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
 import { cleanPicks, type Picks } from '../shared/picks';
 import {
@@ -1311,8 +1311,16 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
           if (id.length > 120 || !ORDER_ID.test(id)) fail(400, 'invalid', 'Jugada no válida.');
           const diff = Number(c?.diff), depth = Number(c?.depth);
           if (typeof c?.ok !== 'boolean' || !isFinite(diff) || !isFinite(depth)) fail(400, 'invalid', 'Comprobación no válida.');
+          // the rival's replies (how often they answer as the line does, in both orders), from the explorer
+          const share = (x: unknown) => (x === null ? null : typeof x === 'number' && x >= 0 && x <= 1 ? Math.round(x * 1000) / 1000 : undefined);
+          let reply: OrderCheck['reply'];
+          if (c.reply !== undefined) {
+            const ra = share(c.reply?.a), rb = share(c.reply?.b);
+            if (ra === undefined || rb === undefined || typeof c.reply?.same !== 'boolean') fail(400, 'invalid', 'Comprobación no válida.');
+            reply = { a: ra!, b: rb!, same: c.reply.same };
+          }
           delete o.checked[id];
-          o.checked[id] = { ok: c.ok, diff: Math.round(Math.min(10000, Math.abs(diff))), depth: Math.round(Math.min(99, Math.max(0, depth))) };
+          o.checked[id] = { ok: c.ok, diff: Math.round(Math.min(10000, Math.abs(diff))), depth: Math.round(Math.min(99, Math.max(0, depth))), ...(reply ? { reply } : {}) };
         }
         // the oldest checks go first when there are too many
         const ids = Object.keys(o.checked);
