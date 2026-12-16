@@ -67,8 +67,8 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
   }, [fen, link.token]);
 
   const ready = ans?.fen === fen;
-  const { moves, source } = useMemo(
-    () => (names && ready ? guideMoves(fen, ans!.data, names, [...covered.keys()]) : { moves: [] as GuideMove[], source: null }),
+  const { moves, source, gap } = useMemo(
+    () => (names && ready ? guideMoves(fen, ans!.data, names, [...covered.keys()]) : { moves: [] as GuideMove[], source: null, gap: () => false }),
     [names, ready, ans, fen, covered],
   );
 
@@ -117,11 +117,12 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
           <div class="guide-wait">{ev || !engine ? 'Nadie ha jugado esta posición.' : <><div class="spinner" />Analizando…</>}</div>
         ) : rows.map((m) => {
           const inRep = covered.has(m.uci);
+          const open = !mine && !inRep && gap(m);
           return (
-            <button type="button" role="row" class={`guide-row guide-move ${inRep ? 'in-rep' : ''} ${!mine && !inRep && (m.share ?? 0) >= 0.05 ? 'gap' : ''}`} onClick={() => onPlay(m.uci)}
+            <button type="button" role="row" class={`guide-row guide-move ${inRep ? 'in-rep' : ''} ${open ? 'gap' : ''}`} onClick={() => onPlay(m.uci)}
               title={inRep ? (mine ? 'Tu repertorio juega esta jugada' : 'Ya cubierta en tu repertorio') : m.name ?? m.label}>
               <span class="gm-move">
-                <b>{m.label}{!mine && !inRep && (m.share ?? 0) >= 0.05 && <em class="gm-gap">sin cubrir</em>}</b>
+                <b>{m.label}{open && <em class="gm-gap">sin cubrir</em>}</b>
                 {m.name && <small>{m.name}</small>}
               </span>
               <span class="gm-share">{pct(m.share)}{inRep && <i class="gm-mark" aria-label={mine ? 'En tu repertorio' : 'Cubierta'}>✓</i>}</span>
@@ -136,7 +137,7 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
         })}
       </div>
       {coveredShare !== null && rows.length > 0 && (
-        <p class="guide-foot">{coveredShare < 0.005 ? 'Aún no cubres ninguna de estas respuestas.' : `Cubres ${pct(coveredShare)} de las partidas que llegan aquí${rows.some((m) => !covered.has(m.uci) && (m.share ?? 0) >= 0.05) ? ': las marcadas «sin cubrir» aún no las tienes' : ''}.`}</p>
+        <p class="guide-foot">{coveredShare < 0.005 ? 'Aún no cubres ninguna de estas respuestas.' : `Cubres ${pct(coveredShare)} de las partidas que llegan aquí${rows.some((m) => !covered.has(m.uci) && gap(m)) ? ': las marcadas «sin cubrir» aún no las tienes' : ''}.`}</p>
       )}
       {ans?.err && <p class="guide-foot bad-text">{ans.err}</p>}
       {!link.token && (

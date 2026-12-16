@@ -1547,6 +1547,14 @@ a.mb-name:hover { text-decoration: underline; }
 .gap-pill.brecha { color: #f4b6a6; border-color: rgba(226, 105, 76, 0.55); background: var(--brecha-soft); }
 .gap-pill.grieta { color: #f3d79b; border-color: rgba(231, 176, 74, 0.5); background: var(--grieta-soft); }
 .gap-pill.ok { color: #cfe7bd; border-color: rgba(143, 196, 108, 0.45); background: var(--good-soft); }
+button.gap-pill { cursor: pointer; transition: box-shadow .15s ease, background .15s ease; }
+button.gap-pill:hover { box-shadow: 0 0 0 1px currentColor; }
+button.gap-pill:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.gap-pill.brecha.on { color: #1b0904; background: var(--brecha); border-color: transparent; }
+.gap-pill.grieta.on { color: #1d1405; background: var(--grieta); border-color: transparent; }
+.gaps-search { display: flex; flex-direction: column; gap: 6px; }
+.gaps-found { margin: 0; font-size: 13.5px; }
+.gap-thin { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-mute); border: 1px dashed var(--hair-soft); border-radius: 2px; padding: 1px 6px; }
 .gaps-door { margin: 0; color: var(--text-dim); font-size: 14.5px; }
 .gaps-progress { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; color: var(--text-dim); font-size: 14.5px; }
 .gaps-bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: rgba(220, 183, 94, 0.14); overflow: hidden; }

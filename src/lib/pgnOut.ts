@@ -126,6 +126,7 @@ export function gapsToPgn(gaps: Gap[], title: string): string {
     const stats = [
       g.masters?.games ? `maestros ${pctText(g.masters.share)} (${g.masters.games.toLocaleString('es-ES')} partidas)` : '',
       g.lichess?.games ? `Lichess ${pctText(g.lichess.share)} (${g.lichess.games.toLocaleString('es-ES')} partidas)` : '',
+      g.thin ? 'pocas partidas' : '',
     ].filter(Boolean).join(' · ');
     const cover = g.covered.map((x) => `${x.label}${x.share !== null ? ` (${pctText(x.share)})` : ''}`).join(', ');
     parts.push(`{${level}: ${stats}.${cover ? ` El repertorio cubre ${cover}.` : ''}}`);

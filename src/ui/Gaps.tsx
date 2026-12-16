@@ -10,7 +10,7 @@ import { Chess } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { CoverageSettings, Line, Repertoire } from '../../shared/types';
-import { countGaps, depurationState, type Depuration, type DoorInfo, type Gap } from '../../shared/coverage';
+import { countGaps, DEP_RULES, depurationState, type Depuration, type DoorInfo, type Gap } from '../../shared/coverage';
 import { moveLabel, posKey, START_FEN } from '../../shared/repertoire';
 import type { CoveragePatch } from '../lib/api';
 import { covLinesOf, pathText, planCoverage } from '../lib/coverage';
@@ -22,6 +22,8 @@ import { useEscape } from './OwnEditor';
 import { plural } from './format';
 import { Icon } from './parts';
 import { gapsToPgn, saveFile } from '../lib/pgnOut';
+import { describeQuery, indexGap, matchGap, parseGapQuery, type GapIndex } from '../lib/gapSearch';
+import { openingNames } from '../lib/explorer';
 
 const pct = (x: number) => (x >= 0.995 ? '100 %' : x < 0.01 ? '<1 %' : `${Math.round(x * 100)} %`);
 const games = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)} mil` : n.toLocaleString('es-ES'));
@@ -48,7 +50,7 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
     : `Depurado el ${day(dep!.at)} · ${[
       st.changed ? plural(st.changed, 'línea nueva o cambiada', 'líneas nuevas o cambiadas') : '',
       st.doorChanged ? 'cambió desde dónde se analiza' : '',
-      !st.changed && !st.doorChanged && st.incomplete ? (dep!.coverage ? 'faltan los datos nuevos de las líneas (orden, teoría)' : 'Lichess no respondió entonces') : '',
+      !st.changed && !st.doorChanged && st.incomplete ? (!dep!.coverage ? 'Lichess no respondió entonces' : (dep!.rules ?? 1) < DEP_RULES ? 'hay criterios nuevos de análisis' : 'faltan los datos nuevos de las líneas (orden, teoría)') : '',
     ].filter(Boolean).join(' · ')}.`;
   const upToDate = st?.state === 'ok';
   return (
@@ -113,11 +115,25 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
   const set = gaps.filter((g) => ignored.has(g.id));
   const counts = countGaps(gaps, ignored);
   const [all, setAll] = useState(false);
+  // the search: a level, and a move, a name or a sequence of moves
+  const [only, setOnly] = useState<'brecha' | 'grieta' | null>(null);
+  const [query, setQuery] = useState('');
+  const [names, setNames] = useState<Record<string, string> | null>(null);
+  const q = useMemo(() => parseGapQuery(query), [query]);
+  useEffect(() => { if (q && !names) openingNames().then(setNames); }, [!!q]);
   const [door, setDoor] = useState<'w' | 'b' | null>(null);
   const [view, setView] = useState<Gap | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const chapters = useMemo(() => new Map(reps.map((r) => [r.id, r.name])), [reps]);
   const manyChapters = reps.filter((r) => r.lines.length).length > 1;
+  const index = useMemo(() => {
+    if (!q) return null;
+    const m = new Map<string, GapIndex>();
+    for (const g of main) m.set(g.id, indexGap(g, names, g.repIds.map((id) => chapters.get(id) ?? '')));
+    return m;
+  }, [!!q, main, names, chapters]);
+  const filtering = !!q || !!only;
+  const shown = filtering ? main.filter((g) => (!only || g.level === only) && (!q || matchGap(g, index!.get(g.id)!, q))) : main;
   const busyRef = useRef(false);
 
   async function ignore(g: Gap, on: boolean) {
@@ -130,11 +146,11 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
     if (ok) toast(on ? `${g.label} ignorada: ya no cuenta.` : `${g.label} vuelve a la lista.`);
   }
 
-  /** The brechas, the grietas or both (not the ignored ones) as a PGN database, one game each. */
-  function exportPgn(level: 'brecha' | 'grieta' | null) {
-    const list = main.filter((g) => !level || g.level === level);
+  /** The brechas, the grietas, both or the search's results (not the ignored ones) as a PGN database, one game each. */
+  function exportPgn(level: 'brecha' | 'grieta' | 'found' | null) {
+    const list = level === 'found' ? shown : main.filter((g) => !level || g.level === level);
     if (!list.length) return;
-    const what = level === 'brecha' ? 'brechas' : level === 'grieta' ? 'grietas' : 'brechas y grietas';
+    const what = level === 'brecha' ? 'brechas' : level === 'grieta' ? 'grietas' : level === 'found' ? 'búsqueda' : 'brechas y grietas';
     const safe = title.replace(/[^\p{L}\p{N} _.-]/gu, '').trim() || 'Repertorio';
     saveFile(`${safe} - ${what}.pgn`, gapsToPgn(list, title));
     toast(`${plural(list.length, 'partida', 'partidas')} en el PGN: ${what}.`, 'good');
@@ -142,7 +158,7 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
 
   const row = (g: Gap, i: number) => {
     const cov = g.covered.map((c) => `${c.label}${c.share !== null ? ` (${pct(c.share)})` : ''}`).join(', ');
-    const first = i === 0 && g.level === 'brecha' && !ignored.has(g.id);
+    const first = i === 0 && !filtering && g.level === 'brecha' && !ignored.has(g.id);
     return (
       <li class={`gap-row ${g.level} ${first ? 'first' : ''} ${ignored.has(g.id) ? 'is-ignored' : ''}`} key={g.id}>
         <button type="button" class="gap-board" onClick={() => setView(g)} title="Ver en el tablero" aria-label={`Ver ${g.label} en el tablero`}>
@@ -153,6 +169,7 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
             <span class={`gap-tag ${g.level}`}>{g.level === 'brecha' ? 'Brecha' : g.level === 'grieta' ? 'Grieta' : g.level === 'transpone' ? 'Transpone' : 'Cubierta'}</span>
             <b class="gap-move">{g.label}</b>
             {first && <span class="gap-first">prioridad</span>}
+            {g.thin && <span class="gap-thin" title="La posición tiene pocas partidas en las bases: el porcentaje es orientativo">pocas partidas</span>}
           </span>
           {g.labels.length > 0 && <span class="gap-path">tras {pathText(g.labels.slice(Math.max(0, g.doorAt - 1)))}</span>}
           <span class="gap-stats">
@@ -160,7 +177,7 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
             {!!g.lichess?.games && <span>Lichess <b>{pct(g.lichess.share)}</b> · {games(g.lichess.games)} {g.lichess.games === 1 ? 'partida' : 'partidas'}</span>}
           </span>
           {g.level === 'elsewhere' ? <span class="gap-cov">Está en el repertorio «{g.where}».</span>
-            : g.level === 'transpone' ? <span class="gap-cov">Con las jugadas del repertorio vuelve a una posición suya en pocas jugadas.</span>
+            : g.level === 'transpone' ? <span class="gap-cov">{g.via ? <>Transpone con <b>{g.via}</b>: vuelve a una posición de tu repertorio.</> : 'Con las jugadas del repertorio vuelve a una posición suya en pocas jugadas.'}</span>
             : cov && <span class="gap-cov">Cubre {cov}{g.level === 'brecha' && g.covered.every((c) => (c.share ?? 0) < g.share) ? ': juegan más esta.' : '.'}</span>}
           {manyChapters && <span class="gap-chap">{g.repIds.map((id) => chapters.get(id)).filter(Boolean).join(' · ')}</span>}
         </div>
@@ -197,8 +214,8 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
         </div>
         {current && (
           <div class="gaps-pills" aria-live="polite">
-            {counts.brechas > 0 && <span class="gap-pill brecha">{plural(counts.brechas, 'brecha', 'brechas')}</span>}
-            {counts.grietas > 0 && <span class="gap-pill grieta">{plural(counts.grietas, 'grieta', 'grietas')}</span>}
+            {counts.brechas > 0 && <button type="button" class={`gap-pill brecha ${only === 'brecha' ? 'on' : ''}`} aria-pressed={only === 'brecha'} title={only === 'brecha' ? 'Ver todas' : 'Ver solo las brechas'} onClick={() => setOnly(only === 'brecha' ? null : 'brecha')}>{plural(counts.brechas, 'brecha', 'brechas')}</button>}
+            {counts.grietas > 0 && <button type="button" class={`gap-pill grieta ${only === 'grieta' ? 'on' : ''}`} aria-pressed={only === 'grieta'} title={only === 'grieta' ? 'Ver todas' : 'Ver solo las grietas'} onClick={() => setOnly(only === 'grieta' ? null : 'grieta')}>{plural(counts.grietas, 'grieta', 'grietas')}</button>}
             {!counts.brechas && !counts.grietas && <span class="gap-pill ok">Sin brechas</span>}
           </div>
         )}
@@ -209,18 +226,40 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
       {dep === null && <p class="hint-text">{settings.canDepurate ? 'Aún no se ha depurado: pulsa «Depuración del repertorio».' : 'El repertorio aún no se ha depurado.'}</p>}
       {current && (
         <>
+          {main.length > 0 && (
+            <div class="gaps-search">
+              <div class="lm-search">
+                <Icon name="search" size={18} />
+                <input
+                  id="gaps-query" class="input" type="search" value={query} autocomplete="off" spellcheck={false} enterkeyhint="search"
+                  placeholder="Busca: Ae2 · Botvinnik · d4 Cf6 c4 g6 Cc3 d5 h4" aria-label="Buscar brechas y grietas por jugada, variante o secuencia"
+                  onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
+                />
+                {query && <button type="button" class="icon-btn lm-clear" aria-label="Borrar búsqueda" onClick={() => setQuery('')}><Icon name="x" size={18} /></button>}
+              </div>
+              {filtering && (
+                <p class="gaps-found hint-text" aria-live="polite">
+                  {[q ? describeQuery(q) : '', only === 'brecha' ? 'solo brechas' : only === 'grieta' ? 'solo grietas' : ''].filter(Boolean).join(' · ')}
+                  {' · '}{shown.length === 0 ? 'ninguna' : plural(shown.length, 'variante', 'variantes')}
+                  {q && !names && ' · cargando nombres…'}
+                </p>
+              )}
+            </div>
+          )}
           {main.length === 0 ? (
             current.analysed > 0 && <p class="notice good">El repertorio cubre todas las respuestas relevantes desde donde se analiza.</p>
-          ) : (
-            <ul class="gap-list">{(all ? main : main.slice(0, SHOWN)).map(row)}</ul>
+          ) : shown.length > 0 && (
+            <ul class="gap-list">{(all ? shown : shown.slice(0, SHOWN)).map(row)}</ul>
           )}
-          {main.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${main.length})`}</button>}
+          {shown.length > SHOWN && <button type="button" class="btn ghost small gaps-more" onClick={() => setAll(!all)}>{all ? 'Ver menos' : `Ver todas (${shown.length})`}</button>}
           {main.length > 0 && (
             <div class="gaps-export" role="group" aria-label="Descargar en PGN">
               <span>Descargar PGN</span>
               {counts.brechas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn('brecha')}><Icon name="download" size={16} />Brechas</button>}
               {counts.grietas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn('grieta')}><Icon name="download" size={16} />Grietas</button>}
               {counts.brechas > 0 && counts.grietas > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn(null)}><Icon name="download" size={16} />Todas</button>}
+              {filtering && shown.length > 0 && <button type="button" class="btn ghost small" onClick={() => exportPgn('found')}><Icon name="download" size={16} />Esta búsqueda ({shown.length})</button>}
             </div>
           )}
           {grey.length > 0 && <Fold title={`Transponen o están en otro repertorio (${grey.length})`}>{() => <ul class="gap-list">{grey.map(row)}</ul>}</Fold>}

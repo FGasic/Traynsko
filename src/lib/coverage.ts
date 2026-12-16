@@ -1,10 +1,10 @@
 /**
  * «Variantes no consideradas» in the browser: asks the server (and through it Lichess's opening explorer) about the
- * repertoire's positions in batches, the closest to the door first, skipping those past a position the databases
- * barely know; then judges them (shared/coverage). The result stays on this device for a while.
+ * repertoire's positions in batches, the most likely first (`coverageQueue`), skipping those past a position the
+ * databases barely know, up to `COVERAGE.maxNodes`; then judges them (shared/coverage).
  */
 import {
-  analyseCoverage, coverageSignature, nodeAlive, planCoverage,
+  analyseCoverage, COVERAGE, coverageQueue, coverageSignature, planCoverage,
   type CovAnswer, type CoveragePlan, type CovLine,
 } from '../../shared/coverage';
 import { posKey } from '../../shared/repertoire';
@@ -46,11 +46,14 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
   let empty = 0;
   for (;;) {
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-    const alive = plan.nodes.filter((n) => nodeAlive(plan, n.key, answers));
-    const todo = alive.filter((n) => !answers.has(n.key));
-    onProgress({ done: alive.length - todo.length, total: alive.length, waiting: false });
-    if (!todo.length) return answers;
-    const batch = todo.slice(0, BATCH);
+    // the most likely positions not asked yet, while the analysis has room
+    const q = coverageQueue(plan, answers);
+    const room = COVERAGE.maxNodes - q.answered;
+    const total = Math.min(q.alive, COVERAGE.maxNodes);
+    const done = Math.min(q.answered, total);
+    onProgress({ done, total, waiting: false });
+    if (!q.next.length || room <= 0) return answers;
+    const batch = q.next.slice(0, Math.min(BATCH, room));
     const r = await api.explorerBatch(batch.map((n) => n.fen), token, false, session);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
     if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
@@ -64,12 +67,12 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
     });
     if (got) { empty = 0; continue; }
     if (r.queued) {
-      onProgress({ done: alive.length - todo.length, total: alive.length, waiting: false, queued: true });
+      onProgress({ done, total, waiting: false, queued: true });
       await sleep(4_000, signal);
       continue;
     }
     if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
-    onProgress({ done: alive.length - todo.length, total: alive.length, waiting: r.busy });
+    onProgress({ done, total, waiting: r.busy });
     await sleep(r.busy ? 60_000 : 3_000, signal);
   }
 }

@@ -6,13 +6,17 @@
  *    nothing before it counts (a Grünfeld repertoire is not asked about 1.e4). The owner may move it by hand.
  *  - Only positions inside the lines, with the opponent to move: past the end of a line the chosen theory ends.
  *  - A reply is covered if the repertoire plays it, or reaches a position the repertoire has (a transposition).
- *    Replies that come back to the repertoire within a few moves of its own, or whose position is in another
- *    repertoire of the player's of the same colour, are shown apart (grey).
- *  - Relevant: at least 10 % of the games of the position. The **reach** (how likely the position is, from the
- *    door, given the opponent's choices) orders the list; it never hides anything: if the repertoire includes a
- *    position, its owner already decided it matters.
- *  - **Brecha**: the reply is the most played in the position, or more played than one the repertoire covers
- *    (masters, or Lichess games where masters have too few). **Grieta**: relevant, without that inversion.
+ *    Replies after which one move of the player's own lands in a position of the repertoire («Transpone», with
+ *    that move), or whose position is in another repertoire of the player's of the same colour, are shown apart
+ *    (grey). A return that needs the opponent's help is not a transposition: the opponent may not give it.
+ *  - The **reference** of a position (`refOf`), the same as the line builder's guide: masters from 30 games, else
+ *    Lichess from 30; under that, the one with more games from 8, marked «pocas partidas».
+ *  - Relevant: at least 10 % of the games of the position (and a few games). The **reach** (how likely the
+ *    position is, from the door, given the opponent's choices) orders the list, and decides which positions are
+ *    left out when a repertoire has more than an analysis takes (the least likely); it never hides anything
+ *    analysed: if the repertoire includes a position, its owner already decided it matters.
+ *  - **Brecha**: the reply is the most played in the position, or more played than one the repertoire covers.
+ *    **Grieta**: relevant, without that inversion.
  *
  * Pure: the browser fetches the explorer's answers (through the server) and hands them in.
  */
@@ -25,14 +29,20 @@ export type CovDb = 'masters' | 'lichess';
 export const COVERAGE = {
   /** a reply is relevant from this part of the games of its position */
   relevant: 0.1,
-  /** a position counts in a database from this many games (masters first; Lichess when masters have fewer) */
+  /** the lines' chances and theory: a position counts in a database from this many games (masters first) */
   minNode: { masters: 10, lichess: 50 } as Record<CovDb, number>,
   /** a reply counts in a database from this many games */
   minMove: { masters: 3, lichess: 10 } as Record<CovDb, number>,
-  /** «Transpone»: the reply comes back to the repertoire within this many plies (own, rival, own, rival) */
-  transposePlies: 4,
-  /** most positions asked about in one analysis (the closest to the door first) */
+  /** the reference of a position (`refOf`): masters from this many games, else Lichess from this many */
+  refNode: 30,
+  /** under `refNode` in both, the database with more games still judges the position from this many («pocas partidas») */
+  thinNode: 8,
+  /** …and a reply counts there from this many games */
+  thinMove: 3,
+  /** most positions asked about in one analysis (the most likely first) */
   maxNodes: 800,
+  /** most positions a plan keeps (a safety bound for huge repertoires; the closest to the door) */
+  planNodes: 6000,
   /** an analysis is redone after this long (the databases change) */
   resultDays: 30,
   /** most replies one repertoire may keep ignored */
@@ -96,9 +106,9 @@ export interface CovNode {
 
 export interface CoveragePlan {
   doors: DoorInfo[];
-  /** positions to ask the explorer about, the closest to the door first */
+  /** positions to ask the explorer about, the closest to the door first (`coverageQueue` says which go next) */
   nodes: CovNode[];
-  /** more positions than the analysis takes (the farthest are left out) */
+  /** more positions than a plan keeps (the farthest are left out) */
   truncated: boolean;
   /** every position of the repertoire, per colour (transpositions land in any of them) */
   positions: Record<'w' | 'b', Set<string>>;
@@ -200,7 +210,7 @@ function makePlan(lines: CovLine[], doors: Partial<Record<'w' | 'b', string | nu
     }
   }
   const all = [...nodeOf.values()].sort((a, b) => a.depth - b.depth || (a.key < b.key ? -1 : 1));
-  return { doors: outDoors, nodes: all.slice(0, COVERAGE.maxNodes), truncated: all.length > COVERAGE.maxNodes, positions, runs, occ, nodeOf };
+  return { doors: outDoors, nodes: all.slice(0, COVERAGE.planNodes), truncated: all.length > COVERAGE.planNodes, positions, runs, occ, nodeOf };
 }
 
 /**
@@ -230,9 +240,10 @@ export function lineFp(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>): strin
  * The rules a depuración follows (how the order candidates are found, what it adds per line). A depuración from
  * older rules is incomplete: one more is allowed, and worth it. 2: only quiet changes of order (`quietSwap`).
  * 3: changes of order of one move, checked against the rival's replies too; a reply nobody played counts as half a
- * game (no line's chance is 0).
+ * game (no line's chance is 0). 4: «Variantes no consideradas» judged with the guide's reference (`refOf`, with
+ * «pocas partidas»), transpositions only with a move of the player's own, and the most likely positions first.
  */
-export const DEP_RULES = 3;
+export const DEP_RULES = 4;
 
 /** What the last «Depuración» is about, kept on the server for everyone with access. */
 export interface Depuration {
@@ -380,24 +391,112 @@ export function baseOf(a: CovAnswer | null | undefined): CovDb | null {
 }
 
 /**
- * Whether a position is still worth asking about: some line reaches it without passing an earlier position of the
- * opponent's (from the door) that the databases barely know. Positions not answered yet don't rule anything out.
+ * The reference a position is judged with in «Variantes no consideradas» and in the line builder's guide: masters
+ * from `refNode` games, else Lichess from `refNode`; under that in both, the one with more games from `thinNode`
+ * (`thin`: «pocas partidas»). Null: neither has enough.
  */
-export function nodeAlive(plan: CoveragePlan, key: string, answers: Map<string, CovAnswer>): boolean {
+export function refOf(a: CovAnswer | null | undefined): { db: CovDb; thin: boolean } | null {
+  if (!a) return null;
+  const m = total(a.masters), l = total(a.lichess);
+  if (m >= COVERAGE.refNode) return { db: 'masters', thin: false };
+  if (l >= COVERAGE.refNode) return { db: 'lichess', thin: false };
+  const db: CovDb = m >= l ? 'masters' : 'lichess';
+  return Math.max(m, l) >= COVERAGE.thinNode ? { db, thin: true } : null;
+}
+
+/**
+ * Whether a reply with `games` of `tot` games in database `db` counts («relevant»): a tenth of the games and a few
+ * of them. `thin`: the position is judged with few games (`refOf`).
+ */
+export function replyCounts(db: CovDb, games: number, tot: number, thin = false): boolean {
+  if (thin) return tot >= COVERAGE.thinNode && games >= COVERAGE.thinMove && games / tot >= COVERAGE.relevant;
+  return tot >= COVERAGE.refNode && games >= COVERAGE.minMove[db] && games / tot >= COVERAGE.relevant;
+}
+
+/** Each move's games in an answer, by standard UCI, worked out once per answer. */
+const movesCache = new WeakMap<CovDbAnswer, Map<string, { san: string; games: number }>>();
+function movesIn(fen: string, d: CovDbAnswer | null | undefined): Map<string, { san: string; games: number }> {
+  if (!d) return new Map();
+  let m = movesCache.get(d);
+  if (!m) { m = movesOf(new Chess(fen), d); movesCache.set(d, m); }
+  return m;
+}
+
+/**
+ * How likely a position can still turn out to be, from the door: on the best way the lines take to it, the product
+ * of the shares of the opponent's moves already known (an unknown one counts as certain, so this is an upper bound).
+ * Null: every way passes an earlier position of the opponent's that the databases barely know (not worth asking).
+ */
+export function nodeBound(plan: CoveragePlan, key: string, answers: Map<string, CovAnswer>): number | null {
   const list = plan.occ.get(key);
-  if (!list) return true;
+  if (!list) return 1;
+  let best: number | null = null;
   for (const { r, i } of list) {
     const { t, from } = plan.runs[r];
-    let alive = true;
-    for (let j = from; j < i && alive; j++) {
+    let p = 1;
+    for (let j = from; j < i && p > 0; j++) {
       const s = t.steps[j];
       if (s.turn === t.l.color) continue;
       const a = answers.get(s.key);
-      if (a && !baseOf(a)) alive = false;
+      if (!a) continue;
+      const ref = refOf(a);
+      if (!ref) { p = -1; break; }
+      const d = a[ref.db]!;
+      const g = movesIn(s.fen, d).get(s.uci)?.games ?? 0;
+      p *= g ? g / total(d) : 0.5 / (total(d) + 0.5);
     }
-    if (alive) return true;
+    if (p >= 0 && (best === null || p > best)) best = p;
   }
-  return false;
+  return best;
+}
+
+/**
+ * Whether a position is still worth asking about: some line reaches it without passing an earlier position of the
+ * opponent's (from the door) that the databases barely know. Positions not answered yet don't rule anything out.
+ */
+export const nodeAlive = (plan: CoveragePlan, key: string, answers: Map<string, CovAnswer>): boolean => nodeBound(plan, key, answers) !== null;
+
+/**
+ * `nodeBound` for every position at once, in one walk of the lines (a position missing is not worth asking about).
+ */
+function nodeBounds(plan: CoveragePlan, answers: Map<string, CovAnswer>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const { t, from } of plan.runs) {
+    let p = 1;
+    for (let i = from; i < t.steps.length; i++) {
+      const s = t.steps[i];
+      if (s.turn === t.l.color) continue;
+      if ((out.get(s.key) ?? -1) < p) out.set(s.key, p);
+      const a = answers.get(s.key);
+      if (!a) continue;
+      const ref = refOf(a);
+      if (!ref) break;   // past a position the databases barely know, this way is not followed
+      const d = a[ref.db]!;
+      const g = movesIn(s.fen, d).get(s.uci)?.games ?? 0;
+      p *= g ? g / total(d) : 0.5 / (total(d) + 0.5);
+    }
+  }
+  return out;
+}
+
+/**
+ * Where an analysis stands: the positions worth asking about, those already answered, and the ones still to ask,
+ * the most likely first (by `nodeBound`; the closest to the door on a tie, so a position always comes before the
+ * ones past it). An analysis asks `COVERAGE.maxNodes` at most: what it leaves out are the least likely.
+ */
+export function coverageQueue(plan: CoveragePlan, answers: Map<string, CovAnswer>): { alive: number; answered: number; next: CovNode[] } {
+  const bounds = nodeBounds(plan, answers);
+  const next: { n: CovNode; b: number }[] = [];
+  let alive = 0, answered = 0;
+  for (const n of plan.nodes) {
+    const b = bounds.get(n.key);
+    if (b === undefined) continue;
+    alive++;
+    if (answers.has(n.key)) answered++;
+    else next.push({ n, b });
+  }
+  next.sort((x, y) => y.b - x.b || x.n.depth - y.n.depth || (x.n.key < y.n.key ? -1 : 1));
+  return { alive, answered, next: next.map((x) => x.n) };
 }
 
 /** A reply the repertoire does not cover. */
@@ -430,6 +529,10 @@ export interface Gap {
   /** how likely this reply is from the door: the opponent's choices on the way × its share */
   reach: number;
   repIds: string[];
+  /** the position is judged with few games («pocas partidas», `refOf`) */
+  thin?: true;
+  /** «Transpone»: the player's move that lands in a position of the repertoire («4...d5») */
+  via?: string;
 }
 
 export interface CoverageResult {
@@ -445,8 +548,8 @@ export interface CoverageResult {
 const LEVEL_ORDER: Record<Gap['level'], number> = { brecha: 0, grieta: 1, transpone: 2, elsewhere: 3 };
 
 /** A database move's standard UCI in a position (the explorer writes castling as king takes rook: e1h1). */
-function stdUci(c: Chess, m: { uci: string; san: string }): string | null {
-  const legal = c.moves({ verbose: true });
+type Legal = { from: string; to: string; promotion?: string; san: string }[];
+function stdUci(c: Chess, m: { uci: string; san: string }, legal: Legal = c.moves({ verbose: true })): string | null {
   const bySan = legal.find((x) => x.san === m.san);
   if (bySan) return bySan.from + bySan.to + (bySan.promotion ?? '');
   const castle: Record<string, string> = { e1h1: 'e1g1', e1a1: 'e1c1', e8h8: 'e8g8', e8a8: 'e8c8' };
@@ -458,8 +561,10 @@ function stdUci(c: Chess, m: { uci: string; san: string }): string | null {
 /** Each move's games in one database, by standard UCI. */
 function movesOf(c: Chess, d: CovDbAnswer | null): Map<string, { san: string; games: number }> {
   const out = new Map<string, { san: string; games: number }>();
-  for (const m of d?.moves ?? []) {
-    const u = stdUci(c, m);
+  if (!d?.moves.length) return out;
+  const legal = c.moves({ verbose: true });   // once for every move of the answer
+  for (const m of d.moves) {
+    const u = stdUci(c, m, legal);
     if (!u) continue;
     const prev = out.get(u);
     out.set(u, { san: prev?.san ?? m.san, games: (prev?.games ?? 0) + gamesOf(m) });
@@ -467,24 +572,65 @@ function movesOf(c: Chess, d: CovDbAnswer | null): Map<string, { san: string; ga
   return out;
 }
 
-/** True if, after the reply, the repertoire's own moves (and the opponent's) bring it back to a known position soon. */
-function transposes(fen: string, color: 'w' | 'b', own: string[], rival: string[], known: Set<string>): boolean {
-  let frontier = [fen];
-  for (let ply = 0; ply < COVERAGE.transposePlies && frontier.length; ply++) {
-    const next: string[] = [];
-    for (const f of frontier) {
-      const c = new Chess(f);
-      const cands = c.turn() === color ? own : rival;
-      for (const u of cands) {
-        const d = new Chess(f);
-        try { d.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { continue; }
-        if (known.has(posKey(d))) return true;
-        if (next.length < 64) next.push(d.fen());
-      }
-    }
-    frontier = next;
+/**
+ * «Transpone»: after the opponent's reply (`d`, the player to move), a move of the player's own that lands in a
+ * position of the repertoire («4...d5»), or null. Only the player's own move: a way back that needs the opponent's
+ * cooperation is not one (they may not give it).
+ */
+/** The squares of one side's pieces in a position key («.» elsewhere): a move of the other side leaves them be, or takes one. */
+function sideSig(key: string, side: 'w' | 'b'): string {
+  let out = '';
+  for (const ch of key.slice(0, key.indexOf(' '))) {
+    if (ch === '/') continue;
+    if (ch >= '1' && ch <= '8') out += '.'.repeat(Number(ch));
+    else out += (ch === ch.toUpperCase()) === (side === 'w') ? ch : '.';
   }
-  return false;
+  return out;
+}
+/**
+ * For each set of the repertoire's positions: those with the opponent to move, by the opponent's pieces (and the
+ * player's pieces in each).
+ */
+const sigIndex = new WeakMap<Set<string>, Map<string, string[]>>();
+function opponentSigs(known: Set<string>, player: 'w' | 'b'): Map<string, string[]> {
+  let m = sigIndex.get(known);
+  if (!m) {
+    m = new Map();
+    const rival = player === 'w' ? 'b' : 'w';
+    for (const k of known) {
+      if (k.split(' ')[1] !== rival) continue;
+      const r = sideSig(k, rival);
+      const list = m.get(r);
+      if (list) list.push(sideSig(k, player)); else m.set(r, [sideSig(k, player)]);
+    }
+    sigIndex.set(known, m);
+  }
+  return m;
+}
+
+function ownReturn(d: Chess, known: Set<string>): string | null {
+  const no = d.moveNumber(), turn = d.turn();
+  // a move of the player's leaves the opponent's pieces as they are (or takes one) and changes at most four squares
+  // of the player's (castling): without a position of the repertoire like that, no move can land in one
+  const sigs = opponentSigs(known, turn);
+  const rival = turn === 'w' ? 'b' : 'w';
+  const key = posKey(d);
+  const theirs = sideSig(key, rival), mine = sideSig(key, turn);
+  const near = (list: string[] | undefined) => !!list && list.some((x) => {
+    let diff = 0;
+    for (let i = 0; i < 64 && diff <= 4; i++) if (x[i] !== mine[i]) diff++;
+    return diff <= 4;
+  });
+  let possible = near(sigs.get(theirs));
+  for (let i = 0; i < 64 && !possible; i++) if (theirs[i] !== '.') possible = near(sigs.get(theirs.slice(0, i) + '.' + theirs.slice(i + 1)));
+  if (!possible) return null;
+  for (const m of d.moves({ verbose: true })) {
+    d.move({ from: m.from, to: m.to, promotion: m.promotion });
+    const k = posKey(d);
+    d.undo();
+    if (known.has(k)) return moveLabel(no, turn, m.san);
+  }
+  return null;
 }
 
 /**
@@ -502,28 +648,11 @@ export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnsw
       if (s.turn === color) continue;
       reach.set(s.key, Math.max(reach.get(s.key) ?? 0, r));
       const a = answers.get(s.key);
-      const base = baseOf(a);
-      if (!base) continue;
-      const c = new Chess(s.fen);
-      const g = movesOf(c, a![base]).get(s.uci)?.games ?? 0;
-      r *= g / total(a![base]);
-    }
-  }
-  // what follows each position in the lines (for «Transpone»): the next own and opponent moves
-  const after = new Map<string, { own: Set<string>; rival: Set<string> }>();
-  for (const { t, from } of plan.runs) {
-    const color = t.l.color;
-    for (let i = from; i < t.steps.length; i++) {
-      const s = t.steps[i];
-      if (s.turn === color) continue;
-      const x = after.get(s.key) ?? { own: new Set<string>(), rival: new Set<string>() };
-      x.rival.add(s.uci);
-      let ownN = 0, rivN = 0;
-      for (let j = i + 1; j < t.steps.length && (ownN < 2 || rivN < 2); j++) {
-        const q = t.steps[j];
-        if (q.turn === color) { if (ownN++ < 2) x.own.add(q.uci); } else if (rivN++ < 2) x.rival.add(q.uci);
-      }
-      after.set(s.key, x);
+      const ref = refOf(a);
+      if (!ref) continue;
+      const d = a![ref.db]!;
+      const g = movesIn(s.fen, d).get(s.uci)?.games ?? 0;
+      r *= g ? g / total(d) : 0.5 / (total(d) + 0.5);
     }
   }
 
@@ -532,44 +661,45 @@ export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnsw
   for (const n of plan.nodes) {
     const a = answers.get(n.key);
     if (!a) continue;
-    const base = baseOf(a);
-    if (!base) { withoutData++; continue; }
+    const ref = refOf(a);
+    if (!ref) { withoutData++; continue; }
     analysed++;
+    const base = ref.db;
+    const other: CovDb = base === 'masters' ? 'lichess' : 'masters';
     const c = new Chess(n.fen);
-    const stats: Record<CovDb, Map<string, { san: string; games: number }>> = { masters: movesOf(c, a.masters), lichess: movesOf(c, a.lichess) };
+    const stats: Record<CovDb, Map<string, { san: string; games: number }>> = { masters: movesIn(n.fen, a.masters), lichess: movesIn(n.fen, a.lichess) };
     const tot: Record<CovDb, number> = { masters: total(a.masters), lichess: total(a.lichess) };
     const known = plan.positions[n.color];
     const shareIn = (db: CovDb, u: string) => {
       const g = stats[db].get(u)?.games ?? 0;
-      return tot[db] >= COVERAGE.minNode[db] ? { share: g / tot[db], games: g } : null;
+      return tot[db] >= COVERAGE.thinNode ? { share: g / tot[db], games: g } : null;
     };
     const top = Math.max(0, ...[...stats[base].values()].map((m) => m.games));
     const covered = [...n.covered.entries()].map(([u, x]) => ({ uci: u, san: x.san, label: x.label, share: shareIn(base, u)?.share ?? null }));
     const candidates = new Set([...stats.masters.keys(), ...stats.lichess.keys()]);
     for (const u of candidates) {
       if (n.covered.has(u)) continue;
+      const g = stats[base].get(u)?.games ?? 0;
+      // relevant in the reference, or in the other database when it has games enough to tell
+      const relevant = replyCounts(base, g, tot[base], ref.thin) || replyCounts(other, stats[other].get(u)?.games ?? 0, tot[other]);
+      if (!relevant) continue;
       const d = new Chess(n.fen);
       let san: string;
       try { san = d.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; } catch { continue; }
       const k = posKey(d);
       if (known.has(k)) continue;   // a transposition into the repertoire: covered
-      const relevant = (['masters', 'lichess'] as CovDb[]).some((db) => {
-        const g = stats[db].get(u)?.games ?? 0;
-        return tot[db] >= COVERAGE.minNode[db] && g >= COVERAGE.minMove[db] && g / tot[db] >= COVERAGE.relevant;
-      });
-      if (!relevant) continue;
-      const g = stats[base].get(u)?.games ?? 0;
       let level: Gap['level'];
       const where = elsewhere.get(k);
+      const via = where ? null : ownReturn(d, known);
       if (where) level = 'elsewhere';
-      else if (transposes(d.fen(), n.color, [...(after.get(n.key)?.own ?? [])], [...(after.get(n.key)?.rival ?? [])], known)) level = 'transpone';
+      else if (via) level = 'transpone';
       else {
         const inversion = [...n.covered.keys()].some((cu) => (stats[base].get(cu)?.games ?? 0) < g);
         level = g > 0 && (g >= top || inversion) ? 'brecha' : 'grieta';
       }
       const no = c.moveNumber();
       gaps.push({
-        id: `${n.key}|${u}`, level, ...(where ? { where } : {}), color: n.color,
+        id: `${n.key}|${u}`, level, ...(where ? { where } : {}), ...(via ? { via } : {}), ...(ref.thin ? { thin: true as const } : {}), color: n.color,
         key: n.key, fen: n.fen, start: n.start, path: n.path, labels: n.labels, doorAt: n.doorAt,
         uci: u, san, label: moveLabel(no, c.turn(), san),
         base, share: tot[base] ? g / tot[base] : 0, games: g,
@@ -579,7 +709,8 @@ export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnsw
     }
   }
   gaps.sort((x, y) => LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level] || y.reach - x.reach || y.share - x.share || (x.id < y.id ? -1 : 1));
-  return { doors: plan.doors, gaps, analysed, withoutData, truncated: plan.truncated };
+  // left out: positions past the plan's bound, or not asked (the least likely, past `maxNodes`)
+  return { doors: plan.doors, gaps, analysed, withoutData, truncated: plan.truncated || coverageQueue(plan, answers).next.length > 0 };
 }
 
 /** Brechas and grietas not ignored (what the badge and the summary count). */

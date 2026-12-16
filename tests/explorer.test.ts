@@ -113,6 +113,16 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
   const few = guideMoves(START, { masters: { ...answer('masters'), white: 3, draws: 2, black: 1 }, lichess: answer('lichess') }, {}, []);
   check(few.source === 'lichess' && few.moves.length === 2, 'guide: few master games → Lichess');
   check(guideMoves(START, null, {}, []).moves.length === 0, 'guide: nothing to show without data');
+  check(g.gap(g.moves[0]) && g.gap(g.moves[2]) && !g.gap(g.moves[3]), 'guide: «sin cubrir» as the depuración counts (a tenth of the games and a few of them)');
+  {
+    // nine games in all: the depuración judges them («pocas partidas»), and so does the guide: 3 games count, 1 does not
+    const mv = (uci: string, san: string, n: number) => ({ uci, san, white: 0, draws: n, black: 0 });
+    const nine = { masters: { white: 0, draws: 9, black: 0, moves: [mv('e2e4', 'e4', 3), mv('d2d4', 'd4', 1), mv('g1f3', 'Nf3', 1), mv('c2c4', 'c4', 1), mv('b2b3', 'b3', 1), mv('g2g3', 'g3', 1), mv('f2f4', 'f4', 1)] }, lichess: { white: 0, draws: 5, black: 0, moves: [mv('e2e4', 'e4', 5)] } };
+    const t = guideMoves(START, nine, {}, []);
+    check(t.source === 'masters' && t.gap(t.moves[0]) && !t.moves.slice(1).some(t.gap), 'guide: with few games, the one with more decides; a single game is not «sin cubrir»');
+    const mid = guideMoves(START, { masters: { white: 0, draws: 20, black: 0, moves: [mv('d2d4', 'd4', 20)] }, lichess: answer('lichess') }, {}, []);
+    check(mid.source === 'lichess', 'guide: under 30 master games, Lichess (the same reference as the depuración)');
+  }
   check(fmtEval({ cp: 37 }) === '+0.4' && fmtEval({ cp: -120 }) === '−1.2' && fmtEval({ cp: 5 }) === '=' && fmtEval({ cp: 0, mate: -2 }) === '#−2', 'guide: eval format');
 
   console.log(`explorer: ${ok} ok, ${bad} failed`);
