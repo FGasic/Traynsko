@@ -5,7 +5,7 @@
  * device, only for candidates never checked), side by side, then keeps the result in the repertoire for everyone
  * with access. One at a time.
  */
-import { analyseCoverage, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, needsDepuration, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
+import { analyseCoverage, COVERAGE, coverageFollowUps, DEP_RULES, doorFrom, lineChances, lineFp, lineTheory, needsDepuration, planCoverage, STAT_MAX_CP, type Depuration, type LineStat } from '../../shared/coverage';
 import { posKey, traceLine } from '../../shared/repertoire';
 import { judgeReplies, ORDER, orderCandidates, replyOk, type OrderCand, type OrderCheck, type OrderSettings } from '../../shared/order';
 import type { CoverageSettings, Repertoire } from '../../shared/types';
@@ -20,7 +20,7 @@ export interface DepJob {
   worldName: string;
   state: 'run' | 'saving' | 'done' | 'error';
   /** «Variantes no consideradas»: positions answered of those to ask; `waiting`: Lichess asked to wait */
-  cov: { done: number; total: number; waiting: boolean; queued?: boolean; finished: boolean };
+  cov: { done: number; total: number; waiting: boolean; queued?: boolean; finished: boolean; /** following replies back to the repertoire */ follow?: { done: number; total: number } };
   /** «Orden indistinto»: candidates checked of those to check; `replies`: the rival's answers asked first (explorer) */
   ord: { done: number; total: number; finished: boolean; replies?: { done: number; total: number } };
   /** the score of each line's last position (Stockfish), for «Más fuerte» */
@@ -35,7 +35,7 @@ export interface DepJob {
 
 let job: DepJob | null = null;
 const listeners = new Set<(j: DepJob | null) => void>();
-const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov }, ord: { ...x.ord, ...(x.ord.replies ? { replies: { ...x.ord.replies } } : {}) }, ev: { ...x.ev }, th: { ...x.th } });
+const copy = (x: DepJob): DepJob => ({ ...x, cov: { ...x.cov, ...(x.cov.follow ? { follow: { ...x.cov.follow } } : {}) }, ord: { ...x.ord, ...(x.ord.replies ? { replies: { ...x.ord.replies } } : {}) }, ev: { ...x.ev }, th: { ...x.th } });
 const emit = () => { const j = job ? copy(job) : null; listeners.forEach((f) => f(j)); };
 
 export const depJob = {
@@ -48,8 +48,8 @@ export const depJob = {
 
 /** The share of the work done (0..1). */
 export function depProgress(j: DepJob): number {
-  const total = j.cov.total + j.ord.total + j.ev.total + j.th.total;
-  return total ? Math.min(1, (j.cov.done + j.ord.done + j.ev.done + j.th.done) / total) : 0;
+  const total = j.cov.total + (j.cov.follow?.total ?? 0) + j.ord.total + j.ev.total + j.th.total;
+  return total ? Math.min(1, (j.cov.done + (j.cov.follow?.done ?? 0) + j.ord.done + j.ev.done + j.th.done) / total) : 0;
 }
 
 /** Stockfish's verdict on one candidate: both moves from the position, at the deepest depth both reached. */
@@ -155,6 +155,20 @@ async function run(inp: DepInput) {
     const answers = plan.nodes.length
       ? await fetchAnswers(plan, inp.lichessToken, (p) => { j.cov.done = p.done; j.cov.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal, inp.worldToken)
       : new Map();
+    // replies out of the repertoire that may come back to it: follow them with the databases' moves, a level a round,
+    // the most likely first (each round, at most `followRound` positions; in all, `followNodes`)
+    let asked = 0;
+    for (let round = 0; round < 20 && asked < COVERAGE.followNodes; round++) {
+      const need = coverageFollowUps(plan, answers, elsewhere.map).filter((x) => !answers.has(x.key)).slice(0, Math.min(COVERAGE.followRound, COVERAGE.followNodes - asked));
+      if (!need.length) break;
+      const before = asked;
+      j.cov.follow = { done: before, total: before + need.length };
+      emit();
+      const got = await fetchPositions(need, inp.lichessToken, (p) => { j.cov.follow = { done: before + p.done, total: before + p.total }; waitFor(p); }, signal, inp.worldToken);
+      // a position without an answer is not asked again: it stays without data
+      for (const x of need) answers.set(x.key, got.get(x.key) ?? { masters: null, lichess: null });
+      asked += need.length;
+    }
     const masters = own.size
       ? await fetchMasters([...own.values()], inp.lichessToken, (p) => { j.th.done = p.done; j.th.total = p.total; j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); }, signal, inp.worldToken)
       : new Map();

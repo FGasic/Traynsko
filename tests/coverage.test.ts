@@ -5,7 +5,7 @@ import { createApp, SHARED } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, coverageQueue, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, refOf, replyCounts, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, coverageFollowUps, coverageQueue, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, refOf, replyCounts, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 import { dexOrder, metals } from '../shared/atlas';
 import { gapsToPgn } from '../src/lib/pgnOut';
@@ -181,6 +181,39 @@ check(['brecha', 'grieta'].includes(t2.gaps.find((g) => g.label === '4.Qb3')?.le
   const nc3 = analyseCoverage(gp, ga).gaps.find((g) => g.label === '4.Nc3');
   check(nc3?.level === 'transpone' && nc3.via === '4...d5', `transposition: 4.Nc3 is the Grünfeld after 4...d5, shown with that move (${nc3?.level} ${nc3?.via})`);
   check(countGaps(analyseCoverage(gp, ga).gaps, new Set()).brechas === 0, 'transposition: it is not a brecha');
+}
+
+{
+  // Franco's case: 4.Nf3 Bg7 5.cxd5 comes back to the Exchange (4.cxd5 Nxd5 5.e4 Nxc3 6.bxc3 Bg7 7.Nf3) after
+  // 5...Nxd5 6.e4 Nxc3 7.bxc3: with the databases' moves on the way, it is followed back instead of listed
+  const R = 'd4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7';
+  const fl = [L('qb3', `${R} Qb3 dxc4 Qxc4 O-O`), L('bg5', `${R} Bg5 Ne4 cxd5 Nxg5`), L('ex', 'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Nf3 c5 Rb1 O-O')];
+  const fp = planCoverage(fl);
+  const P0 = `${R} cxd5`, Q1 = `${P0} Nxd5`, P1 = `${Q1} e4`, Q2 = `${P1} Nxc3`;
+  const fa = new Map<string, CovAnswer>([[keyAfter(R), { masters: db(fenAfter(R), { cxd5: 1300, Qb3: 1450, Bg5: 1000 }), lichess: null }]]);
+  const step = () => coverageFollowUps(fp, fa).map((x) => x.key);
+  check(analyseCoverage(fp, fa).gaps.find((g) => g.label === '5.cxd5')?.level === 'brecha' && step()[0] === keyAfter(P0), 'follow: without the moves after 5.cxd5 it is a brecha, and those are asked for');
+  fa.set(keyAfter(P0), { masters: db(fenAfter(P0), { Nxd5: 1280, Qxd5: 20 }), lichess: null });
+  check(step()[0] === keyAfter(Q1), 'follow: then the opponent\'s replies after 5...Nxd5');
+  fa.set(keyAfter(Q1), { masters: db(fenAfter(Q1), { e4: 1100, Bd2: 80, Qb3: 60 }), lichess: null });
+  check(step()[0] === keyAfter(P1), 'follow: 6.e4 counts (6.Bd2 and 6.Qb3 do not): the moves after it');
+  fa.set(keyAfter(P1), { masters: db(fenAfter(P1), { Nxc3: 1090 }), lichess: null });
+  fa.set(keyAfter(Q2), { masters: db(fenAfter(Q2), { bxc3: 1090 }), lichess: null });
+  const fr = analyseCoverage(fp, fa);
+  const cx = fr.gaps.find((g) => g.label === '5.cxd5');
+  check(cx?.level === 'transpone' && cx.via === '5...Nxd5 6.e4 Nxc3 7.bxc3' && !cx.open && coverageFollowUps(fp, fa).length === 0, `follow: 5.cxd5 comes back to the Exchange (${cx?.level} ${cx?.via})`);
+  check(countGaps(fr.gaps, new Set()).brechas === 0, 'follow: and is not a brecha');
+  // with 6.Bd2 played enough, that is the gap (where it is), and 5.cxd5 comes back except for it
+  fa.set(keyAfter(Q1), { masters: db(fenAfter(Q1), { e4: 900, Bd2: 200, Qb3: 60 }), lichess: null });
+  fa.set(keyAfter(`${Q1} Bd2`), { masters: db(fenAfter(`${Q1} Bd2`), { 'O-O': 150, c5: 50 }), lichess: null });
+  check(coverageFollowUps(fp, fa)[0]?.key === keyAfter(`${Q1} Bd2 O-O`), 'follow: 6.Bd2 is followed too (6...O-O, the most played)');
+  fa.set(keyAfter(`${Q1} Bd2 O-O`), { masters: db(fenAfter(`${Q1} Bd2 O-O`), { e4: 120, e3: 30 }), lichess: null });
+  const fr2 = analyseCoverage(fp, fa);
+  const cx2 = fr2.gaps.find((g) => g.label === '5.cxd5');
+  const bd2 = fr2.gaps.find((g) => g.label === '6.Bd2');
+  check(cx2?.level === 'transpone' && cx2.open?.[0] === '6.Bd2', `follow: 5.cxd5 comes back except 6.Bd2 (${cx2?.level} ${cx2?.open})`);
+  check(bd2?.level === 'grieta' && bd2.key === keyAfter(Q1) && bd2.covered[0]?.label === '6.e4' && Math.abs(bd2.share - 200 / 1160) < 1e-9, `follow: 6.Bd2 is a grieta after 5...Nxd5, with 6.e4 covered by the way back (${bd2?.level})`);
+  check(bd2!.path.length === bd2!.labels.length && bd2!.labels.slice(-2).join(' ') === '5.cxd5 5...Nxd5', 'follow: the gap\'s way goes through 5.cxd5 Nxd5');
 }
 
 /* ---------- the reference (the guide's): masters from 30 games, else Lichess from 30, else «pocas partidas» ---------- */
