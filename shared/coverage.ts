@@ -6,9 +6,10 @@
  *    nothing before it counts (a Grünfeld repertoire is not asked about 1.e4). The owner may move it by hand.
  *  - Only positions inside the lines, with the opponent to move: past the end of a line the chosen theory ends.
  *  - A reply is covered if the repertoire plays it, or reaches a position the repertoire has (a transposition).
- *    Replies after which one move of the player's own lands in a position of the repertoire («Transpone», with
- *    that move), or whose position is in another repertoire of the player's of the same colour, are shown apart
- *    (grey). A return that needs the opponent's help is not a transposition: the opponent may not give it.
+ *    Replies that come back to the repertoire («Transpone»: a move of the player's own lands in one of its positions;
+ *    or, following the player's most played move and **every** reply of the opponent's that counts, up to three
+ *    moves of the player's, each comes back), or whose position is in another repertoire of the player's of the
+ *    same colour, are shown apart (grey). The replies on the way that don't come back are the gaps, where they are.
  *  - The **reference** of a position (`refOf`), the same as the line builder's guide: masters from 30 games, else
  *    Lichess from 30; under that, the one with more games from 8, marked «pocas partidas».
  *  - Relevant: at least 10 % of the games of the position (and a few games). The **reach** (how likely the
@@ -43,6 +44,12 @@ export const COVERAGE = {
   maxNodes: 800,
   /** most positions a plan keeps (a safety bound for huge repertoires; the closest to the door) */
   planNodes: 6000,
+  /** following a reply out of the repertoire: up to this many moves of the player's to come back to it */
+  followOwn: 3,
+  /** most positions off the repertoire asked about to follow them (the most likely replies first) */
+  followNodes: 800,
+  /** …a round at most, so the most likely replies are followed to the end before the rest start */
+  followRound: 150,
   /** an analysis is redone after this long (the databases change) */
   resultDays: 30,
   /** most replies one repertoire may keep ignored */
@@ -242,8 +249,10 @@ export function lineFp(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'>): strin
  * 3: changes of order of one move, checked against the rival's replies too; a reply nobody played counts as half a
  * game (no line's chance is 0). 4: «Variantes no consideradas» judged with the guide's reference (`refOf`, with
  * «pocas partidas»), transpositions only with a move of the player's own, and the most likely positions first.
+ * 5: a reply out of the repertoire is followed with the databases' moves (`follow`): if it comes back, it is not a
+ * gap (5.cxd5 Nxd5 6.e4 Nxc3 7.bxc3 in a Grünfeld with the Exchange); the replies on the way that don't are.
  */
-export const DEP_RULES = 4;
+export const DEP_RULES = 5;
 
 /** What the last «Depuración» is about, kept on the server for everyone with access. */
 export interface Depuration {
@@ -531,8 +540,10 @@ export interface Gap {
   repIds: string[];
   /** the position is judged with few games («pocas partidas», `refOf`) */
   thin?: true;
-  /** «Transpone»: the player's move that lands in a position of the repertoire («4...d5») */
+  /** «Transpone»: the way back to the repertoire, by the most played moves («5...Nxd5 6.e4 Nxc3 7.bxc3») */
   via?: string;
+  /** «Transpone» except these replies of the opponent's on the way, listed as gaps of their own («6.Bd2») */
+  open?: string[];
 }
 
 export interface CoverageResult {
@@ -633,11 +644,140 @@ function ownReturn(d: Chess, known: Set<string>): string | null {
   return null;
 }
 
+/** A position's moves in both databases, judged with its reference (`refOf`). */
+interface PosStats {
+  ref: { db: CovDb; thin: boolean };
+  stats: Record<CovDb, Map<string, { san: string; games: number }>>;
+  tot: Record<CovDb, number>;
+  /** the most games of a move in the reference */
+  top: number;
+  /** whether a move counts: in the reference, or in the other database when it has games enough to tell */
+  counts: (u: string) => boolean;
+  /** a move's share and games in one database (null when it barely has games) */
+  shareIn: (db: CovDb, u: string) => { share: number; games: number } | null;
+  /** a move's games in the reference */
+  games: (u: string) => number;
+}
+function posStats(fen: string, a: CovAnswer | undefined): PosStats | null {
+  const ref = refOf(a);
+  if (!ref) return null;
+  const base = ref.db, other: CovDb = base === 'masters' ? 'lichess' : 'masters';
+  const stats: Record<CovDb, Map<string, { san: string; games: number }>> = { masters: movesIn(fen, a!.masters), lichess: movesIn(fen, a!.lichess) };
+  const tot: Record<CovDb, number> = { masters: total(a!.masters), lichess: total(a!.lichess) };
+  const games = (u: string) => stats[base].get(u)?.games ?? 0;
+  return {
+    ref, stats, tot, games,
+    top: Math.max(0, ...[...stats[base].values()].map((m) => m.games)),
+    counts: (u) => replyCounts(base, games(u), tot[base], ref.thin) || replyCounts(other, stats[other].get(u)?.games ?? 0, tot[other]),
+    shareIn: (db, u) => {
+      const g = stats[db].get(u)?.games ?? 0;
+      return tot[db] >= COVERAGE.thinNode ? { share: g / tot[db], games: g } : null;
+    },
+  };
+}
+
+/** What following a reply out of the repertoire found. */
+interface Followed {
+  /** positions whose answers are still needed to tell */
+  need: { key: string; fen: string }[];
+  /** every way came back to the repertoire */
+  ok: boolean;
+  /** some came back, and these replies of the opponent's on the way did not: the real gaps */
+  holes: Gap[];
+  /** the way back by the most played moves (labels) */
+  via: string[];
+}
+const NOT_BACK: Followed = { need: [], ok: false, holes: [], via: [] };
+
+interface FollowCtx { n: CovNode; known: Set<string>; answers: Map<string, CovAnswer> }
+
 /**
- * Judge every answered position: which replies the repertoire does not cover, and how much each matters.
- * `elsewhere`: positions of the player's other repertoires of the same colour (position key → repertoire name).
+ * After a reply out of the repertoire (`c`, the player to move): does it come back? A move of the player's own that
+ * lands in a position of the repertoire («Transpone con 4...d5»); else the player's most played move there and, for
+ * each reply of the opponent's that counts, the same again, up to `own` moves of the player's. The opponent's replies
+ * that never come back are the real gaps («holes»), deeper than the first reply. Missing answers are asked for.
  */
-export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnswer>, elsewhere: Map<string, string> = new Map()): CoverageResult {
+function follow(ctx: FollowCtx, c: Chess, path: string[], labels: string[], own: number, reach: number): Followed {
+  const back = ownReturn(c, ctx.known);
+  if (back) return { need: [], ok: true, holes: [], via: [back] };
+  if (own <= 1) return NOT_BACK;
+  const pk = posKey(c), fen = c.fen();
+  const a = ctx.answers.get(pk);
+  if (!a) return { ...NOT_BACK, need: [{ key: pk, fen }] };
+  const mine = posStats(fen, a);
+  if (!mine) return NOT_BACK;
+  let best: { u: string; san: string; games: number } | null = null;
+  for (const [u, m] of mine.stats[mine.ref.db]) if (!best || m.games > best.games) best = { u, san: m.san, games: m.games };
+  if (!best?.games) return NOT_BACK;
+  const q = new Chess(fen);
+  const myLabel = moveLabel(q.moveNumber(), q.turn(), best.san);
+  try { q.move({ from: best.u.slice(0, 2), to: best.u.slice(2, 4), promotion: best.u[4] }); } catch { return NOT_BACK; }
+  const qk = posKey(q), qfen = q.fen();
+  if (ctx.known.has(qk)) return { need: [], ok: true, holes: [], via: [myLabel] };
+  const aq = ctx.answers.get(qk);
+  if (!aq) return { ...NOT_BACK, need: [{ key: qk, fen: qfen }] };
+  const theirs = posStats(qfen, aq);
+  if (!theirs) return NOT_BACK;
+  const replies = [...new Set([...theirs.stats.masters.keys(), ...theirs.stats.lichess.keys()])].filter(theirs.counts)
+    .sort((x, y) => theirs.games(y) - theirs.games(x));
+  if (!replies.length) return NOT_BACK;
+  const no = q.moveNumber(), turn = q.turn();
+  const qPath = [...path, best.u], qLabels = [...labels, myLabel];
+  const out: Followed = { need: [], ok: true, holes: [], via: [] };
+  const backs: { u: string; san: string; label: string }[] = [];
+  const open: { u: string; san: string; label: string }[] = [];
+  for (const u of replies) {
+    const d = new Chess(qfen);
+    let san: string;
+    try { san = d.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; } catch { continue; }
+    const label = moveLabel(no, turn, san);
+    const sub: Followed = ctx.known.has(posKey(d)) ? { need: [], ok: true, holes: [], via: [] }
+      : follow(ctx, d, [...qPath, u], [...qLabels, label], own - 1, reach * (theirs.tot[theirs.ref.db] ? theirs.games(u) / theirs.tot[theirs.ref.db] : 0));
+    out.need.push(...sub.need);
+    if (sub.need.length) { out.ok = false; continue; }
+    if (sub.ok || sub.holes.length) {
+      // back to the repertoire (perhaps with gaps of its own, further on)
+      backs.push({ u, san, label });
+      out.holes.push(...sub.holes);
+      if (!sub.ok) out.ok = false;
+      if (!out.via.length) out.via = [myLabel, label, ...sub.via];
+    } else {
+      out.ok = false;
+      open.push({ u, san, label });
+    }
+  }
+  if (out.need.length) return { ...out, ok: false, holes: [] };
+  // nothing came back: the first reply itself is the gap, not what follows it
+  if (!backs.length) return NOT_BACK;
+  for (const r of open) {
+    const g = theirs.games(r.u);
+    const inversion = backs.some((b) => theirs.games(b.u) < g);
+    const base = theirs.ref.db, tot = theirs.tot[base];
+    out.holes.push({
+      id: `${qk}|${r.u}`, level: g > 0 && (g >= theirs.top || inversion) ? 'brecha' : 'grieta', ...(theirs.ref.thin ? { thin: true as const } : {}),
+      color: ctx.n.color, key: qk, fen: qfen, start: ctx.n.start, path: qPath, labels: qLabels, doorAt: ctx.n.doorAt,
+      uci: r.u, san: r.san, label: r.label, base, share: tot ? g / tot : 0, games: g,
+      masters: theirs.shareIn('masters', r.u), lichess: theirs.shareIn('lichess', r.u),
+      covered: backs.map((b) => ({ uci: b.u, san: b.san, label: b.label, share: theirs.shareIn(base, b.u)?.share ?? null })),
+      reach: reach * (tot ? g / tot : 0), repIds: [...ctx.n.repIds],
+    });
+  }
+  return out;
+}
+
+/** Labels as one text: «5...Nxd5 6.e4 Nxc3 7.bxc3» (Black's number only where it starts). */
+function movesText(labels: string[]): string {
+  return labels.map((l, i) => {
+    const m = l.match(/^(\d+)\.\.\.(.+)$/);
+    return m && i > 0 && labels[i - 1].startsWith(`${m[1]}.`) && !labels[i - 1].startsWith(`${m[1]}...`) ? m[2] : l;
+  }).join(' ');
+}
+
+/**
+ * Judge every answered position: which replies the repertoire does not cover, and how much each matters; and the
+ * positions off the repertoire still needed to follow the replies that may come back to it (the most likely first).
+ */
+function judgeCoverage(plan: CoveragePlan, answers: Map<string, CovAnswer>, elsewhere: Map<string, string>): { result: CoverageResult; need: { key: string; fen: string }[] } {
   // reach of each position from the door: the product of the shares of the opponent's moves on the way
   const reach = new Map<string, number>();
   for (const { t, from } of plan.runs) {
@@ -657,60 +797,76 @@ export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnsw
   }
 
   const gaps: Gap[] = [];
+  const holes = new Map<string, Gap>();
+  const need = new Map<string, { key: string; fen: string; reach: number }>();
   let analysed = 0, withoutData = 0;
   for (const n of plan.nodes) {
     const a = answers.get(n.key);
     if (!a) continue;
-    const ref = refOf(a);
-    if (!ref) { withoutData++; continue; }
+    const ps = posStats(n.fen, a);
+    if (!ps) { withoutData++; continue; }
     analysed++;
-    const base = ref.db;
-    const other: CovDb = base === 'masters' ? 'lichess' : 'masters';
+    const base = ps.ref.db, tot = ps.tot[base];
     const c = new Chess(n.fen);
-    const stats: Record<CovDb, Map<string, { san: string; games: number }>> = { masters: movesIn(n.fen, a.masters), lichess: movesIn(n.fen, a.lichess) };
-    const tot: Record<CovDb, number> = { masters: total(a.masters), lichess: total(a.lichess) };
     const known = plan.positions[n.color];
-    const shareIn = (db: CovDb, u: string) => {
-      const g = stats[db].get(u)?.games ?? 0;
-      return tot[db] >= COVERAGE.thinNode ? { share: g / tot[db], games: g } : null;
-    };
-    const top = Math.max(0, ...[...stats[base].values()].map((m) => m.games));
-    const covered = [...n.covered.entries()].map(([u, x]) => ({ uci: u, san: x.san, label: x.label, share: shareIn(base, u)?.share ?? null }));
-    const candidates = new Set([...stats.masters.keys(), ...stats.lichess.keys()]);
+    const covered = [...n.covered.entries()].map(([u, x]) => ({ uci: u, san: x.san, label: x.label, share: ps.shareIn(base, u)?.share ?? null }));
+    const candidates = new Set([...ps.stats.masters.keys(), ...ps.stats.lichess.keys()]);
     for (const u of candidates) {
-      if (n.covered.has(u)) continue;
-      const g = stats[base].get(u)?.games ?? 0;
-      // relevant in the reference, or in the other database when it has games enough to tell
-      const relevant = replyCounts(base, g, tot[base], ref.thin) || replyCounts(other, stats[other].get(u)?.games ?? 0, tot[other]);
-      if (!relevant) continue;
+      if (n.covered.has(u) || !ps.counts(u)) continue;
+      const g = ps.games(u);
       const d = new Chess(n.fen);
       let san: string;
       try { san = d.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san; } catch { continue; }
       const k = posKey(d);
       if (known.has(k)) continue;   // a transposition into the repertoire: covered
+      const label = moveLabel(c.moveNumber(), c.turn(), san);
+      const r = (reach.get(n.key) ?? 0) * (tot ? g / tot : 0);
       let level: Gap['level'];
       const where = elsewhere.get(k);
-      const via = where ? null : ownReturn(d, known);
+      let via: string | null = null, open: string[] = [];
       if (where) level = 'elsewhere';
-      else if (via) level = 'transpone';
       else {
-        const inversion = [...n.covered.keys()].some((cu) => (stats[base].get(cu)?.games ?? 0) < g);
-        level = g > 0 && (g >= top || inversion) ? 'brecha' : 'grieta';
+        const f = follow({ n, known, answers }, d, [...n.path, u], [...n.labels, label], COVERAGE.followOwn, r);
+        for (const x of f.need) { const prev = need.get(x.key); if (!prev || prev.reach < r) need.set(x.key, { ...x, reach: r }); }
+        if (!f.need.length && (f.ok || f.holes.length)) {
+          level = 'transpone';
+          via = movesText(f.via);
+          open = [...new Set(f.holes.map((h) => h.label))];
+          for (const h of f.holes) { const prev = holes.get(h.id); if (!prev || prev.reach < h.reach) holes.set(h.id, h); }
+        } else {
+          const inversion = [...n.covered.keys()].some((cu) => ps.games(cu) < g);
+          level = g > 0 && (g >= ps.top || inversion) ? 'brecha' : 'grieta';
+        }
       }
-      const no = c.moveNumber();
       gaps.push({
-        id: `${n.key}|${u}`, level, ...(where ? { where } : {}), ...(via ? { via } : {}), ...(ref.thin ? { thin: true as const } : {}), color: n.color,
+        id: `${n.key}|${u}`, level, ...(where ? { where } : {}), ...(via ? { via } : {}), ...(open.length ? { open } : {}), ...(ps.ref.thin ? { thin: true as const } : {}), color: n.color,
         key: n.key, fen: n.fen, start: n.start, path: n.path, labels: n.labels, doorAt: n.doorAt,
-        uci: u, san, label: moveLabel(no, c.turn(), san),
-        base, share: tot[base] ? g / tot[base] : 0, games: g,
-        masters: shareIn('masters', u), lichess: shareIn('lichess', u),
-        covered, reach: (reach.get(n.key) ?? 0) * (tot[base] ? g / tot[base] : 0), repIds: [...n.repIds],
+        uci: u, san, label,
+        base, share: tot ? g / tot : 0, games: g,
+        masters: ps.shareIn('masters', u), lichess: ps.shareIn('lichess', u),
+        covered, reach: r, repIds: [...n.repIds],
       });
     }
   }
+  // the gaps found past a reply that comes back (unless the repertoire's own positions already have them)
+  const ids = new Set(gaps.map((g) => g.id));
+  for (const h of holes.values()) if (!ids.has(h.id)) gaps.push(h);
   gaps.sort((x, y) => LEVEL_ORDER[x.level] - LEVEL_ORDER[y.level] || y.reach - x.reach || y.share - x.share || (x.id < y.id ? -1 : 1));
   // left out: positions past the plan's bound, or not asked (the least likely, past `maxNodes`)
-  return { doors: plan.doors, gaps, analysed, withoutData, truncated: plan.truncated || coverageQueue(plan, answers).next.length > 0 };
+  return {
+    result: { doors: plan.doors, gaps, analysed, withoutData, truncated: plan.truncated || coverageQueue(plan, answers).next.length > 0 },
+    need: [...need.values()].sort((x, y) => y.reach - x.reach).map(({ key, fen }) => ({ key, fen })),
+  };
+}
+
+/** Judge every answered position (see `judgeCoverage`). `elsewhere`: positions of the player's other repertoires of the same colour (key → name). */
+export function analyseCoverage(plan: CoveragePlan, answers: Map<string, CovAnswer>, elsewhere: Map<string, string> = new Map()): CoverageResult {
+  return judgeCoverage(plan, answers, elsewhere).result;
+}
+
+/** The positions off the repertoire still needed to follow its replies back to it, the most likely first. */
+export function coverageFollowUps(plan: CoveragePlan, answers: Map<string, CovAnswer>, elsewhere: Map<string, string> = new Map()): { key: string; fen: string }[] {
+  return judgeCoverage(plan, answers, elsewhere).need;
 }
 
 /** Brechas and grietas not ignored (what the badge and the summary count). */

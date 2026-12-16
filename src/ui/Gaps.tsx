@@ -77,7 +77,7 @@ export function DepurationBar({ reps, settings, dep, job, onDepurate }: {
             {job.state === 'saving' ? 'Guardando…'
               : job.cov.waiting ? 'Lichess pide esperar un momento; sigue en un minuto…'
               : job.cov.queued ? 'En cola: otra depuración está consultando Lichess; sigue en unos segundos…'
-              : `Variantes: ${job.cov.finished ? 'hechas' : job.th.done ? `teoría, ${job.th.done} de ${job.th.total}` : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : job.ord.replies ? `respuestas del rival, ${job.ord.replies.done} de ${job.ord.replies.total}` : `${job.ord.done} de ${job.ord.total}`}`}
+              : `Variantes: ${job.cov.finished ? 'hechas' : job.th.done ? `teoría, ${job.th.done} de ${job.th.total}` : job.cov.follow ? `siguiendo transposiciones, ${job.cov.follow.done} de ${job.cov.follow.total}` : `${job.cov.done} de ${job.cov.total} posiciones`} · Orden indistinto: ${job.ord.finished ? 'hecho' : job.ord.replies ? `respuestas del rival, ${job.ord.replies.done} de ${job.ord.replies.total}` : `${job.ord.done} de ${job.ord.total}`}`}
           </span>
           <span class="gaps-bar"><i style={{ width: `${depProgress(job) * 100}%` }} /></span>
         </div>
@@ -177,7 +177,7 @@ export function GapsPanel({ reps, settings, dep, onSettings, onAnswer, boardThem
             {!!g.lichess?.games && <span>Lichess <b>{pct(g.lichess.share)}</b> · {games(g.lichess.games)} {g.lichess.games === 1 ? 'partida' : 'partidas'}</span>}
           </span>
           {g.level === 'elsewhere' ? <span class="gap-cov">Está en el repertorio «{g.where}».</span>
-            : g.level === 'transpone' ? <span class="gap-cov">{g.via ? <>Transpone con <b>{g.via}</b>: vuelve a una posición de tu repertorio.</> : 'Con las jugadas del repertorio vuelve a una posición suya en pocas jugadas.'}</span>
+            : g.level === 'transpone' ? <span class="gap-cov">{g.via ? <>Vuelve a tu repertorio con <b>{g.via}</b>{g.open?.length ? <>; salvo {g.open.join(', ')}, en la lista</> : ''}.</> : 'Con las jugadas del repertorio vuelve a una posición suya en pocas jugadas.'}</span>
             : cov && <span class="gap-cov">Cubre {cov}{g.level === 'brecha' && g.covered.every((c) => (c.share ?? 0) < g.share) ? ': juegan más esta.' : '.'}</span>}
           {manyChapters && <span class="gap-chap">{g.repIds.map((id) => chapters.get(id)).filter(Boolean).join(' · ')}</span>}
         </div>
