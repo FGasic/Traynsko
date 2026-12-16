@@ -100,7 +100,7 @@ export const lineSub = (l: Line) => {
 
 /* ---------------- search: by name or by move ---------------- */
 
-const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+export const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // Spanish and English piece letters (R is "rey" in Spanish and "rook" in English: both are tried)
 const PIECE: Record<string, string[]> = { k: ['K'], q: ['Q'], d: ['Q'], r: ['R', 'K'], t: ['R'], b: ['B'], a: ['B'], n: ['N'], c: ['N'] };

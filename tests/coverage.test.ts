@@ -5,10 +5,11 @@ import { createApp, SHARED } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
 import { LichessError, type ExplorerData } from '../server/lichess';
-import { analyseCoverage, baseOf, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, type CovAnswer, type CovLine } from '../shared/coverage';
+import { analyseCoverage, baseOf, coverageQueue, DEP_RULES, countGaps, coverageSignature, depurationState, doorFrom, lineChances, lineFp, lineShares, lineTheory, nodeAlive, planCoverage, refOf, replyCounts, type CovAnswer, type CovLine } from '../shared/coverage';
 import { posKey } from '../shared/repertoire';
 import { dexOrder, metals } from '../shared/atlas';
 import { gapsToPgn } from '../src/lib/pgnOut';
+import { describeQuery, indexGap, matchGap, parseGapQuery } from '../src/lib/gapSearch';
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -170,7 +171,81 @@ check(counts.brechas === brechas.length - 1, 'count: ignored replies do not coun
 const A2 = new Map(A);
 A2.set(keyAfter(TRUNK), { masters: db(fenAfter(TRUNK), { cxd5: 400, Nf3: 300, Bf4: 150, Qb3: 120 }), lichess: null });
 const t2 = analyseCoverage(plan, A2);
-check(t2.gaps.find((g) => g.label === '4.Qb3')?.level === 'transpone', 'transposition: 4.Qb3 Bg7 5.Nf3 comes back to the Russian System');
+// 4.Qb3 Bg7 5.Nf3 would come back to the Russian System, but only if the opponent plays 5.Nf3: it counts
+check(['brecha', 'grieta'].includes(t2.gaps.find((g) => g.label === '4.Qb3')?.level ?? ''), 'transposition: a way back that needs the opponent\'s help is not one (4.Qb3 counts)');
+{
+  // Franco's case: 3.Nf3 Bg7 4.Nc3 is the Grünfeld after 4...d5 (3.Nc3 d5 4.Nf3 Bg7): covered with a move of his own
+  const gl = [L('main', 'd4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 Qb3 dxc4'), L('g3', 'd4 Nf6 c4 g6 Nf3 Bg7 g3 c5')];
+  const gp = planCoverage(gl);
+  const ga = new Map<string, CovAnswer>([[keyAfter('d4 Nf6 c4 g6 Nf3 Bg7'), { masters: db(fenAfter('d4 Nf6 c4 g6 Nf3 Bg7'), { Nc3: 510, g3: 460, e3: 30 }), lichess: null }]]);
+  const nc3 = analyseCoverage(gp, ga).gaps.find((g) => g.label === '4.Nc3');
+  check(nc3?.level === 'transpone' && nc3.via === '4...d5', `transposition: 4.Nc3 is the Grünfeld after 4...d5, shown with that move (${nc3?.level} ${nc3?.via})`);
+  check(countGaps(analyseCoverage(gp, ga).gaps, new Set()).brechas === 0, 'transposition: it is not a brecha');
+}
+
+/* ---------- the reference (the guide's): masters from 30 games, else Lichess from 30, else «pocas partidas» ---------- */
+{
+  const f = fenAfter(TRUNK);
+  check(refOf({ masters: db(f, { cxd5: 30 }), lichess: db(f, { cxd5: 9000 }) })?.db === 'masters', 'reference: masters from 30 games');
+  check(refOf({ masters: db(f, { cxd5: 20 }), lichess: db(f, { cxd5: 300 }) })?.db === 'lichess' && !refOf({ masters: db(f, { cxd5: 20 }), lichess: db(f, { cxd5: 300 }) })!.thin, 'reference: Lichess when masters have under 30 (as the guide)');
+  const thin = refOf({ masters: db(f, { cxd5: 9 }), lichess: db(f, { cxd5: 5 }) });
+  check(thin?.db === 'masters' && thin.thin, 'reference: under 30 in both, the one with more games, marked thin');
+  check(refOf({ masters: db(f, { cxd5: 5 }), lichess: db(f, { cxd5: 2 }) }) === null && refOf(null) === null, 'reference: none under 8 games');
+  check(replyCounts('masters', 3, 30) && !replyCounts('masters', 2, 15, false) && replyCounts('masters', 3, 9, true) && !replyCounts('masters', 1, 9, true), 'relevance: a tenth and a few games (3 when the position has few)');
+
+  // 12...Qa6 in the 5.h4 line: nine games, 13.Be2 three of them (the main move) → a brecha, «pocas partidas»
+  const H4 = 'd4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 h4 dxc4 e4 c5 d5 b5 h5 Nxh5 Nxb5 Qa5+ Nc3 Nd7 Bd2 Rb8 Rb1 Qa6';
+  const hl = [L('h4', `${H4} b3 Nb6`), L('ex', `${TRUNK} cxd5 Nxd5 e4 Nxc3 bxc3 Bg7`)];
+  const hp = planCoverage(hl);
+  const ha = new Map<string, CovAnswer>([[keyAfter(H4), { masters: db(fenAfter(H4), { Be2: 3, Qc2: 1, b3: 1, Qc1: 1, Qa4: 1, g4: 1, Qe2: 1 }), lichess: null }]]);
+  const hr = analyseCoverage(hp, ha);
+  const be2 = hr.gaps.find((g) => g.label === '13.Be2');
+  check(be2?.level === 'brecha' && be2.thin === true && hr.withoutData === 0, `few games: 13.Be2 (3 of 9) is a brecha, marked thin (${be2?.level})`);
+  check(!hr.gaps.some((g) => g.label === '13.Qc2' || g.label === '13.Qa4'), 'few games: a reply of a single game is not');
+
+  // 10...b6 in the Exchange: 20 master games (11.Rc1 two), 300 on Lichess (11.Rc1 the most played) → a brecha by Lichess
+  const EX = 'd4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Bc4 c5 Ne2 O-O O-O Nc6 Be3 b6';
+  const el = [L('dx', `${EX} dxc5 Qc7`), L('qd2', `${EX} Qd2 Qc7`), L('ru', `${TRUNK} Nf3 Bg7 Qb3 dxc4`)];
+  const ep = planCoverage(el);
+  const ea = new Map<string, CovAnswer>([[keyAfter(EX), { masters: db(fenAfter(EX), { dxc5: 10, Qd2: 8, Rc1: 2 }), lichess: db(fenAfter(EX), { Rc1: 108, dxc5: 69, Qd2: 63, Bb5: 36, h4: 15, Rb1: 3 }) }]]);
+  const er = analyseCoverage(ep, ea);
+  const rc1 = er.gaps.find((g) => g.label === '11.Rc1');
+  check(rc1?.level === 'brecha' && rc1.base === 'lichess' && !rc1.thin, `reference: 11.Rc1 is a brecha with Lichess's 300 games, not a grieta by masters' 20 (${rc1?.level} ${rc1?.base})`);
+  check(er.gaps.find((g) => g.label === '11.Bb5')?.level === 'grieta' && !er.gaps.some((g) => g.label === '11.h4'), 'reference: 11.Bb5 (12 %) a grieta, 11.h4 (5 %) nothing');
+}
+
+/* ---------- the search of «Variantes no consideradas» ---------- */
+{
+  const H4 = 'd4 Nf6 c4 g6 Nc3 d5 Nf3 Bg7 h4 dxc4 e4 c5 d5 b5 h5 Nxh5 Nxb5 Qa5+ Nc3 Nd7 Bd2 Rb8 Rb1 Qa6';
+  const hl = [L('h4', `${H4} b3 Nb6`), L('ex', `${TRUNK} cxd5 Nxd5 e4 Nxc3 bxc3 Bg7`)];
+  const hp = planCoverage(hl);
+  const ha = new Map<string, CovAnswer>([
+    [keyAfter(H4), { masters: db(fenAfter(H4), { Be2: 30, Qc2: 10, b3: 10 }), lichess: null }],
+    [keyAfter(`${TRUNK} cxd5 Nxd5 e4 Nxc3`), { masters: db(fenAfter(`${TRUNK} cxd5 Nxd5 e4 Nxc3`), { bxc3: 300 }), lichess: null }],
+    [keyAfter(TRUNK), { masters: db(fenAfter(TRUNK), { cxd5: 400, Nf3: 300, Bf4: 100 }), lichess: null }],
+  ]);
+  const gs = analyseCoverage(hp, ha).gaps;
+  const names: Record<string, string> = { [keyAfter('d4 Nf6 c4 g6 Nc3 d5 Nf3')]: 'D90|Grünfeld Defense: Three Knights Variation', [keyAfter(`${TRUNK} Bf4`)]: 'D82|Grünfeld Defense: Brinckmann Attack' };
+  const find = (q: string) => { const pq = parseGapQuery(q)!; return gs.filter((g) => matchGap(g, indexGap(g, names), pq)).map((g) => g.label).sort().join(); };
+  check(find('Ae2') === '13.Be2' && find('Be2') === '13.Be2' && find('13.Ae2') === '13.Be2' && find('12.Ae2') === '', `search: the omitted move in Spanish or English, with its number (${find('Ae2')})`);
+  check(find('Ae2 Af4') === '13.Be2,4.Bf4', 'search: several moves, any of them');
+  check(parseGapQuery('d4 Cf6 C4 g6 Cc3 d5 h4')?.kind === 'seq' && find('d4 Cf6 C4 g6 Cc3 d5 Cf3') === '13.Be2,13.Qc2' && find('d4 Cf6 c4 g6 Cc3 d5 cxd5') === '', 'search: a sequence from the start (C4 read as c4) finds the gaps past its position');
+  check(describeQuery(parseGapQuery('d4 Cf6 c4 g6 Cc3 d5 h4')!) === 'Tras 1.d4 Nf6 2.c4 g6 3.Nc3 d5 4.h4', 'search: the sequence as understood');
+  check(find('Three Knights') === '13.Be2,13.Qc2' && find('variante brinckmann') === '4.Bf4' && find('grünfeld') === '13.Be2,13.Qc2,4.Bf4' && find('D82') === '4.Bf4', 'search: by the opening names along the way (accents, ECO and filler words)');
+  check(find('Ae2 brinckmann') === '' && find('Af4 brinckmann') === '4.Bf4', 'search: a move and a name, both');
+  check(parseGapQuery('   ') === null && parseGapQuery('variante de la') === null, 'search: nothing to search');
+}
+
+/* ---------- the most likely positions first, up to the analysis's limit ---------- */
+{
+  const qa = new Map<string, CovAnswer>([[keyAfter(TRUNK), { masters: db(fenAfter(TRUNK), { cxd5: 900, Nf3: 50, Bf4: 50 }), lichess: null }]]);
+  const q = coverageQueue(plan, qa);
+  const pos = (sans: string) => q.next.findIndex((n) => n.key === keyAfter(sans));
+  check(q.answered === 1 && q.alive === plan.nodes.length, 'queue: the door answered, every position still alive');
+  check(pos(`${TRUNK} cxd5 Nxd5`) === 0 && pos(`${TRUNK} cxd5 Nxd5 e4 Nxc3`) < pos(`${TRUNK} Bf4 Bg7`), 'queue: deep in the likely branch before the unlikely one');
+  check(pos(`${TRUNK} cxd5 Nxd5`) < pos(`${TRUNK} cxd5 Nxd5 e4 Nxc3`), 'queue: a position before the ones past it');
+  check(analyseCoverage(plan, qa).truncated && coverageQueue(plan, A).next.length === 0 && !analyseCoverage(plan, A).truncated, 'queue: positions left unasked mark the analysis as partial; all asked, it is complete');
+}
 // a reply that lands straight in a position of the repertoire is covered: with 4.Bf4 Bg7 5.Nf3 in it, 4.Nf3 Bg7 5.Bf4 is
 const plan2 = planCoverage([...lines, L('af4b', `${TRUNK} Bf4 Bg7 Nf3 c5`)]);
 check(!analyseCoverage(plan2, A).gaps.some((g) => g.label === '5.Bf4'), 'transposition: a reply into a known position is covered');

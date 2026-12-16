@@ -5,6 +5,7 @@
  */
 import { Chess } from 'chess.js';
 import { posKey } from '../../shared/repertoire';
+import { refOf, replyCounts } from '../../shared/coverage';
 import { api } from './api';
 import type { Engine } from './engine';
 
@@ -50,16 +51,17 @@ export function openingNames(): Promise<Record<string, string>> {
 /** «A00|Amar Opening» → «Amar Opening». */
 export const nameOf = (entry: string | undefined) => (entry ? entry.slice(entry.indexOf('|') + 1) : null);
 
-const MIN_MASTER_GAMES = 30;
-
 /**
- * The candidate moves of a position: those of the database with games (masters when they have enough, else
- * Lichess), plus any extra moves (the repertoire's own), each with its share, results and opening name.
+ * The candidate moves of a position: those of the reference database (the depuración's, `refOf`: masters when they
+ * have enough games, else Lichess; with very few in both, the one with more), plus any extra moves (the repertoire's
+ * own), each with its share, results and opening name. `gap`: whether an uncovered reply counts as the depuración
+ * counts it (a tenth of the games and a few games), to mark it «sin cubrir».
  */
-export function guideMoves(fen: string, ans: ExplorerAnswer | null, names: Record<string, string>, extra: string[]): { moves: GuideMove[]; source: 'masters' | 'lichess' | null } {
+export function guideMoves(fen: string, ans: ExplorerAnswer | null, names: Record<string, string>, extra: string[]): { moves: GuideMove[]; source: 'masters' | 'lichess' | null; gap: (m: GuideMove) => boolean } {
   const c = new Chess(fen);
   const total = (d: DbAnswer | null) => (d ? d.white + d.draws + d.black : 0);
-  const source = ans && total(ans.masters) >= MIN_MASTER_GAMES ? 'masters' : ans && total(ans.lichess) > 0 ? 'lichess' : ans && total(ans.masters) > 0 ? 'masters' : null;
+  const ref = refOf(ans);
+  const source = ref ? ref.db : ans && total(ans.lichess) > total(ans.masters) ? 'lichess' : ans && total(ans.masters) > 0 ? 'masters' : null;
   const db = source ? ans![source] : null;
   const sum = total(db);
   const byUci = new Map<string, GuideMove>();
@@ -92,7 +94,8 @@ export function guideMoves(fen: string, ans: ExplorerAnswer | null, names: Recor
     const m = c.moves({ verbose: true }).find((x) => x.from + x.to + (x.promotion ?? '') === u || x.from + x.to === u);
     if (m) add(m.san, db?.moves.find((x) => x.san === m.san));
   }
-  return { moves: [...byUci.values()], source };
+  const gap = (m: GuideMove) => !!ref && replyCounts(ref.db, m.games, sum, ref.thin);
+  return { moves: [...byUci.values()], source, gap };
 }
 
 const evals = new Map<string, Promise<Map<string, { cp: number; mate?: number }>>>();
