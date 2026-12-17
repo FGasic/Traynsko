@@ -6,6 +6,7 @@ import type { Move, Square } from 'chess.js';
 import { Board, cgColor, destsOf } from './Board';
 import { Icon } from './parts';
 import { RecordFacts, TopThree } from './Atlas';
+import { SessionCompare } from './Progreso';
 import type { AwardResult } from './TrainScreen';
 import type { Line, RepMeta, Repertoire } from '../../shared/types';
 import { lineFingerprint } from '../../shared/atlas';
@@ -18,7 +19,7 @@ import type { Maia } from '../lib/maia';
 import type { SaveResult } from './TrainScreen';
 import { randomRival, rememberRival } from '../lib/rivals';
 import {
-  AUTOPILOT_MS, NeteroRun, deviceKind, fmtDuration, fmtSec, planCampaign, planErrors, planFromKeys, planFull,
+  AUTOPILOT_MS, NeteroRun, deviceKind, fmtDuration, fmtSec, planCampaign, planErrors, planFromKeys, planFull, planReview,
   type FailEntry, type LineEnd, type Plan,
 } from '../lib/netero';
 import type { NeteroResult } from '../lib/api';
@@ -65,6 +66,11 @@ interface Props {
   maia: () => Maia;
   /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
   orderAlt: OrderAltFn | null;
+  /** «Repasar» from the Atlas: these lines, once (`id` tells one request from the next) */
+  review: { id: number; keys: string[] } | null;
+  onReviewTaken(): void;
+  /** Progreso: the lines due for review (gone cold or to review), the oldest first; the Campaign makes room for them */
+  due: string[];
 }
 
 /** The rival's reply of the line, and the first move of a line. */
@@ -73,7 +79,7 @@ const AUTO_FIRST_MS = 480;
 /** The pause between lines, long enough to read the banner. */
 const BETWEEN_MS = { clean: 1100, repeat: 1700, finish: 700 };
 
-const MODE_NAME = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria' } as const;
+const MODE_NAME = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria', review: 'Repaso' } as const;
 
 
 type Report = {
@@ -361,7 +367,7 @@ export function NeteroScreen(p: Props) {
   function startCampaign(startLevel?: number) {
     const v = pRef.current.campaign;
     if (!v) return;
-    const plan = planCampaign(pRef.current.reps, pRef.current.off, pRef.current.netero?.queue ?? []);
+    const plan = planCampaign(pRef.current.reps, pRef.current.off, pRef.current.netero?.queue ?? [], CAMPAIGN.lines, Math.random, pRef.current.due);
     if (!plan.lines.length) return;
     setCamp({
       v: 1, worldId: pRef.current.worldId, day: localDay(), phase: 'memory', lines: plan.lines.map((x) => x.key),
@@ -492,6 +498,51 @@ export function NeteroScreen(p: Props) {
     paintHint();
   }
 
+  /* ---------- «Repasar» from the Atlas ---------- */
+  // what stands in the way: a session under way (or saved on this device), or the Campaign's game
+  const [askReview, setAskReview] = useState<{ keys: string[]; why: 'session' | 'game' } | null>(null);
+  const reviewTaken = useRef(0);
+  function startReview(keys: string[]) {
+    setAskReview(null);
+    const plan = planReview(pRef.current.reps, keys);
+    if (plan.lines.length) start(plan);
+  }
+  /** Leave what was under way (nothing is saved) and review. */
+  function reviewAnyway(keys: string[]) {
+    const x = run.current;
+    if (x && x.status !== 'ready' && x.status !== 'done') quit();
+    else forget();
+    startReview(keys);
+  }
+  useEffect(() => {
+    const rq = p.review;
+    if (!rq || !p.active || !p.linesLoaded || reviewTaken.current === rq.id) return;
+    reviewTaken.current = rq.id;
+    p.onReviewTaken();
+    const x = run.current;
+    const inGame = !!campRef.current && campRef.current.phase !== 'memory' && !!campRef.current.gameLine && showGame;
+    if (inGame) setAskReview({ keys: rq.keys, why: 'game' });
+    else if ((x && x.status !== 'ready' && x.status !== 'done') || (!x && resumable)) setAskReview({ keys: rq.keys, why: 'session' });
+    else startReview(rq.keys);
+  }, [p.review?.id, p.active, p.linesLoaded]);
+  const reviewSheet = askReview && (
+    <div class="sheet-backdrop">
+      <div class="sheet nt-report" role="dialog" aria-label="Repasar">
+        {askReview.why === 'game'
+          ? <p class="save-msg">Estás jugando la partida de la Campaña. Termínala y vuelve a pulsar «Repasar» en el Atlas.</p>
+          : <p class="save-msg">Tienes una sesión de Netero a medias. Si repasas ahora, se pierde sin guardarse.</p>}
+        <div class="sheet-foot">
+          {askReview.why === 'game'
+            ? <button type="button" class="btn primary" onClick={() => setAskReview(null)}>Entendido</button>
+            : <>
+              <button type="button" class="btn ghost" onClick={() => setAskReview(null)}>Seguir con la sesión</button>
+              <button type="button" class="btn primary" onClick={() => reviewAnyway(askReview.keys)}><Icon name="netero" size={18} />Dejarla y repasar</button>
+            </>}
+        </div>
+      </div>
+    </div>
+  );
+
   /* ---------- automatic pause: another tab, another app, another window ---------- */
   useEffect(() => { if (!p.active) pause(); }, [p.active]);
   useEffect(() => {
@@ -559,6 +610,7 @@ export function NeteroScreen(p: Props) {
           onSnapshot={(g) => { const c = campRef.current; if (c && c.phase === 'game') setCamp({ ...c, game: g }); }}
           onEnd={gameEnded}
         />
+        {reviewSheet}
         {campSave.open && camp.finish && (
           <CampaignResultSheet
             local={camp}
@@ -578,6 +630,8 @@ export function NeteroScreen(p: Props) {
 
   if (!r) {
     return (
+      <>
+      {reviewSheet}
       <Lobby
         {...p}
         scopes={scopes}
@@ -591,6 +645,7 @@ export function NeteroScreen(p: Props) {
         onDiscard={forget}
         onStart={start}
       />
+      </>
     );
   }
 
@@ -638,6 +693,9 @@ export function NeteroScreen(p: Props) {
                 <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />Comenzar</button>
                 <span class="ready-sub">{MODE_NAME[r.plan.mode]}{scope ? ` · ${scope.kind === 'world' ? 'repertorio completo' : scope.name}` : ''} · {r.total === 1 ? '1 línea' : `${r.total} líneas`}</span>
                 {r.plan.mode === 'full' && !r.plan.eligible && <span class="ready-sub nt-practice">Práctica: {r.plan.activeInScope} de {r.plan.inScope} líneas activas, sin récord</span>}
+                {r.plan.mode === 'full' && r.plan.eligible && p.account && (
+                  <span class="ready-sub nt-goal">{rec ? `Objetivo: superar ${notaText(rec.nota)}, tu récord${rec.nodes > 0 ? ` (${fmtSec(rec.thinkMs / rec.nodes)}/jug)` : ''}` : 'Objetivo: marcar tu primer récord'}</span>
+                )}
               </div>
             </div>
           )}
@@ -691,6 +749,7 @@ export function NeteroScreen(p: Props) {
               onAtlas={() => { quit(); p.goTo('atlas'); }}
             />
           )}
+          {reviewSheet}
         </div>
         <div class="player bottom">
           <div class="player-id"><span class="player-name">{p.playerName || 'Tú'}</span></div>
@@ -956,7 +1015,10 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
   let sub = '';
   if (plan.mode === 'full' && !plan.eligible) sub = 'Práctica · sin récord';
   else if (state === 'saved' && plan.mode === 'full' && result?.recordable) {
-    sub = isRecord ? (prev ? `Nuevo récord · antes ${notaText(prev.nota)}` : 'Primer récord') : record ? `Récord: ${notaText(record.nota)}` : '';
+    // the record as a goal: by how much it was beaten, or what was missing
+    const gap = record ? Math.round(record.nota) - Math.round(score.nota) : 0;
+    sub = isRecord ? (prev ? `Nuevo récord · ${Math.round(score.nota) - Math.round(prev.nota) > 0 ? `+${Math.round(score.nota) - Math.round(prev.nota)} sobre` : 'antes'} ${notaText(prev.nota)}` : 'Primer récord')
+      : record ? (gap > 0 ? `Te faltaron ${gap} para tu récord (${notaText(record.nota)})` : `Igualaste tu récord (${notaText(record.nota)}): hay que superarlo`) : '';
   } else if (state === 'saved' && plan.mode === 'full' && !result?.recordable) sub = 'El repertorio cambió durante la sesión: sin récord';
   return (
     <div class="sheet-backdrop">
@@ -974,6 +1036,7 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
           <div><dt>Líneas</dt><dd>{summary.lines}</dd></div>
         </dl>
         <p class="nt-formula">{summary.firstTry} de {summary.nodes} jugadas a la primera · ritmo {pct(score.ritmo)} → nota {notaText(score.nota)}</p>
+        {state === 'saved' && result?.recordable && <SessionCompare nota={score.nota} meanMs={score.meanMs} totalMs={summary.totalMs} device={summary.device} result={result} />}
 
         {state === 'saving' && <div class="save-ask"><p class="save-msg"><span class="spinner small" />Guardando…</p></div>}
         {state === 'error' && (

@@ -84,13 +84,22 @@ export function planFull(reps: Repertoire[], off: Set<string>, scope: NeteroScop
   };
 }
 
-/** `n` active lines, those in the review queue first, the rest at random (the Campaign's memory phase). */
-export function planDaily(reps: Repertoire[], off: Set<string>, n: number, queue: string[], rng: Rng = Math.random, mode: NeteroMode = 'daily'): Plan {
+/**
+ * `n` active lines (the Campaign's memory phase): those in the review queue first (recent fails); then the lines due
+ * for review (Progreso: gone cold or to review, the longest without a clean attempt first), which leave at least one
+ * place to chance, so lines never won still come up; the rest at random.
+ */
+export function planDaily(reps: Repertoire[], off: Set<string>, n: number, queue: string[], rng: Rng = Math.random, mode: NeteroMode = 'daily', due: string[] = []): Plan {
   const active = scopeItems(reps, null).filter((x) => !off.has(x.key) && playable(x));
   const byKey = new Map(active.map((x) => [x.key, x]));
   const picked: PlanLine[] = [];
   for (const k of queue) {
     if (picked.length >= n) break;
+    const x = byKey.get(k);
+    if (x && !picked.includes(x)) picked.push(x);
+  }
+  for (const k of due) {
+    if (picked.length >= n - 1) break;
     const x = byKey.get(k);
     if (x && !picked.includes(x)) picked.push(x);
   }
@@ -101,13 +110,18 @@ export function planDaily(reps: Repertoire[], off: Set<string>, n: number, queue
   return { mode, scope: null, fp: null, eligible: false, lines: shuffle(picked, rng), inScope: active.length, activeInScope: active.length };
 }
 
-/** The Campaign's memory phase: 3 lines (the review queue first). */
-export const planCampaign = (reps: Repertoire[], off: Set<string>, queue: string[], n = 3, rng: Rng = Math.random) => planDaily(reps, off, n, queue, rng, 'campaign');
+/** The Campaign's memory phase: 3 lines (the review queue first, then the lines due for review). */
+export const planCampaign = (reps: Repertoire[], off: Set<string>, queue: string[], n = 3, rng: Rng = Math.random, due: string[] = []) => planDaily(reps, off, n, queue, rng, 'campaign', due);
 
 /** The same lines again, from their keys (a memory phase restarted after its session was lost). */
 export function planFromKeys(reps: Repertoire[], keys: string[], mode: NeteroMode, rng: Rng = Math.random): Plan {
   const p = planErrors(reps, keys, rng);
   return { ...p, mode };
+}
+
+/** «Repasar» from the Atlas: the lines given (one card, or the ones to review), active or not. Practice. */
+export function planReview(reps: Repertoire[], keys: string[], rng: Rng = Math.random): Plan {
+  return { ...planErrors(reps, keys, rng), mode: 'review' };
 }
 
 /** Repetir errores: the lines given (those with fails in the session just finished). */

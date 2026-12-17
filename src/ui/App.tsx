@@ -15,7 +15,9 @@ import { api, ApiError, setPlayerName, setUserToken, type CoveragePatch, type Ne
 import { prefs, type KnownWorld, type Settings, type UserSession, type WorldSession } from '../lib/prefs';
 import { startLichessLogin, takeLichessReturn } from '../lib/lichess';
 import { LichessLinkContext, type LichessLink } from './MoveGuide';
-import type { Medal } from '../../shared/atlas';
+import { lineFingerprint, type Medal } from '../../shared/atlas';
+import { lineKey } from '../../shared/picks';
+import { dueKeys, lineClock } from '../../shared/progress';
 import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
@@ -66,6 +68,8 @@ export function App() {
   const [neteroErr, setNeteroErr] = useState<string | null>(null);
   /** Progreso in the open repertoire: each line's last attempts (account only), tagged like Netero's state; read when the Atlas opens */
   const [progress, setProgress] = useState<{ world: string; log: NeteroLog } | null>(null);
+  /** «Repasar» from the Atlas: lines to open in Netero, for one repertoire */
+  const [review, setReview] = useState<{ id: number; world: string; keys: string[] } | null>(null);
   /** the Campaign in the open repertoire, the streak and the rivals (account only) */
   const [campaign, setCampaign] = useState<{ world: string; view: CampaignView } | null>(null);
   const [campaignErr, setCampaignErr] = useState<string | null>(null);
@@ -251,13 +255,13 @@ export function App() {
     }
   }
   const neteroState = session && netero?.world === session.world.id ? netero.state : null;
-  // Progreso: read each time the Atlas opens, so what Netero and the games just recorded is there (without it, the cards' emblems still give the clock)
+  // Progreso: read each time the Atlas or Netero opens, so what Netero and the games just recorded is there (without it, the emblems still give the clock)
   const loadProgress = () => {
-    if (!user || !session || !loaded || tab !== 'atlas') return;
+    if (!user || !session || !loaded || (tab !== 'atlas' && tab !== 'netero')) return;
     const wid = session.world.id;
     api.progress(session.token).then((log) => setProgress({ world: wid, log })).catch((e) => { handleAuth(e); });
   };
-  useEffect(loadProgress, [user?.token, session?.token, loaded, tab === 'atlas']);
+  useEffect(loadProgress, [user?.token, session?.token, loaded, tab]);
   const progressLog = session && progress?.world === session.world.id ? progress.log : null;
 
   async function saveNetero(s: NeteroSummary): Promise<NeteroResult> {
@@ -266,6 +270,8 @@ export function App() {
     try {
       const r = await api.saveNetero(session.token, s);
       setNetero({ world: wid, state: r.netero });
+      // Progreso: the attempts just recorded (the Campaign's lines due and the Atlas read them)
+      loadProgress();
       return r.result;
     } catch (e) {
       handleAuth(e);
@@ -661,6 +667,19 @@ export function App() {
 
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
   const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
+  // Progreso: the won lines gone cold or to review, the oldest first (the Campaign makes room for them)
+  const due = useMemo(() => {
+    if (!medals) return [];
+    const byFp = new Map(medals.map((m) => [m.fp, m]));
+    const items: { key: string; clock: string | null }[] = [];
+    for (const rep of reps0) for (const line of rep.lines) {
+      const m = byFp.get(lineFingerprint(rep.color, line));
+      if (!m) continue;
+      const k = lineKey(line);
+      items.push({ key: k, clock: lineClock(m.last, progressLog?.lines[k]) });
+    }
+    return dueKeys(items, localDay());
+  }, [medals, reps0, progressLog]);
   // «Orden indistinto»: the early moves training accepts in this repertoire
   // worked out when the app is idle (or when training first needs it), never while it opens: on a long repertoire it
   // takes a moment, and the Biblioteca reuses it (the results are cached by lines)
@@ -813,6 +832,9 @@ export function App() {
                 onFinishCampaign={finishCampaign}
                 onSaveGame={saveGame}
                 maia={maia}
+                review={review?.world === session.world.id ? review : null}
+                onReviewTaken={() => setReview(null)}
+                due={due}
               />
             </div>
             {tab === 'library' && (
@@ -835,7 +857,8 @@ export function App() {
             )}
             {tab === 'atlas' && (
               <div class="screen page">
-                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')} />
+                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')}
+                  onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }} />
               </div>
             )}
             {tab === 'games' && (

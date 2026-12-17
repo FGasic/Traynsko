@@ -1,13 +1,17 @@
 import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, Role, ShareInfo, SharedWorld } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
-import type { NeteroLog, NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
+import type { NeteroLog, NeteroRecord, NeteroState, NeteroSummary, SessionEntry } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
 
 /** What the server says about a finished Netero session. */
-export interface NeteroResult { nota: number; recordable: boolean; isRecord: boolean; prev: NeteroRecord | null; record: NeteroRecord | null }
+export interface NeteroResult {
+  nota: number; recordable: boolean; isRecord: boolean; prev: NeteroRecord | null; record: NeteroRecord | null;
+  /** Progreso: the latest sessions of the same scope, content and device, this one last (empty for practice; absent from an older server) */
+  trend?: SessionEntry[];
+}
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }

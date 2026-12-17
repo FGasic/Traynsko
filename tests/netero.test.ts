@@ -6,7 +6,7 @@ import {
   type Attempt, type NeteroLog, type NeteroRecord, type NeteroSummary, type SessionEntry,
 } from '../shared/netero';
 import { lineKey } from '../shared/picks';
-import { ANIM_MS, WRONG_MS, NeteroRun, drawPause, lineNodes, planCampaign, planDaily, planErrors, planFromKeys, planFull, userPlies, type Plan } from '../src/lib/netero';
+import { ANIM_MS, WRONG_MS, NeteroRun, drawPause, lineNodes, planCampaign, planDaily, planErrors, planFromKeys, planFull, planReview, userPlies, type Plan } from '../src/lib/netero';
 import type { Line, Repertoire } from '../shared/types';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
@@ -122,6 +122,15 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(daily.lines.length === 2 && daily.lines.some((x) => x.key === keys[2]) && !daily.eligible && daily.mode === 'campaign', 'campaign memory: queue first, then random');
   check(planDaily(reps, new Set([keys[2]]), 2, [keys[2]], seeded(3)).lines.every((x) => x.key !== keys[2]), 'campaign memory: lines off stay out, even if queued');
   check(planCampaign(reps, new Set(), []).lines.length === 3, 'campaign memory: 3 lines by default');
+  // Progreso: the lines due take the places the review queue leaves, but one stays for chance
+  check([1, 2, 3, 4, 5, 6, 7].every((sd) => planCampaign(reps, new Set(), [], 2, seeded(sd), [keys[2], keys[0]]).lines.some((x) => x.key === keys[2])), 'campaign memory: the line due longest comes in');
+  check([1, 2, 3, 4, 5, 6, 7].some((sd) => !planCampaign(reps, new Set(), [], 2, seeded(sd), [keys[2], keys[0]]).lines.some((x) => x.key === keys[0])), 'campaign memory: one place stays for chance (the second line due is not forced in)');
+  check([1, 2, 3, 4, 5].every((sd) => planCampaign(reps, new Set(), [keys[1]], 2, seeded(sd), [keys[2]]).lines.some((x) => x.key === keys[1])), 'campaign memory: the review queue still comes first');
+  check([1, 2, 3, 4, 5].every((sd) => planCampaign(reps, new Set([keys[2]]), [], 3, seeded(sd), [keys[2]]).lines.every((x) => x.key !== keys[2])), 'campaign memory: a line due but off stays out');
+  check(planCampaign(reps, new Set(), [], 3, seeded(2), ['nope']).lines.length === 3, 'campaign memory: an unknown line due is ignored');
+  const rv = planReview(reps, [keys[1]]);
+  check(rv.mode === 'review' && rv.lines.length === 1 && rv.lines[0].key === keys[1] && !rv.eligible && !rv.scope, 'review: the lines given, practice');
+  check(planReview(reps, [keys[0], keys[2], 'zz']).lines.length === 2, 'review: lines that are not there are dropped');
   const again = planFromKeys(reps, [keys[0], keys[1]], 'campaign');
   check(again.mode === 'campaign' && again.lines.length === 2, 'campaign memory: the same lines again from their keys');
   check(planErrors(reps, [keys[0]]).lines.length === 1, 'errors: only the lines given');
@@ -386,6 +395,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(cleanSummary({ ...good, firstTry: good.nodes + 1 }) === null, 'more right than nodes: refused');
   check(cleanSummary({ ...good, day: '2026-02-30' }) === null, 'impossible date: refused');
   check(cleanSummary({ ...good, mode: 'hack' }) === null, 'unknown mode: refused');
+  check(cleanSummary({ ...good, mode: 'review' })?.mode === 'review' && !cleanSummary({ ...good, mode: 'review' })!.eligible, 'a review from the Atlas: accepted, practice');
   check(cleanSummary({ ...good, mode: 'full', scope: null }) === null, 'full without scope: refused');
   check(cleanSummary({ ...good, mode: 'daily', eligible: true })!.eligible === false, 'only a full Netero can be eligible');
   check(cleanSummary({ ...good, failed: ['<script>'] }) === null, 'bad line keys: refused');
@@ -432,9 +442,12 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   r = await call('POST', '/api/netero', { session: session(p1, 2500) }, wt, ut);
   let res = (r.body as any).result;
   check(r.status === 200 && res.recordable && res.isRecord && Math.round(res.nota) === 80 && res.record?.scope.name === 'Benko', 'netero: first full session sets the record');
+  check(res.trend.length === 1 && Math.round(res.trend[0].nota) === 80 && res.trend[0].meanMs === 2500, 'netero: the session comes back to be compared, with its time per move');
   r = await call('POST', '/api/netero', { session: session(p1, 3000) }, wt, ut);
   res = (r.body as any).result;
   check(!res.isRecord && Math.round(res.record.nota) === 80 && Math.round(res.prev.nota) === 80, 'netero: a lower nota keeps the record');
+  check(res.trend.length === 2 && res.trend[0].meanMs === 2500 && res.trend[1].meanMs === 3000, 'netero: the previous session to compare with, this one last');
+  check((await call('POST', '/api/netero', { session: { ...session(p1, 3000), device: 'movil' } }, wt, ut)).body.result.trend.length === 1, 'netero: another device is compared only with itself');
   r = await call('POST', '/api/netero', { session: session(p1, 1000, (i, pass) => (i === 2 && pass === 1 ? 500 : null)) }, wt, ut);
   res = (r.body as any).result;
   const st1 = (r.body as any).netero;
@@ -446,7 +459,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   // practice: a line off
   const p2 = planFull(sreps, new Set([lineKey(sreps[0].lines[0])]), worldScope, seeded(5));
   r = await call('POST', '/api/netero', { session: session(p2, 500) }, wt, ut);
-  check(r.status === 200 && !(r.body as any).result.recordable, 'netero: with a line off it is practice');
+  check(r.status === 200 && !(r.body as any).result.recordable && (r.body as any).result.trend.length === 0, 'netero: with a line off it is practice (nothing to compare with)');
   // chapter record, separate from the repertoire's
   const p3 = planFull(sreps, new Set(), { kind: 'rep', id: sreps[0].id, name: sreps[0].name }, seeded(5));
   r = await call('POST', '/api/netero', { session: session(p3, 2000) }, wt, ut);
@@ -478,16 +491,16 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(r.status === 401, 'progress: needs an account');
   r = await call('GET', '/api/progress', {}, wt, ut);
   const prog = (r.body as any).progress as NeteroLog;
-  check(r.status === 200 && prog.v === 1 && prog.sessions.length === 9, 'progress: one entry per saved session (refused ones leave none)');
+  check(r.status === 200 && prog.v === 1 && prog.sessions.length === 10, 'progress: one entry per saved session (refused ones leave none)');
   r = await call('GET', '/api/netero', {}, wt, ut);
   const nstate = (r.body as any).netero;
   check(!('sessions' in nstate) && !('lines' in nstate), 'progress: Netero\'s own answer stays small (its own key)');
   check(prog.sessions[0].mode === 'full' && prog.sessions[0].scope?.kind === 'world' && prog.sessions[0].fp === p1.fp && prog.sessions[0].device === 'pc' && prog.sessions[0].day === today, 'progress: a full session keeps its scope, fingerprint, device and day');
   check(Math.round(prog.sessions[0].nota) === 80 && prog.sessions[0].precision === 1 && near(prog.sessions[0].ritmo, 0.8, 1e-3), 'progress: nota, precision and rhythm');
-  check(!prog.sessions[3].scope && !prog.sessions[3].fp, 'progress: a forged fingerprint leaves no scope');
-  check(!prog.sessions[4].scope, 'progress: practice with a line off leaves no scope');
-  check(prog.sessions[5].scope?.kind === 'rep' && prog.sessions[5].scope.id === sreps[0].id, 'progress: a chapter session keeps its chapter');
-  check(prog.sessions[6].mode === 'campaign' && prog.sessions[8].mode === 'daily' && !prog.sessions[6].scope, 'progress: campaign and old daily sessions are kept, with no scope');
+  check(!prog.sessions[4].scope && !prog.sessions[4].fp, 'progress: a forged fingerprint leaves no scope');
+  check(!prog.sessions[5].scope, 'progress: practice with a line off leaves no scope');
+  check(prog.sessions[6].scope?.kind === 'rep' && prog.sessions[6].scope.id === sreps[0].id, 'progress: a chapter session keeps its chapter');
+  check(prog.sessions[7].mode === 'campaign' && prog.sessions[9].mode === 'daily' && !prog.sessions[7].scope, 'progress: campaign and old daily sessions are kept, with no scope');
   check(prog.sessions.every((e, i) => i === 0 || e.at >= prog.sessions[i - 1].at), 'progress: sessions are in order');
   const attemptsOf = (k: string) => prog.lines[k] ?? [];
   const failedKey = st1.queue[0];

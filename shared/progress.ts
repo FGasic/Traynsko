@@ -9,7 +9,7 @@
  * The charts (fase 3): the Netero trend (a nota per session of a whole scope, with its precision and rhythm), the
  * Level of the Campaign, and the calendar of days with activity.
  */
-import { daysBetween, topKey, validDay, type NeteroDevice, type ScopeKind, type SessionEntry } from './netero';
+import { daysBetween, lastClean, topKey, validDay, type Attempt, type NeteroDevice, type ScopeKind, type SessionEntry } from './netero';
 import { addDays, truceDays, type CampaignEntry, type CampaignResult, type CampaignState, type Streak } from './campaign';
 
 export const PROGRESS = {
@@ -21,6 +21,8 @@ export const PROGRESS = {
   chartMin: 3,
   /** weeks the calendar shows */
   calendarWeeks: 12,
+  /** sessions shown at the end of a session to compare it with (this one included) */
+  compareMax: 10,
 };
 
 export type LineState = 'dominated' | 'cold' | 'review';
@@ -43,6 +45,25 @@ export function lineState(last: string | null, today: string): LineState | null 
   if (!last || !validDay(last) || !validDay(today)) return null;
   const d = daysSince(last, today);
   return d <= PROGRESS.coldDays ? 'dominated' : d <= PROGRESS.reviewDays ? 'cold' : 'review';
+}
+
+/**
+ * A won line's clock: the later of its last clean attempt and the day of its emblem (which also covers what was won
+ * before Progreso). Null without an emblem for the line as it is now (never won, or changed since).
+ */
+export function lineClock(medalLast: string | null | undefined, attempts: Attempt[] | undefined): string | null {
+  if (!medalLast) return null;
+  return clockDay(lastClean(attempts), dayOf(medalLast));
+}
+
+/** The lines due for review (gone cold or to review), the longest without a clean attempt first. */
+export function dueKeys(lines: { key: string; clock: string | null }[], today: string): string[] {
+  const seen = new Set<string>();
+  return lines
+    .map((l, i) => ({ ...l, i, st: lineState(l.clock, today) }))
+    .filter((l) => (l.st === 'cold' || l.st === 'review') && !seen.has(l.key) && (seen.add(l.key), true))
+    .sort((a, b) => (a.clock! < b.clock! ? -1 : a.clock! > b.clock! ? 1 : a.i - b.i))
+    .map((l) => l.key);
 }
 
 /** A line as the Dominio sees it: its state (null: not won) and its weight in the repertoire (0..1, null without a chance). */
@@ -93,8 +114,12 @@ export interface TrendPoint {
   ritmo: number;
   device: NeteroDevice;
   fp: string;
+  /** mean thinking time per move (ms); null in sessions saved before it was kept */
+  meanMs: number | null;
   /** it beat every earlier session of this exact content (the record at that moment) */
   record: boolean;
+  /** its time per move beat every earlier session of this exact content that had one */
+  fastest: boolean;
   /** the content of the scope changed since the previous point: the chart marks it with a vertical line */
   change: boolean;
 }
@@ -118,6 +143,7 @@ export function trendScopes(sessions: SessionEntry[]): TrendScope[] {
  */
 export function trendPoints(sessions: SessionEntry[], scope: TrendScope, device: NeteroDevice | 'all' = 'all'): TrendPoint[] {
   const best = new Map<string, number>();
+  const quick = new Map<string, number>();
   const all: TrendPoint[] = [];
   for (const s of sessions) {
     if (!s.scope || !s.fp || !validDay(s.day)) continue;
@@ -125,11 +151,30 @@ export function trendPoints(sessions: SessionEntry[], scope: TrendScope, device:
     const top = best.get(key);
     const record = top === undefined || s.nota > top;
     if (record) best.set(key, s.nota);
+    const meanMs = typeof s.meanMs === 'number' && isFinite(s.meanMs) && s.meanMs >= 0 ? s.meanMs : null;
+    const q = quick.get(key);
+    const fastest = meanMs !== null && (q === undefined || meanMs < q);
+    if (fastest) quick.set(key, meanMs!);
     if (s.scope.kind !== scope.kind || s.scope.id !== scope.id) continue;
-    all.push({ day: s.day, at: s.at, nota: s.nota, precision: s.precision, ritmo: s.ritmo, device: s.device, fp: s.fp, record, change: false });
+    all.push({ day: s.day, at: s.at, nota: s.nota, precision: s.precision, ritmo: s.ritmo, meanMs, device: s.device, fp: s.fp, record, fastest, change: false });
   }
   const shown = device === 'all' ? all : all.filter((p) => p.device === device);
   return shown.map((p, i) => ({ ...p, change: i > 0 && shown[i - 1].fp !== p.fp }));
+}
+
+/** The points that have a time per move, with the content changes marked again among them (the time chart). */
+export function timedPoints(pts: TrendPoint[]): TrendPoint[] {
+  const t = pts.filter((p) => p.meanMs !== null);
+  return t.map((p, i) => ({ ...p, change: i > 0 && t[i - 1].fp !== p.fp }));
+}
+
+/**
+ * The sessions to compare one with: the same scope, the same content and the same device (times are not comparable
+ * between a phone and a computer), oldest first, the latest `max` (the session itself is the last one once saved).
+ */
+export function comparable(sessions: SessionEntry[], e: Pick<SessionEntry, 'scope' | 'fp' | 'device'>, max: number = PROGRESS.compareMax): SessionEntry[] {
+  if (!e.scope || !e.fp) return [];
+  return sessions.filter((s) => s.scope && s.fp === e.fp && s.scope.kind === e.scope!.kind && s.scope.id === e.scope!.id && s.device === e.device).slice(-max);
 }
 
 /** How many sessions a chart still needs (0: it can be drawn). */

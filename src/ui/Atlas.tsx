@@ -4,9 +4,9 @@ import { dexOrder, lineFingerprint, METAL, METALS, metals, type Medal, type Meta
 import { lineFp, lineShares, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
 import { lineKey } from '../../shared/picks';
-import { PROGRESS, clockDay, dayOf, daysSince, dominio, lineState, type Dominio, type LineState } from '../../shared/progress';
+import { PROGRESS, daysSince, dominio, lineClock, lineState, type Dominio, type LineState } from '../../shared/progress';
 import { MiniBoard } from './NeteroScreen';
-import { lastClean, localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
+import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
 import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign';
 import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
@@ -153,6 +153,8 @@ interface Props {
   /** the last «Depuración» (each line's chance and score give the medals; undefined while loading) */
   dep?: Depuration | null;
   onOpenNetero(): void;
+  /** «Repasar»: these lines in Netero (by line key) */
+  onReview(keys: string[]): void;
 }
 
 type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
@@ -233,7 +235,7 @@ const dexNo = (n: number) => `#${String(n).padStart(2, '0')}`;
 /** A line's length in plies (half-moves). */
 const plyCount = (l: Line) => l.uci.split(' ').filter(Boolean).length;
 
-export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, progress, campaign, dep, onOpenNetero }: Props) {
+export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, progress, campaign, dep, onOpenNetero, onReview }: Props) {
   // the day the clocks are read on
   const today = localDay();
   // Netero records belong to the content as it is now: the fingerprint of the repertoire and of each chapter
@@ -277,7 +279,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         const medal = byFp.get(lineFingerprint(rep.color, line));
         if (medal) {
           // its clock: the latest clean attempt remembered, or the day of its emblem (which also covers what was won before Progreso)
-          const clock = clockDay(lastClean(progress?.lines[lineKey(line)]), dayOf(medal.last));
+          const clock = lineClock(medal.last, progress?.lines[lineKey(line)]);
           return { ...base, state: 'earned', medal, grey: !medal.games, clock, lapse: lineState(clock, today) };
         }
         // same chapter, same name, different moves: the line was edited after the medal
@@ -364,6 +366,11 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           {total > 0 && (
             <div class="atlas-tools">
               <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
+                {flt === 'review' && lapsed > 0 && (
+                  <button type="button" class="btn primary small atlas-review" onClick={() => onReview(all.filter((c) => c.lapse === 'review').map((c) => lineKey(c.line)))}>
+                    <Icon name="netero" size={16} />{lapsed === 1 ? 'Repasarla en Netero' : `Repasar las ${lapsed} en Netero`}
+                  </button>
+                )}
                 {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`], ...(lapsed > 0 ? [['review', `Por repasar · ${lapsed}`]] : [])] as [Filter, string][]).map(([id, label]) => (
                   <button type="button" class={`atlas-chip ${flt === id ? 'on' : ''}`} aria-pressed={flt === id} onClick={() => setFilter(id)}
                     title={id === 'review' ? `Más de ${PROGRESS.reviewDays / 30} meses sin repasarlas${rated ? ': ordénalas por «Más probable» para empezar por las que más te juegan' : ''}` : undefined}>{label}</button>
@@ -434,7 +441,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
         </>
       )}
 
-      {open && <CardSheet card={open} onClose={() => setOpen(null)} />}
+      {open && <CardSheet card={open} onClose={() => setOpen(null)} onReview={() => { setOpen(null); onReview([lineKey(open.line)]); }} />}
     </div>
   );
 }
@@ -576,7 +583,7 @@ const MARK_TEXT: Record<string, string> = { a: 'Curaduría: los maestros juegan 
  * line's file: number, medal, weight, master games, final score, where it branches off, and its moves, the
  * player's own choices coloured by what the masters play.
  */
-function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
+function CardSheet({ card: c, onClose, onReview }: { card: Card; onClose(): void; onReview(): void }) {
   const [tilt, setTilt] = useState<{ x: number; y: number; on: boolean }>({ x: 0.5, y: 0.5, on: false });
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -657,7 +664,11 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
           {t
             ? <p class="acard-legend"><span class="amv t-a">Curaduría</span> no es la principal de los maestros · <span class="amv t-n">Novedad</span> ningún maestro la jugó · <span class="amv branch">subrayada</span> donde se separa</p>
             : <p class="hint-text">Depura el repertorio para completar la ficha: medalla, peso, partidas, evaluación y qué jugadas tuyas son de curaduría o novedad.</p>}
-          <div class="row-actions"><button ref={ref} type="button" class="btn ghost" onClick={onClose}>Cerrar</button></div>
+          <div class="row-actions">
+            <button type="button" class={`btn ${c.lapse === 'review' || c.state === 'stale' ? 'primary' : 'ghost'}`} onClick={onReview}
+              title="Esta línea sola en Netero. Si sale limpia a la primera, cuenta como repaso."><Icon name="netero" size={18} />Repasar en Netero</button>
+            <button ref={ref} type="button" class="btn ghost" onClick={onClose}>Cerrar</button>
+          </div>
         </div>
       </div>
     </div>
