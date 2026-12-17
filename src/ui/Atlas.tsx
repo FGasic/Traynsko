@@ -11,6 +11,7 @@ import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign'
 import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
+import { LevelChart, ProgresoPanel } from './Progreso';
 import { agoText, fmtDate, pct, scoreText, shareText } from './format';
 
 
@@ -73,6 +74,7 @@ function CampaignPanel({ view, onOpen }: { view: CampaignView; onOpen(): void })
         <div><b>{c ? c.level : '—'}</b><span>nivel del rival</span></div>
         <div><b>{c ? c.max : '—'}</b><span>nivel máximo</span></div>
       </div>
+      {c && <LevelChart campaign={c} />}
       {last.length > 0 && (
         <div class="camp-history" aria-label="Últimas partidas de Campaña">
           {last.map((h) => <span class={`camp-dot ${h.result}`} title={`${h.day} · ${h.rival} (${h.level}) · ${h.result === 'win' ? 'victoria' : h.result === 'draw' ? 'tablas' : 'derrota'}`}>{RESULT_MARK[h.result]}</span>)}
@@ -428,6 +430,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
               <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpenNetero}><Icon name="netero" size={16} />Ir a Modo Netero</button></div>
             </section>
           )}
+          {reps.length > 0 && <ProgresoPanel log={progress} campaign={campaign} reps={reps} />}
         </>
       )}
 

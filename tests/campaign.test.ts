@@ -117,6 +117,7 @@ const S = (o: Partial<Streak>): Streak => ({ cur: 0, best: 0, last: '', truces: 
   let b = res.body as any;
   check(res.status === 200 && b.outcome.before === 2100 && b.outcome.after === 2150 && b.campaign.level === 2150, 'campaign: first game from the chosen start');
   check(b.outcome.streakCounted && b.streak.cur === 1 && b.outcome.rivalNew && b.rivals[0].name === 'GM J.K. Duda', 'campaign: streak and the rival collected');
+  check(JSON.stringify(b.streak.days) === JSON.stringify([day]) && !b.streak.covered.length, 'campaign: the day is kept in the streak for the calendar (Progreso)');
   res = await call('POST', '/api/campaign', { finish: { day, result: 'win', moves: 41, resigned: false, rival: 'GM Otro', nota: 92 } }, t1, ut);
   check(res.status === 409 && (res.body as any).error === 'campaign_done', 'campaign: one a day per repertoire');
   // another repertoire the same day: its own Level, the streak (per account) does not count twice
@@ -124,6 +125,7 @@ const S = (o: Partial<Streak>): Streak => ({ cur: 0, best: 0, last: '', truces: 
   b = res.body as any;
   check(res.status === 200 && b.outcome.before === 2000 && b.outcome.after === 1950 && !b.outcome.counted && !b.outcome.streakCounted, 'campaign: another repertoire, its own Level; early resignation: no streak');
   check(b.streak.cur === 1 && b.rivals.length === 1, 'campaign: the streak stays per account; a loss collects no rival');
+  check(b.streak.days.length === 1, 'campaign: a game that does not count adds no day to the streak');
   res = await call('POST', '/api/campaign', { finish: { day: '2020-01-01', result: 'win', moves: 40, resigned: false, rival: 'GM', nota: 1 } }, t1, ut);
   check(res.status === 400, 'campaign: a date far from today is refused');
   res = await call('POST', '/api/campaign', { finish: { day, result: 'win' } }, t1, ut);
