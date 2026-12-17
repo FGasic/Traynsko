@@ -6,7 +6,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { CAMPAIGN, streakToday, type CampaignState, type CampaignView } from '../../shared/campaign';
 import { localDay, notaText, type NeteroDevice, type NeteroLog } from '../../shared/netero';
-import { PROGRESS, calendarDays, chartMissing, habitCounts, habitDays, levelTrend, trendPoints, trendScopes, type HabitKind, type TrendScope } from '../../shared/progress';
+import { PROGRESS, calendarDays, chartMissing, habitCounts, habitDays, levelTrend, timedPoints, trendPoints, trendScopes, type HabitKind, type TrendPoint, type TrendScope } from '../../shared/progress';
+import type { NeteroRecord, SessionEntry } from '../../shared/netero';
+import type { NeteroResult } from '../lib/api';
+import { fmtDuration, fmtSec } from '../lib/netero';
 import type { Repertoire } from '../../shared/types';
 import { fmtDay, plural } from './format';
 
@@ -26,6 +29,8 @@ interface ChartProps {
   refs?: { y: number; label: string }[];
   /** the first and last x labels */
   xLabels: [string, string];
+  /** how a y label is written (default: as is) */
+  fmtTick?: (v: number) => string;
   picked: number;
   onPick(i: number): void;
   label: string;
@@ -50,7 +55,7 @@ function useWidth() {
   return [ref, w] as const;
 }
 
-function LineChart({ series, yMin, yMax, ticks, vlines = [], marks = [], refs = [], xLabels, picked, onPick, label }: ChartProps) {
+function LineChart({ series, yMin, yMax, ticks, vlines = [], marks = [], refs = [], xLabels, picked, onPick, label, fmtTick = String }: ChartProps) {
   const [box, CW] = useWidth();
   const n = series[0]?.values.length ?? 0;
   if (n === 0) return null;
@@ -68,7 +73,7 @@ function LineChart({ series, yMin, yMax, ticks, vlines = [], marks = [], refs = 
       {ticks.map((t) => (
         <g>
           <line class="pg-grid" x1={PL} x2={CW - PR} y1={y(t)} y2={y(t)} />
-          <text class="pg-tick" x={PL - 6} y={y(t) + 4} text-anchor="end">{t}</text>
+          <text class="pg-tick" x={PL - 6} y={y(t) + 4} text-anchor="end">{fmtTick(t)}</text>
         </g>
       ))}
       {refs.map((r) => (
@@ -105,6 +110,8 @@ function TrendBlock({ log, reps }: { log: NeteroLog | null; reps: Repertoire[] }
   const [device, setDevice] = useState<'all' | NeteroDevice>('all');
   const [withP, setWithP] = useState(false);
   const [withR, setWithR] = useState(false);
+  // what the chart shows: the nota, or the real time per move (R stops moving below 2 s per move)
+  const [metric, setMetric] = useState<'nota' | 'time'>('nota');
   const [picked, setPicked] = useState<number | null>(null);
 
   const keyOf = (s: TrendScope) => `${s.kind}:${s.id}`;
@@ -114,13 +121,17 @@ function TrendBlock({ log, reps }: { log: NeteroLog | null; reps: Repertoire[] }
   const every = useMemo(() => (log && active ? trendPoints(log.sessions, active, 'all') : []), [log, active]);
   const devices = (['pc', 'movil'] as NeteroDevice[]).filter((d) => every.some((p) => p.device === d));
   const dev = devices.length > 1 ? device : 'all';
-  const pts = useMemo(() => (log && active ? trendPoints(log.sessions, active, dev) : []), [log, active, dev]);
+  const all = useMemo(() => (log && active ? trendPoints(log.sessions, active, dev) : []), [log, active, dev]);
+  const pts = metric === 'time' ? timedPoints(all) : all;
+  const secs = (ms: number) => fmtSec(ms).replace(' s', '');
 
   return (
     <div class="pg-block">
       <div class="pg-head">
         <span class="eyebrow">Tendencia de Netero</span>
-        {pts.length > 0 && <span class="atlas-small">{plural(pts.length, 'sesión', 'sesiones')} · mejor {notaText(Math.max(...pts.map((p) => p.nota)))} · última {notaText(pts[pts.length - 1].nota)}</span>}
+        {pts.length > 0 && (metric === 'nota'
+          ? <span class="atlas-small">{plural(pts.length, 'sesión', 'sesiones')} · mejor {notaText(Math.max(...pts.map((p) => p.nota)))} · última {notaText(pts[pts.length - 1].nota)}</span>
+          : <span class="atlas-small">{plural(pts.length, 'sesión', 'sesiones')} · mejor {secs(Math.min(...pts.map((p) => p.meanMs!)))} s/jug · última {secs(pts[pts.length - 1].meanMs!)} s/jug</span>)}
       </div>
       {!log && <div class="loading"><div class="spinner small" />Cargando…</div>}
       {log && !active && <p class="help">Aún no hay sesiones completas. Un Netero del repertorio entero (o de un capítulo) con todas las líneas activas dibuja aquí tu nota.</p>}
@@ -141,15 +152,23 @@ function TrendBlock({ log, reps }: { log: NeteroLog | null; reps: Repertoire[] }
                 ))}
               </span>
             )}
-            <span class="pg-group" role="group" aria-label="Series">
-              <button type="button" class="atlas-chip small on" aria-pressed="true" title="La nota siempre se dibuja">Nota</button>
-              <button type="button" class={`atlas-chip small ${withP ? 'on' : ''}`} aria-pressed={withP} onClick={() => setWithP(!withP)} title="Precisión: jugadas acertadas a la primera">P · precisión</button>
-              <button type="button" class={`atlas-chip small ${withR ? 'on' : ''}`} aria-pressed={withR} onClick={() => setWithR(!withR)} title="Ritmo: lo rápido que respondes">R · ritmo</button>
+            <span class="pg-group" role="group" aria-label="Qué se dibuja">
+              <button type="button" class={`atlas-chip small ${metric === 'nota' ? 'on' : ''}`} aria-pressed={metric === 'nota'} onClick={() => { setMetric('nota'); setPicked(null); }}>Nota</button>
+              <button type="button" class={`atlas-chip small ${metric === 'time' ? 'on' : ''}`} aria-pressed={metric === 'time'} onClick={() => { setMetric('time'); setPicked(null); }}
+                title="Tiempo medio por jugada: sigue bajando aunque el ritmo ya esté al 100 %">Tiempo · s/jug</button>
             </span>
+            {metric === 'nota' && (
+              <span class="pg-group" role="group" aria-label="Series">
+                <button type="button" class={`atlas-chip small ${withP ? 'on' : ''}`} aria-pressed={withP} onClick={() => setWithP(!withP)} title="Precisión: jugadas acertadas a la primera">+ P · precisión</button>
+                <button type="button" class={`atlas-chip small ${withR ? 'on' : ''}`} aria-pressed={withR} onClick={() => setWithR(!withR)} title="Ritmo: lo rápido que respondes (llega al 100 % por debajo de 2 s por jugada)">+ R · ritmo</button>
+              </span>
+            )}
           </div>
           {chartMissing(pts.length) > 0
-            ? <p class="help">{nameOf(active)}: {plural(pts.length, 'sesión', 'sesiones')}. Faltan {plural(chartMissing(pts.length), 'sesión completa', 'sesiones completas')} para dibujar la curva.</p>
-            : <TrendChart pts={pts} withP={withP} withR={withR} picked={picked} onPick={setPicked} name={nameOf(active)} />}
+            ? <p class="help">{nameOf(active)}: {plural(pts.length, 'sesión', 'sesiones')}{metric === 'time' ? ' con tiempo por jugada' : ''}. Faltan {plural(chartMissing(pts.length), 'sesión completa', 'sesiones completas')} para dibujar la curva.</p>
+            : metric === 'nota'
+              ? <TrendChart pts={pts} withP={withP} withR={withR} picked={picked} onPick={setPicked} name={nameOf(active)} />
+              : <TimeChart pts={pts} picked={picked} onPick={setPicked} name={nameOf(active)} />}
         </>
       )}
     </div>
@@ -182,6 +201,122 @@ function TrendChart({ pts, withP, withR, picked, onPick, name }: { pts: ReturnTy
         <span>Solo cuentan sesiones completas con todas las líneas activas.</span>
       </p>
     </>
+  );
+}
+
+/** The real time per move, session after session: lower is better. */
+function TimeChart({ pts, picked, onPick, name }: { pts: TrendPoint[]; picked: number | null; onPick(i: number): void; name: string }) {
+  const at = Math.min(picked ?? pts.length - 1, pts.length - 1);
+  const p = pts[at];
+  const vals = pts.map((q) => q.meanMs! / 1000);
+  // whole seconds on top, so the middle mark is a round number too (0,5 s steps)
+  const hi = Math.max(1, Math.ceil(Math.max(...vals) * 1.15));
+  const s1 = (x: number) => x.toFixed(1).replace('.', ',');
+  const marks = pts.flatMap((q, i) => (q.fastest ? [{ s: 0, i, cls: 'rec' }] : []));
+  const vlines = pts.flatMap((q, i) => (q.change ? [i] : []));
+  return (
+    <>
+      <LineChart
+        series={[{ id: 'time', cls: 'time', values: vals }]} yMin={0} yMax={hi} ticks={[0, hi / 2, hi]} fmtTick={s1} vlines={vlines} marks={marks}
+        refs={[{ y: 2, label: 'R al 100 %' }].filter((r) => r.y < hi)}
+        xLabels={[fmtDay(pts[0].day), fmtDay(pts[pts.length - 1].day)]} picked={at} onPick={onPick}
+        label={`${name}: segundos por jugada en ${pts.length} sesiones, de ${s1(vals[0])} a ${s1(vals[vals.length - 1])}`}
+      />
+      <p class="pg-readout" aria-live="polite">
+        <b>{fmtDay(p.day)}</b> · {DEVICE_NAME[p.device]} · <b>{s1(p.meanMs! / 1000)} s</b> por jugada · nota {notaText(p.nota)}
+        {p.fastest && <span class="pg-tag rec"> · tu mejor tiempo</span>}
+        {p.change && <span class="pg-tag"> · el contenido cambió</span>}
+      </p>
+      <p class="pg-key">
+        <span><i class="pg-sw ring" />mejor tiempo de esa versión</span>
+        <span>Por debajo de la línea de 2 s el ritmo ya cuenta al 100 %: la nota no lo refleja, esta curva sí.</span>
+      </p>
+    </>
+  );
+}
+
+/* ---------------- the end of a session: this attempt against the previous one and the record ---------------- */
+
+type Better = 'up' | 'down';
+/**
+ * A difference as the table writes it, and whether it is an improvement. Both values are rounded to `unit` first,
+ * as the table shows them, so «1,3» against «1,2» never reads as «=».
+ */
+function delta(now: number, then: number | null | undefined, better: Better, fmt: (abs: number) => string, unit: number): { text: string; cls: string } | null {
+  if (then === null || then === undefined || !isFinite(then)) return null;
+  const r = (v: number) => Math.round(v / unit) * unit;
+  const d = r(now) - r(then);
+  if (Math.abs(d) < unit / 2) return { text: '=', cls: 'same' };
+  const good = better === 'up' ? d > 0 : d < 0;
+  return { text: `${d > 0 ? '+' : '−'}${fmt(Math.abs(d))}`, cls: good ? 'good' : 'bad' };
+}
+
+/** A few points, drawn small: the latest sessions of this scope on this device, this one last. */
+function Sparkline({ values, line, label }: { values: number[]; line: number | null; label: string }) {
+  const H = 46, P = 5;
+  const W = 280;
+  const lo = Math.min(...values, line ?? Infinity), hi = Math.max(...values, line ?? -Infinity);
+  const y = (v: number) => (hi === lo ? H / 2 : P + (1 - (v - lo) / (hi - lo)) * (H - 2 * P));
+  const x = (i: number) => (values.length === 1 ? W / 2 : P + (i * (W - 2 * P)) / (values.length - 1));
+  return (
+    <svg class="pg-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label}>
+      {line !== null && <line class="pg-ref" x1={0} x2={W} y1={y(line)} y2={y(line)} vector-effect="non-scaling-stroke" />}
+      <polyline class="pg-line nota" points={values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ')} vector-effect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/**
+ * This session against the previous one (same scope, content and device) and against the record it had to beat:
+ * the nota, the time per move and the total time. Then the latest sessions, small.
+ */
+export function SessionCompare({ nota, meanMs, totalMs, device, result }: { nota: number; meanMs: number; totalMs: number; device: NeteroDevice; result: NeteroResult }) {
+  const trend: SessionEntry[] = result.trend ?? [];
+  const prevS = trend.length >= 2 ? trend[trend.length - 2] : null;
+  // the record this session had to beat: the one it replaced, or the one still standing
+  const best: NeteroRecord | null = result.isRecord ? result.prev : result.record;
+  if (!prevS && !best) return null;
+  const bestMean = best && best.nodes > 0 ? best.thinkMs / best.nodes : null;
+  const secs = (ms: number) => fmtSec(ms).replace(' s', '');
+  const rows: { name: string; now: string; prev: string; best: string; dp: ReturnType<typeof delta>; db: ReturnType<typeof delta> }[] = [
+    {
+      name: 'Nota', now: notaText(nota), prev: prevS ? notaText(prevS.nota) : '—', best: best ? notaText(best.nota) : '—',
+      dp: prevS ? delta(nota, prevS.nota, 'up', (a) => notaText(a), 1) : null, db: best ? delta(nota, best.nota, 'up', (a) => notaText(a), 1) : null,
+    },
+    {
+      name: 's/jug', now: secs(meanMs), prev: prevS?.meanMs !== undefined && prevS ? secs(prevS.meanMs) : '—', best: bestMean !== null ? secs(bestMean) : '—',
+      dp: prevS ? delta(meanMs, prevS.meanMs, 'down', (a) => secs(a), 100) : null, db: delta(meanMs, bestMean, 'down', (a) => secs(a), 100),
+    },
+    {
+      name: 'Tiempo', now: fmtDuration(totalMs), prev: prevS ? fmtDuration(prevS.totalMs) : '—', best: best ? fmtDuration(best.totalMs) : '—',
+      dp: prevS ? delta(totalMs, prevS.totalMs, 'down', fmtDuration, 1000) : null, db: best ? delta(totalMs, best.totalMs, 'down', fmtDuration, 1000) : null,
+    },
+  ];
+  const cell = (v: string, d: ReturnType<typeof delta>) => <td>{v}{d && <small class={`pg-delta ${d.cls}`}>{d.text}</small>}</td>;
+  const notas = trend.map((s) => s.nota);
+  const recNow = result.record?.nota ?? null;
+  return (
+    <div class="pg-compare">
+      <table class="pg-table">
+        <thead>
+          <tr>
+            <th scope="col" />
+            <th scope="col">Hoy</th>
+            <th scope="col" title={`Tu sesión anterior de este alcance en ${DEVICE_NAME[device]}`}>Anterior</th>
+            <th scope="col" title={best ? `El récord que había que batir (${DEVICE_NAME[best.device]}, ${fmtDay(best.date.slice(0, 10))})` : undefined}>{result.isRecord ? 'Récord anterior' : 'Récord'}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => <tr><th scope="row">{r.name}</th><td class="now">{r.now}</td>{cell(r.prev, r.dp)}{cell(r.best, r.db)}</tr>)}
+        </tbody>
+      </table>
+      {notas.length >= 2 && (
+        <div class="pg-sparkbox">
+          <Sparkline values={notas} line={recNow} label={`Nota de tus últimas ${notas.length} sesiones: ${notas.map(notaText).join(', ')}`} />
+          <span class="atlas-small">Tus últimas {notas.length} sesiones en {DEVICE_NAME[device]}, la de hoy a la derecha{recNow !== null ? ' · la línea discontinua es tu récord' : ''}</span>
+        </div>
+      )}
+    </div>
   );
 }
 

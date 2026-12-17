@@ -1,7 +1,7 @@
 // Progreso: the clock of a line, its states and the Dominio (fase 2); the trend, the Level and the calendar (fase 3).
 import { lastClean, type Attempt, type SessionEntry } from '../shared/netero';
 import { CAMPAIGN, addDays, bumpCampaignStreak, truceDays, type CampaignEntry, type CampaignState, type Streak } from '../shared/campaign';
-import { PROGRESS, calendarDays, chartMissing, clockDay, dayOf, daysSince, dominio, habitCounts, habitDays, levelTrend, lineState, trendPoints, trendScopes, type Rated } from '../shared/progress';
+import { PROGRESS, calendarDays, chartMissing, clockDay, comparable, dayOf, daysSince, dominio, dueKeys, habitCounts, habitDays, levelTrend, lineClock, lineState, timedPoints, trendPoints, trendScopes, type Rated } from '../shared/progress';
 
 let ok = 0, bad = 0;
 const check = (cond: boolean, msg: string) => { if (cond) ok++; else { bad++; console.log('FAIL', msg); } };
@@ -165,6 +165,49 @@ hd = habitDays({ streak: stk, history: hist, sessions: prac, today: '2026-12-17'
 const hc = habitCounts(hd, week, '2026-12-17');
 check(hc.streak === 1 && hc.truce === 2 && hc.practice === 0, 'counts for the week of the 14th: the 16th adds, the 14th and 15th were saved by truces');
 check(habitCounts(hd, week, '2026-12-14').streak === 0 && habitCounts(hd, week, '2026-12-14').truce === 1, 'days after today are not counted');
+
+/* ============================ repasar, frías y comparar intentos ============================ */
+
+/* ---------- a won line's clock, and the lines due ---------- */
+check(lineClock(null, [{ d: '2026-12-10', ok: 1 }]) === null, 'no emblem for the line as it is: no clock, whatever its attempts');
+check(lineClock('2026-11-01T10:00:00Z', undefined) === '2026-11-01', 'only the emblem: its day');
+check(lineClock('2026-11-01T10:00:00Z', [{ d: '2026-12-01', ok: 1 }, { d: '2026-12-09', ok: 0, p: 3 }]) === '2026-12-01', 'the latest clean attempt, a failure does not count');
+const dk = dueKeys([
+  { key: 'dom', clock: plus(-5) }, { key: 'cold1', clock: plus(-40) }, { key: 'rev', clock: plus(-200) }, { key: 'none', clock: null },
+  { key: 'cold2', clock: plus(-60) }, { key: 'rev2', clock: plus(-120) }, { key: 'cold1', clock: plus(-40) },
+], TODAY);
+check(dk.join() === 'rev,rev2,cold2,cold1', 'due: to review and cold, the longest without a clean attempt first; dominated and never won stay out; once each');
+check(dueKeys([{ key: 'a', clock: plus(-PROGRESS.coldDays) }, { key: 'b', clock: plus(-PROGRESS.coldDays - 1) }], TODAY).join() === 'b', 'due: from the first cold day');
+check(dueKeys([{ key: 'x', clock: plus(-50) }, { key: 'y', clock: plus(-50) }], TODAY).join() === 'x,y', 'due: the same day keeps the order given');
+
+/* ---------- the time per move in the trend ---------- */
+const T = (day: string, nota: number, meanMs: number | undefined, over: Partial<SessionEntry> = {}) => S(day, nota, { ...(meanMs === undefined ? {} : { meanMs }), ...over });
+const tlog = [T('2026-12-01', 60, undefined), T('2026-12-02', 70, 1800), T('2026-12-03', 72, 1500), T('2026-12-04', 71, 1600), T('2026-12-05', 80, 1200, { fp: 'B' }), T('2026-12-06', 80, 1400, { fp: 'B' })];
+let tq = trendPoints(tlog, W);
+check(tq[0].meanMs === null && tq[1].meanMs === 1800, 'an older session has no time per move');
+check(tq.map((p) => p.fastest).join() === 'false,true,true,false,true,false', 'fastest: strictly quicker than any earlier of the same content (a new content starts again)');
+const tt = timedPoints(tq);
+check(tt.length === 5 && tt[0].meanMs === 1800, 'the time chart leaves out sessions without a time');
+check(tt.map((p) => p.change).join() === 'false,false,false,true,false', 'content changes are marked again among the timed points');
+check(timedPoints([]).length === 0, 'no points: none');
+// the R that saturates: two sessions under 2 s per move have the same R, not the same time
+check(tq[2].ritmo !== undefined && tt[1].meanMs! < tt[0].meanMs!, 'the time keeps going down where R no longer shows it');
+check(trendPoints([T('2026-12-01', 60, NaN)], W)[0].meanMs === null && trendPoints([T('2026-12-01', 60, -5)], W)[0].meanMs === null, 'a broken time is no time');
+
+/* ---------- the sessions to compare one with ---------- */
+const clog = [
+  T('2026-12-01', 50, 2000), T('2026-12-02', 55, 1900, { device: 'movil' }), T('2026-12-03', 60, 1800), T('2026-12-04', 99, 900, { scope: R1 }),
+  T('2026-12-05', 65, 1700, { fp: 'B' }), T('2026-12-06', 70, 1600), { ...T('2026-12-07', 99, 500), scope: undefined, fp: undefined },
+];
+const me = clog[5];
+const cmp = comparable(clog, me);
+check(cmp.map((s) => s.nota).join() === '50,60,70', 'compare: same scope, same content, same device; the session itself last');
+check(comparable(clog, clog[1]).map((s) => s.nota).join() === '55', 'compare: the phone with the phone');
+check(comparable(clog, clog[4]).map((s) => s.nota).join() === '65', 'compare: another content is another series');
+check(comparable(clog, clog[6]).length === 0, 'compare: practice has nothing to compare with');
+check(comparable(clog, me, 2).map((s) => s.nota).join() === '60,70', 'compare: the latest ones only');
+const many2 = Array.from({ length: 15 }, (_, i) => T(plus(i - 20), 40 + i, 1500));
+check(comparable(many2, many2[14]).length === PROGRESS.compareMax && comparable(many2, many2[14]).at(-1)!.nota === 54, 'compare: at most ten, the newest last');
 
 console.log(`progress: ${ok} ok, ${bad} failed`);
 process.exit(bad ? 1 : 0);

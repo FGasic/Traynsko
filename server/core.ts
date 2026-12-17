@@ -16,6 +16,7 @@ import {
 import {
   addRival, applyCampaign, bumpCampaignStreak, cleanFinish, normStreak, type CampaignOutcome, type CampaignState, type CampaignView, type RivalCard, type Streak,
 } from '../shared/campaign';
+import { comparable } from '../shared/progress';
 
 export interface Req {
   method: string;
@@ -1216,11 +1217,14 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         ...(scope ? { scope: { kind: scope.kind, id: scope.id }, fp: s!.fp! } : {}),
         device: s!.device, nota: round(score.nota), precision: round(score.precision), ritmo: round(score.ritmo),
         fails: s!.fails, lines: s!.lines, totalMs: s!.totalMs,
+        ...(s!.nodes > 0 ? { meanMs: Math.round(s!.thinkMs / s!.nodes) } : {}),
       };
       log.sessions = addSession(log.sessions, entry);
       await kv.set(K.neteroLog(world.id, user.id), log);
+      // what the end of the session compares it with: the latest sessions of the same scope, content and device
+      const trend = scope ? comparable(log.sessions, entry) : [];
       const state: NeteroState = { ...doc, tops: await tops() };
-      return { status: 200, body: { netero: state, result: { nota: score.nota, recordable: !!scope, isRecord, prev, record } } };
+      return { status: 200, body: { netero: state, result: { nota: score.nota, recordable: !!scope, isRecord, prev, record, trend } } };
     }
 
     /* ---------- Progreso: the attempts of each line and the Netero sessions (account only) ---------- */
