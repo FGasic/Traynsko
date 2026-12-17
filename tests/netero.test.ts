@@ -2,8 +2,8 @@
 import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 import {
-  NETERO, applyRecord, cleanSummary, neteroScore, nextBest, nextQueue, recordFor, scopeFingerprint, topOf, updateTop,
-  type NeteroRecord, type NeteroSummary,
+  NETERO, addAttempts, addSession, applyRecord, cleanSummary, lastClean, neteroScore, nextBest, nextQueue, recordFor, scopeFingerprint, sessionAttempts, topOf, updateTop,
+  type Attempt, type NeteroLog, type NeteroRecord, type NeteroSummary, type SessionEntry,
 } from '../shared/netero';
 import { lineKey } from '../shared/picks';
 import { ANIM_MS, WRONG_MS, NeteroRun, drawPause, lineNodes, planCampaign, planDaily, planErrors, planFromKeys, planFull, userPlies, type Plan } from '../src/lib/netero';
@@ -213,6 +213,78 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(back.status === 'done' && back.live.nodes === 12 && back.live.nota === 100, 'resumed session finishes normally');
   check(NeteroRun.restore(snap, [rep('benko1', 'Benko Principal', 'b', benko.slice(1))]) === null, 'a session whose lines are gone cannot be resumed');
 
+  /* ---------- Progreso: where a line first went wrong ---------- */
+  {
+    // a full session with one wrong move on the third asked move: the summary says where
+    const c = { t: 0 };
+    const fr = new NeteroRun(planFull(reps, new Set(), WORLD, seeded(5)), 'w1', () => c.t);
+    let seen = -1;
+    play(fr, c, () => 1000, (i, pass) => { if (i === 2 && pass === 1) { seen = fr.ply; return 100; } return null; });
+    const fs = fr.summary('pc', '2026-12-17');
+    check(fs.failed.length === 1 && fs.failedAt.length === 1 && fs.failedAt[0].k === fs.failed[0] && fs.failedAt[0].p === seen && seen > 0, 'the summary says the ply of the first wrong move of each failed line');
+    check(!fs.clean.includes(fs.failed[0]), 'a line failed on its first pass is not clean');
+    const cs = cleanSummary(fs)!;
+    check(cs.failedAt.length === 1 && cs.failedAt[0].p === seen, 'the server accepts where it failed');
+
+    // a second wrong move on the same line keeps the first place
+    const c2 = { t: 0 };
+    const r2 = new NeteroRun(planFull(reps, new Set(), WORLD, seeded(5)), 'w1', () => c2.t);
+    let first = -1;
+    play(r2, c2, () => 1000, (i, pass) => { if (pass === 1 && (i === 1 || i === 2)) { if (first < 0) first = r2.ply; return 100; } return null; });
+    const k2 = r2.summary('pc', '2026-12-17').failedAt;
+    check(k2.length === 1 && k2[0].p === first, 'only the first wrong move of a line is kept');
+
+    // a session saved on the device keeps it; one saved before Progreso resumes without it
+    const c3 = { t: 0 };
+    const mid = new NeteroRun(planFull(reps, new Set(), WORLD, seeded(5)), 'w1', () => c3.t);
+    mid.begin();
+    let wrongAt = -1;
+    for (let k = 0; k < 40 && wrongAt < 0; k++) {
+      if (mid.autoDue) { c3.t += 250; mid.autoMove(); continue; }
+      if (!mid.userTurn) break;
+      const exp = mid.expected!;
+      wrongAt = mid.ply;
+      const w = new Chess(mid.chess.fen()).moves({ verbose: true }).find((m) => m.from + m.to !== exp)!;
+      mid.userMove(w.from + w.to + (w.promotion ?? ''));
+    }
+    const snapP = JSON.parse(JSON.stringify(mid.snapshot()));
+    const backP = NeteroRun.restore(snapP, reps, () => c3.t)!;
+    check(!!backP && backP.failPly.size === 1 && [...backP.failPly.values()][0] === wrongAt, 'restored with where the line went wrong');
+    delete snapP.failPly;
+    const oldP = NeteroRun.restore(snapP, reps, () => c3.t);
+    check(!!oldP && oldP.failPly.size === 0 && oldP.failedLines.size === 1, 'a session saved before Progreso resumes without it');
+  }
+
+  /* ---------- Progreso: attempts per line and history of sessions ---------- */
+  {
+    const day = (n: number) => `2026-12-${String(n).padStart(2, '0')}`;
+    let log = addAttempts({}, [{ k: 'aaaaaa', a: { d: day(1), ok: 1 } }]);
+    check(log.aaaaaa.length === 1 && log.aaaaaa[0].ok === 1, 'an attempt is added');
+    for (let d = 2; d <= 14; d++) log = addAttempts(log, [{ k: 'aaaaaa', a: { d: day(d), ok: d % 2 === 0 ? 0 : 1, ...(d % 2 === 0 ? { p: d } : {}) } }]);
+    check(log.aaaaaa.length === NETERO.attemptsMax && log.aaaaaa[0].d === day(5) && log.aaaaaa[NETERO.attemptsMax - 1].d === day(14), 'the last attempts are kept, oldest first');
+    const before = JSON.stringify(log);
+    addAttempts(log, [{ k: 'bbbbbb', a: { d: day(15), ok: 1 } }]);
+    check(JSON.stringify(log) === before, 'adding attempts does not change the log it received');
+    // lines over the cap: the ones touched longest ago leave
+    let big: Record<string, Attempt[]> = {};
+    for (let i = 0; i < NETERO.attemptLinesMax; i++) big['k' + String(i).padStart(5, '0')] = [{ d: i === 0 ? '2026-01-01' : '2026-06-01', ok: 1 }];
+    big = addAttempts(big, [{ k: 'new000', a: { d: '2026-12-01', ok: 0 } }]);
+    check(Object.keys(big).length === NETERO.attemptLinesMax && !('k00000' in big) && 'new000' in big && 'k00001' in big, 'over the cap, the line touched longest ago leaves');
+
+    check(lastClean(undefined) === null && lastClean([]) === null && lastClean([{ d: day(1), ok: 0, p: 3 }]) === null, 'no clean attempt: no date');
+    check(lastClean(log.aaaaaa) === day(13), 'the day of the latest clean attempt');
+    check(lastClean([{ d: day(1), ok: 1 }, { d: day(2), ok: 0, p: 1 }]) === day(1), 'a later failure does not erase the last clean day');
+
+    const sess = sessionAttempts({ day: day(3), clean: ['cccccc', 'dddddd'], failed: ['eeeeee', 'dddddd', 'ffffff'], failedAt: [{ k: 'eeeeee', p: 7 }] });
+    check(sess.length === 4 && sess.filter((x) => x.a.ok === 1).map((x) => x.k).join() === 'cccccc,dddddd', 'a session gives one attempt per line: the clean ones');
+    check(sess.find((x) => x.k === 'eeeeee')!.a.p === 7 && sess.find((x) => x.k === 'ffffff')!.a.p === undefined && sess.find((x) => x.k === 'ffffff')!.a.ok === 0, 'a failed line says where it failed, when known');
+    check(sess.filter((x) => x.k === 'dddddd').length === 1, 'a line is never both clean and failed in one session');
+
+    let sessions: SessionEntry[] = [];
+    for (let i = 0; i < NETERO.sessionsMax + 5; i++) sessions = addSession(sessions, { day: day(1), at: String(i), mode: 'full', device: 'pc', nota: i, precision: 1, ritmo: 1, fails: 0, lines: 1, totalMs: 1 });
+    check(sessions.length === NETERO.sessionsMax && sessions[0].nota === 5 && sessions[sessions.length - 1].nota === NETERO.sessionsMax + 4, 'the history keeps the latest sessions');
+  }
+
   /* ---------- v1.1: autopilot, pause and repetition near the fail ---------- */
   check(drawPause(() => 0) === 5 && drawPause(() => 0.9999) === 9, 'k is drawn between 5 and 9');
   // Benko Principal: trunks of 3–4 of the player's moves, under the threshold: every line is asked from the first move
@@ -317,6 +389,12 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(cleanSummary({ ...good, mode: 'full', scope: null }) === null, 'full without scope: refused');
   check(cleanSummary({ ...good, mode: 'daily', eligible: true })!.eligible === false, 'only a full Netero can be eligible');
   check(cleanSummary({ ...good, failed: ['<script>'] }) === null, 'bad line keys: refused');
+  // where a line failed (Progreso): optional, and only well-formed entries of failed lines are kept
+  const withFail = { ...good, failed: ['aaaaaa', 'bbbbbb'] };
+  const fa = cleanSummary({ ...withFail, failedAt: [{ k: 'aaaaaa', p: 5 }, { k: 'zzzzzz', p: 2 }, { k: 'bbbbbb', p: -1 }, { k: 'bbbbbb', p: 'x' }, null, { k: 'bbbbbb', p: 1001 }] })!;
+  check(fa.failedAt.length === 1 && fa.failedAt[0].k === 'aaaaaa' && fa.failedAt[0].p === 5, 'failedAt: bad entries and lines that did not fail are left out');
+  check(cleanSummary(withFail)!.failedAt.length === 0, 'failedAt: an older app sends none');
+  check(cleanSummary({ ...withFail, failedAt: 'x' })!.failedAt.length === 0, 'failedAt: not a list is ignored, the session is still accepted');
 
   /* ---------- server ---------- */
   const kv = memoryKV();
@@ -395,6 +473,29 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(r.status === 400, 'netero: invalid session refused');
   r = await call('GET', '/api/netero', {}, wt, ut);
   check((r.body as any).netero.records.length === 2, 'netero: state read back');
+  // Progreso: each session left its attempts per line and one entry in the history
+  r = await call('GET', '/api/progress', {}, guest);
+  check(r.status === 401, 'progress: needs an account');
+  r = await call('GET', '/api/progress', {}, wt, ut);
+  const prog = (r.body as any).progress as NeteroLog;
+  check(r.status === 200 && prog.v === 1 && prog.sessions.length === 9, 'progress: one entry per saved session (refused ones leave none)');
+  r = await call('GET', '/api/netero', {}, wt, ut);
+  const nstate = (r.body as any).netero;
+  check(!('sessions' in nstate) && !('lines' in nstate), 'progress: Netero\'s own answer stays small (its own key)');
+  check(prog.sessions[0].mode === 'full' && prog.sessions[0].scope?.kind === 'world' && prog.sessions[0].fp === p1.fp && prog.sessions[0].device === 'pc' && prog.sessions[0].day === today, 'progress: a full session keeps its scope, fingerprint, device and day');
+  check(Math.round(prog.sessions[0].nota) === 80 && prog.sessions[0].precision === 1 && near(prog.sessions[0].ritmo, 0.8, 1e-3), 'progress: nota, precision and rhythm');
+  check(!prog.sessions[3].scope && !prog.sessions[3].fp, 'progress: a forged fingerprint leaves no scope');
+  check(!prog.sessions[4].scope, 'progress: practice with a line off leaves no scope');
+  check(prog.sessions[5].scope?.kind === 'rep' && prog.sessions[5].scope.id === sreps[0].id, 'progress: a chapter session keeps its chapter');
+  check(prog.sessions[6].mode === 'campaign' && prog.sessions[8].mode === 'daily' && !prog.sessions[6].scope, 'progress: campaign and old daily sessions are kept, with no scope');
+  check(prog.sessions.every((e, i) => i === 0 || e.at >= prog.sessions[i - 1].at), 'progress: sessions are in order');
+  const attemptsOf = (k: string) => prog.lines[k] ?? [];
+  const failedKey = st1.queue[0];
+  check(attemptsOf(failedKey).some((x) => x.ok === 0 && Number.isInteger(x.p)), 'progress: a failed line remembers where it failed');
+  check(attemptsOf(failedKey)[0].ok === 1 && attemptsOf(failedKey)[1].ok === 1, 'progress: the clean sessions before it are there too');
+  check(lastClean(attemptsOf(queued)) === today && attemptsOf(queued).some((x) => x.ok === 0), 'progress: the line failed in the Campaign is clean again today');
+  check(Object.values(prog.lines).every((a) => a.length >= 1 && a.length <= NETERO.attemptsMax), 'progress: at most the last attempts of each line');
+  check(Object.keys(prog.lines).length === 3, 'progress: only the lines that were played');
   // Top 3: only this account so far (shown from two people on)
   const wfp = p1.fp!;
   let top = (r.body as any).netero.tops['world:' + wfp];
@@ -404,6 +505,18 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   await call('PATCH', '/api/admin/accounts/bea', { status: 'approved' }, admin);   // new accounts wait for the master
   const wb = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ub)).body as any).entries[0].token;
   await call('POST', '/api/netero', { session: session(p1, 1500) }, wb, ub);
+  // Progreso: a game that played the line clean is an attempt; the medal Netero gives is not (its session already brought it)
+  const medalBody = { repId: sreps[0].id, lineId: sreps[0].lines[0].id, startPly: 0, errors: 0, hints: 0 };
+  const lk0 = lineKey(sreps[0].lines[0]);
+  const attemptsBea = async () => (((await call('GET', '/api/progress', {}, wb, ub)).body as any).progress as NeteroLog).lines[lk0] ?? [];
+  check((await attemptsBea()).length === 1, 'progress: a Netero session leaves one attempt per line');
+  r = await call('POST', '/api/medals', { ...medalBody, via: 'netero' }, wb, ub);
+  check(r.status === 200 && (await attemptsBea()).length === 1, 'progress: the medal given by Netero is not a second attempt');
+  r = await call('POST', '/api/medals', { ...medalBody, via: 'game' }, wb, ub);
+  const ga = await attemptsBea();
+  check(r.status === 200 && ga.length === 2 && ga[1].ok === 1 && ga[1].d === today && ga[1].p === undefined, 'progress: a game that played the line clean is a clean attempt');
+  r = await call('POST', '/api/medals', { ...medalBody, startPly: 4, via: 'game' }, wb, ub);
+  check(r.status === 400 && (await attemptsBea()).length === 2, 'progress: a game that did not start from the first move leaves nothing');
   r = await call('GET', '/api/netero', {}, wt, ut);
   top = (r.body as any).netero.tops['world:' + wfp];
   check(top.n === 2 && top.top[0].name === 'Bea' && top.top[1].name === 'Netero', 'top: two people, best first');
@@ -423,6 +536,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   // deleting the account deletes its Netero data
   r = await call('DELETE', '/api/me', {}, undefined, ut);
   check(r.status === 200 && (await kv.get(`tr:nt:${wid}:netero`)) === null, 'netero: removed with the account');
+  check((await kv.get(`tr:ntl:${wid}:netero`)) === null, 'progress: removed with the account');
   r = await call('GET', '/api/netero', {}, wb, ub);
   top = (r.body as any).netero.tops['world:' + wfp];
   check(top.n === 1 && top.top[0].name === 'Bea', 'top: a deleted account leaves the Top 3');
@@ -432,8 +546,10 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   const wt2 = ((await call('POST', '/api/enter', { password: 'benko-2026' }, undefined, ut2)).body as any).entries[0].token;
   await call('POST', '/api/netero', { session: session(p1, 1000) }, wt2, ut2);
   check(!!(await kv.get(`tr:nt:${wid}:otra`)), 'netero: saved for another account');
+  check(!!(await kv.get(`tr:ntl:${wid}:otra`)), 'progress: saved for another account');
   await call('DELETE', `/api/admin/worlds/${wid}`, {}, admin);
   check((await kv.get(`tr:nt:${wid}:otra`)) === null && Object.keys(await kv.hgetall(`tr:ntop:${wid}`)).length === 0, 'netero: removed with the repertoire (and its Top 3)');
+  check((await kv.get(`tr:ntl:${wid}:otra`)) === null, 'progress: removed with the repertoire');
 
   console.log(`netero: ${ok} ok, ${bad} failed`);
   process.exit(bad ? 1 : 0);

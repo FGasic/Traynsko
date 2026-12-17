@@ -195,6 +195,8 @@ export interface Snapshot {
   memo?: [string, number][];
   /** an «orden indistinto» in the current pass: from ply `at`, the plies in the player's order */
   swap?: { at: number; d: number; slice: string[] } | null;
+  /** Progreso: where each failed line first went wrong (sessions saved before it have none) */
+  failPly?: [string, number][];
 }
 
 const fen4 = (fen: string) => fen.split(' ').slice(0, 4).join(' ');
@@ -235,6 +237,8 @@ export class NeteroRun {
   nodes = new Map<string, { ok: boolean; ms: number }>();
   failLog = new Map<string, FailEntry>();
   failedLines = new Set<string>();
+  /** where each failed line first went wrong: the ply of its first wrong move (Progreso) */
+  failPly = new Map<string, number>();
   results: LineResult[] = [];
   lastEnd: LineEnd | null = null;
   startedAt = new Date().toISOString();
@@ -420,6 +424,7 @@ export class NeteroRun {
       this.passFails++;
       this.attempts++;
       this.failedLines.add(this.item.key);
+      if (!this.failPly.has(this.item.key)) this.failPly.set(this.item.key, this.ply);
       // failed (in any pass): asked at its next appearance
       this.memo.set(node, 0);
       this.missed.add(node);
@@ -502,6 +507,7 @@ export class NeteroRun {
       lineMs: this.results.filter((r) => r.avgMs !== null && r.full !== false).map((r) => ({ k: r.key, ms: Math.round(r.avgMs!) })),
       failed: [...this.failedLines],
       clean: this.results.filter((r) => r.firstClean).map((r) => r.key),
+      failedAt: [...this.failPly].map(([k, p]) => ({ k, p })),
     };
   }
 
@@ -523,6 +529,7 @@ export class NeteroRun {
       autoUntil: this.autoUntil, lineStartIdx: this.lineStartIdx, repeatIdx: this.repeatIdx, firstFailIdx: this.firstFailIdx,
       passK: this.passK, memo: [...this.memo.entries()],
       swap: this.swap ? { at: this.swap.at, d: this.swap.d, slice: this.swap.slice } : null,
+      failPly: [...this.failPly],
     };
   }
 
@@ -572,6 +579,7 @@ export class NeteroRun {
     run.fails = s.fails;
     run.failLog = new Map(s.failLog.map((f) => [f.node, f]));
     run.failedLines = new Set(s.failedLines);
+    run.failPly = new Map(Array.isArray(s.failPly) ? s.failPly.filter((e) => Array.isArray(e) && typeof e[0] === 'string' && Number.isInteger(e[1]) && e[1] >= 0) : []);
     run.results = s.results;
     run.lastEnd = s.lastEnd;
     run.activeMs = s.activeMs;

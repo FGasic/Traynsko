@@ -25,6 +25,12 @@ export const NETERO = {
   pauseMax: 9,
   /** A mandatory repetition starts this many of the player's moves before the first failed one. */
   repeatContext: 2,
+  /** Progreso: attempts remembered per line (the most recent ones). */
+  attemptsMax: 10,
+  /** Progreso: lines that keep attempts per person and repertoire (the ones touched longest ago leave first). */
+  attemptLinesMax: 1500,
+  /** Progreso: sessions kept in the history per person and repertoire (the oldest leave first). */
+  sessionsMax: 400,
 };
 
 /** `daily` is the retired daily Netero (older apps may still send it: practice). `campaign`: the memory phase of a Campaign. */
@@ -89,6 +95,8 @@ export interface NeteroSummary {
   failed: string[];
   /** lines completed without errors on their first pass */
   clean: string[];
+  /** Progreso: where each failed line first went wrong (ply of the first wrong move; 0 is the line's first move). Older apps send none. */
+  failedAt: { k: string; p: number }[];
 }
 
 export interface Score { precision: number; ritmo: number; nota: number }
@@ -189,6 +197,81 @@ export function nextQueue(queue: string[], failed: string[], clean: string[]): s
   return [...out].slice(0, NETERO.queueMax);
 }
 
+/* ---------------- Progreso: attempts per line, and the history of sessions ---------------- */
+
+/**
+ * A line's first attempt in a session (Netero), or a game that played it from the first move without errors.
+ * Only the first attempt of each session counts: the retries are training.
+ */
+export interface Attempt {
+  /** the player's local date (a game: the server's date) */
+  d: string;
+  /** 1: the line came out clean from the first move; 0: it failed */
+  ok: 0 | 1;
+  /** a failure: the ply of the first wrong move (0 is the line's first move) */
+  p?: number;
+}
+
+/** Attempts by line key, oldest first. */
+export type AttemptLog = Record<string, Attempt[]>;
+
+/** One finished Netero session, for the progress charts. */
+export interface SessionEntry {
+  day: string;
+  at: string;
+  mode: NeteroMode;
+  /** only when the session covered a whole scope as it is now on the server (the ones the charts use) */
+  scope?: { kind: ScopeKind; id: string };
+  fp?: string;
+  device: NeteroDevice;
+  nota: number;
+  precision: number;
+  ritmo: number;
+  fails: number;
+  lines: number;
+  totalMs: number;
+}
+
+/** What Progreso keeps for one person in one repertoire, apart from the records. */
+export interface NeteroLog { v: 1; lines: AttemptLog; sessions: SessionEntry[] }
+export const emptyLog = (): NeteroLog => ({ v: 1, lines: {}, sessions: [] });
+
+/** Add attempts (in order) to the log, keeping the last `attemptsMax` per line and `attemptLinesMax` lines. */
+export function addAttempts(log: AttemptLog, add: { k: string; a: Attempt }[]): AttemptLog {
+  const out: AttemptLog = { ...log };
+  for (const { k, a } of add) out[k] = [...(out[k] ?? []), a].slice(-NETERO.attemptsMax);
+  const ks = Object.keys(out);
+  if (ks.length > NETERO.attemptLinesMax) {
+    const touched = (k: string) => out[k][out[k].length - 1].d;
+    ks.sort((x, y) => touched(x).localeCompare(touched(y)));
+    for (const k of ks.slice(0, ks.length - NETERO.attemptLinesMax)) delete out[k];
+  }
+  return out;
+}
+
+/** The attempts of a finished session: its clean lines, and its failed ones (with where they failed). */
+export function sessionAttempts(s: Pick<NeteroSummary, 'day' | 'clean' | 'failed' | 'failedAt'>): { k: string; a: Attempt }[] {
+  const clean = new Set(s.clean);
+  const at = new Map(s.failedAt.map((f) => [f.k, f.p]));
+  const out: { k: string; a: Attempt }[] = s.clean.map((k) => ({ k, a: { d: s.day, ok: 1 as const } }));
+  for (const k of s.failed) {
+    if (clean.has(k)) continue;
+    const p = at.get(k);
+    out.push({ k, a: { d: s.day, ok: 0 as const, ...(p !== undefined ? { p } : {}) } });
+  }
+  return out;
+}
+
+/** The day of a line's latest clean attempt (null: none remembered). */
+export function lastClean(attempts: Attempt[] | undefined): string | null {
+  if (!attempts) return null;
+  for (let i = attempts.length - 1; i >= 0; i--) if (attempts[i].ok === 1) return attempts[i].d;
+  return null;
+}
+
+/** Append a session to the history, keeping the last `sessionsMax`. */
+export const addSession = (sessions: SessionEntry[], e: SessionEntry): SessionEntry[] => [...sessions, e].slice(-NETERO.sessionsMax);
+
 /** Best average per line: lower is better. */
 export function nextBest(best: Record<string, number>, lineMs: { k: string; ms: number }[]): Record<string, number> {
   const out = { ...best };
@@ -245,6 +328,16 @@ export function cleanSummary(raw: unknown): NeteroSummary | null {
   const failed = keys(r.failed, 10_000);
   const clean = keys(r.clean, 10_000);
   if (!failed || !clean) return null;
+  // where each failed line went wrong: optional (older apps send none), and anything malformed is left out
+  const failedAt: { k: string; p: number }[] = [];
+  if (Array.isArray(r.failedAt) && r.failedAt.length <= 10_000) {
+    const failedSet = new Set(failed);
+    for (const x of r.failedAt as unknown[]) {
+      const o = x as Record<string, unknown>;
+      const p = int(o?.p, 0, 1000);
+      if (o && typeof o.k === 'string' && failedSet.has(o.k) && p !== null) failedAt.push({ k: o.k, p });
+    }
+  }
   if (!Array.isArray(r.lineMs) || r.lineMs.length > 10_000) return null;
   const lineMs: { k: string; ms: number }[] = [];
   for (const x of r.lineMs as unknown[]) {
@@ -257,6 +350,6 @@ export function cleanSummary(raw: unknown): NeteroSummary | null {
     mode, scope, fp, eligible: mode === 'full' && r.eligible === true && !!fp,
     nodes, firstTry, thinkMs, totalMs, fails, lines,
     device: r.device === 'movil' ? 'movil' : 'pc',
-    day: r.day as string, lineMs, failed, clean,
+    day: r.day as string, lineMs, failed, clean, failedAt,
   };
 }
