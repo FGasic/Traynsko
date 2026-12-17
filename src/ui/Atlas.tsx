@@ -3,13 +3,15 @@ import { PIECE_SVG } from '../generated/pieces';
 import { dexOrder, lineFingerprint, METAL, METALS, metals, type Medal, type Metal, type UserInfo } from '../../shared/atlas';
 import { lineFp, lineShares, type Depuration, type LineStat } from '../../shared/coverage';
 import { traceLine } from '../../shared/repertoire';
+import { lineKey } from '../../shared/picks';
+import { PROGRESS, clockDay, dayOf, daysSince, dominio, lineState, type Dominio, type LineState } from '../../shared/progress';
 import { MiniBoard } from './NeteroScreen';
-import { localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
+import { lastClean, localDay, notaText, recordFor, scopeFingerprint, scopeLines, topKey, type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry } from '../../shared/netero';
 import { CAMPAIGN, streakToday, type CampaignView } from '../../shared/campaign';
 import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
-import { fmtDate, pct, scoreText, shareText } from './format';
+import { agoText, fmtDate, pct, scoreText, shareText } from './format';
 
 
 /** One Netero record, in a line: precision, pace, time, fails, date and device. */
@@ -142,6 +144,8 @@ interface Props {
   worldName: string;
   /** Modo Netero: records and Top 3 lists (null while loading) */
   netero: NeteroState | null;
+  /** Progreso: each line's last attempts (null while loading, or when they could not be read: the emblems still give the clock) */
+  progress: NeteroLog | null;
   /** the Campaign (null while loading) */
   campaign: CampaignView | null;
   /** the last «Depuración» (each line's chance and score give the medals; undefined while loading) */
@@ -165,6 +169,30 @@ interface Card extends Entry {
   no: number; diverge: number;
   /** what the last «Depuración» found about it (score, theory, master games) */
   stat: LineStat | null;
+  /** Progreso: the day of its last clean attempt (the later of its attempts and its emblem) and what that makes of it; null when it is not won */
+  clock: string | null; lapse: LineState | null;
+}
+
+/** A line's state by its clock, as the file says it. */
+const LAPSE_NAME: Record<LineState, string> = { dominated: 'dominada', cold: 'fría', review: 'por repasar' };
+
+/**
+ * The Dominio: what is still dominated of the repertoire, by the weight of its lines (the share of the games that
+ * reach them), with what went cold beside it. The ring beside it is the collection; this is what is still known.
+ */
+function DominioBlock({ dom }: { dom: Dominio }) {
+  const n = (x: number) => Math.floor(x * 100 + 1e-9);
+  const { counts } = dom;
+  const what = dom.weighted ? `lo que cubre el ${n(dom.value)} % de tus partidas reales` : `${counts.dominated} de ${counts.total} líneas`;
+  return (
+    <div class="atlas-dom">
+      <span class="atlas-dom-head"><b>Dominio {n(dom.value)} %</b>dominas {what}</span>
+      <span class="atlas-dombar" role="img" aria-label={`Dominio ${n(dom.value)} %${dom.cold > 0 ? `, y ${n(dom.cold)} % frío` : ''}`}>
+        <i class="d" style={{ width: `${dom.value * 100}%` }} /><i class="c" style={{ width: `${dom.cold * 100}%` }} />
+      </span>
+      {counts.cold > 0 && <span class="atlas-small">{counts.cold === 1 ? 'Una línea se enfrió' : `${counts.cold} líneas se enfriaron`}: más de {PROGRESS.coldDays} días sin repasarse.</span>}
+    </div>
+  );
 }
 
 /** Each value's place, 1 the highest (equal values share it; null without a value). */
@@ -188,7 +216,7 @@ function LegendSwatch({ metal }: { metal: Metal }) {
   return <i class={`leg-swatch m-${metal}`} aria-hidden="true" />;
 }
 
-type Filter = 'all' | 'earned' | 'missing';
+type Filter = 'all' | 'earned' | 'missing' | 'review';
 /** The Atlas's order: its own numbers (the tree, like a Pokédex), the likeliest, the strongest or the longest first. */
 type Sort = 'dex' | 'prob' | 'eval' | 'len';
 const SORTS: [Sort, string][] = [['dex', 'Nº'], ['prob', 'Más probable'], ['eval', 'Más fuerte'], ['len', 'Más larga']];
@@ -203,7 +231,9 @@ const dexNo = (n: number) => `#${String(n).padStart(2, '0')}`;
 /** A line's length in plies (half-moves). */
 const plyCount = (l: Line) => l.uci.split(' ').filter(Boolean).length;
 
-export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, campaign, dep, onOpenNetero }: Props) {
+export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, progress, campaign, dep, onOpenNetero }: Props) {
+  // the day the clocks are read on
+  const today = localDay();
   // Netero records belong to the content as it is now: the fingerprint of the repertoire and of each chapter
   const neteroFps = useMemo(() => {
     const fp = (scope: { kind: 'world' | 'rep'; id: string }) => {
@@ -240,9 +270,14 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           rep, line, index, metal: metalOf.get(line) ?? null, ranks: rankOf.get(line) ?? { p: null, e: null, n: 0 }, grey: false,
           p, share: shareOf.get(line) ?? null, fen: t?.endFen ?? null, moves: Math.ceil(plyCount(line) / 2), plies: plyCount(line),
           labels: t?.steps.map((x) => x.label) ?? [], own: t?.steps.map((x) => x.turn === rep.color) ?? [], no: noOf.get(index) ?? index + 1, diverge: dex.diverge[index], stat: dep?.stats?.[lineFp(rep.color, line)] ?? null,
+          clock: null as string | null, lapse: null as LineState | null,
         };
         const medal = byFp.get(lineFingerprint(rep.color, line));
-        if (medal) return { ...base, state: 'earned', medal, grey: !medal.games };
+        if (medal) {
+          // its clock: the latest clean attempt remembered, or the day of its emblem (which also covers what was won before Progreso)
+          const clock = clockDay(lastClean(progress?.lines[lineKey(line)]), dayOf(medal.last));
+          return { ...base, state: 'earned', medal, grey: !medal.games, clock, lapse: lineState(clock, today) };
+        }
         // same chapter, same name, different moves: the line was edited after the medal
         const named = !!(line.white.trim() || line.black.trim());
         const old = named ? medals.find((m) => (m.repId === rep.id || m.repName === rep.name) && m.white === line.white && m.black === line.black) : undefined;
@@ -250,7 +285,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
       });
       return { rep, cards: cards.sort((a, b) => a.no - b.no), earned: cards.filter((c) => c.state === 'earned').length };
     });
-  }, [reps, medals, dep]);
+  }, [reps, medals, dep, progress, today]);
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('dex');
   const [open, setOpen] = useState<Card | null>(null);
@@ -264,6 +299,11 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const legends = all.filter((c) => c.metal);
   const legendsWon = legends.filter((c) => c.state === 'earned').length;
   const greys = all.filter((c) => c.state === 'earned' && c.grey).length;
+  // Progreso: the cards that ask to be reviewed, and the Dominio (what is still dominated, by its weight in the repertoire)
+  const lapsed = all.filter((c) => c.lapse === 'review').length;
+  const dom = dominio(all.map((c) => ({ state: c.lapse, share: c.share })));
+  // the filter of the cards that ask to be reviewed goes away with them
+  const flt: Filter = filter === 'review' && lapsed === 0 ? 'all' : filter;
 
   return (
     <div class="page-inner atlas">
@@ -302,6 +342,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                       : <>Te faltan {total - earned}.{legends.length > legendsWon && <> Entre ellas, <b>{legends.length - legendsWon === 1 ? 'una legendaria' : `${legends.length - legendsWon} legendarias`}</b>.</>}</>}
                     {greys > 0 && <> {greys === 1 ? 'Una carta ganada con Netero espera' : `${greys} cartas ganadas con Netero esperan`} una partida para tomar color.</>}
                     {stale > 0 && <> {stale === 1 ? 'Una carta cambió y espera' : `${stale} cartas cambiaron y esperan`} a que la vuelvas a completar.</>}
+                    {lapsed > 0 && <> {lapsed === 1 ? 'Una carta lleva' : `${lapsed} cartas llevan`} más de 3 meses sin repasarse.</>}
                   </p>
                   {rated
                     ? (
@@ -310,6 +351,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                       </div>
                     )
                     : <p class="hint-text">Las legendarias aparecen al depurar el repertorio (Biblioteca › Depuración del repertorio).</p>}
+                  {earned > 0 && <DominioBlock dom={dom} />}
                 </div>
               </div>
               <NeteroCard netero={netero} worldId={worldId} worldName={worldName} fp={neteroFps.world} me={user?.id} onOpen={onOpenNetero} />
@@ -320,8 +362,9 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           {total > 0 && (
             <div class="atlas-tools">
               <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
-                {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`]] as [Filter, string][]).map(([id, label]) => (
-                  <button type="button" class={`atlas-chip ${filter === id ? 'on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>
+                {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`], ...(lapsed > 0 ? [['review', `Por repasar · ${lapsed}`]] : [])] as [Filter, string][]).map(([id, label]) => (
+                  <button type="button" class={`atlas-chip ${flt === id ? 'on' : ''}`} aria-pressed={flt === id} onClick={() => setFilter(id)}
+                    title={id === 'review' ? `Más de ${PROGRESS.reviewDays / 30} meses sin repasarlas${rated ? ': ordénalas por «Más probable» para empezar por las que más te juegan' : ''}` : undefined}>{label}</button>
                 ))}
               </div>
               {rated && (
@@ -343,16 +386,20 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           {total === 0 && <div class="empty"><h2>Aún no hay capítulos</h2><p>Cuando haya líneas en este repertorio, aparecerán aquí como cartas por descubrir.</p></div>}
 
           {chapters.map(({ rep, cards, earned: got }) => {
-            const shown = cards.filter((c) => filter === 'all' || (filter === 'earned' ? c.state === 'earned' : c.state !== 'earned')).sort(byKey(sort));
+            const shown = cards.filter((c) => flt === 'all' || (flt === 'earned' ? c.state === 'earned' : flt === 'review' ? c.lapse === 'review' : c.state !== 'earned')).sort(byKey(sort));
             if (!shown.length) return null;
+            // the chapter's bar: dominated, gone cold, to review (what is not won stays empty)
+            const nd = cards.filter((c) => c.lapse === 'dominated').length, nc = cards.filter((c) => c.lapse === 'cold').length, nr = cards.filter((c) => c.lapse === 'review').length;
+            const w = (n: number) => `${cards.length ? (n / cards.length) * 100 : 0}%`;
             return (
               <section class="atlas-chapter" aria-label={rep.name}>
                 <header class="atlas-head">
                   <PieceDot color={rep.color} />
                   <h2>{rep.name}</h2>
                   <span class="atlas-count">{got} / {cards.length}</span>
-                  <span class="atlas-bar" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={got} aria-label={`${rep.name}: ${got} de ${cards.length}`}>
-                    <i style={{ width: `${cards.length ? (got / cards.length) * 100 : 0}%` }} />
+                  <span class="atlas-bar" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={got}
+                    aria-label={`${rep.name}: ${got} de ${cards.length}${nc + nr > 0 ? ` (${nd} al día, ${nc} frías, ${nr} por repasar)` : ''}`}>
+                    <i class="d" style={{ width: w(nd) }} /><i class="c" style={{ width: w(nc) }} /><i class="r" style={{ width: w(nr) }} />
                   </span>
                   {got === cards.length && <span class="atlas-set">Set completo</span>}
                 </header>
@@ -511,8 +558,9 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
       </span>
     </>
   );
-  const cls = `acard ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''}`;
-  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.metal ? `, legendaria de ${METAL[c.metal].label.toLowerCase()} (${METAL[c.metal].what})` : ''}${c.grey ? ', ganada con Netero' : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
+  // more than 3 months without a clean attempt: it keeps its colour but loses its hologram (no text on its face)
+  const cls = `acard ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''} ${c.lapse === 'review' ? 'lapsed' : ''}`;
+  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.metal ? `, legendaria de ${METAL[c.metal].label.toLowerCase()} (${METAL[c.metal].what})` : ''}${c.grey ? ', ganada con Netero' : ''}${c.lapse === 'review' ? ', por repasar' : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
   return hidden
     ? <div class={cls} aria-label={label}>{inner}</div>
     : <button type="button" class={cls} aria-label={`${label}. Ver su ficha`} onClick={onOpen}>{inner}</button>;
@@ -565,6 +613,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
     ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
     ['Se separa en', c.labels[c.diverge] ?? '—'],
     ['Longitud', `${c.moves} jugadas`],
+    ...(c.state === 'earned' && c.clock && c.lapse ? [['Último acierto limpio', `${agoText(daysSince(c.clock, localDay()))} · ${LAPSE_NAME[c.lapse]}`] as [string, any]] : []),
     ...(c.state === 'earned' && c.medal ? [['Ganada', `${c.grey ? 'con Netero' : 'en una partida'}, el ${fmtDate(c.grey ? c.medal.first : c.medal.firstGame ?? c.medal.first)}${c.medal.count > 1 ? ` · ${c.medal.count} veces sin errores${!c.grey && c.medal.games! < c.medal.count ? ` (${c.medal.games} en partida)` : ''}` : ''}`] as [string, any]] : []),
     ['Tus elecciones', !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>{' '}</>)}</> : 'Todas son la principal de los maestros'],
   ];
@@ -572,7 +621,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
     <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div class="acard-sheet" role="dialog" aria-label={`Ficha: ${title}`}>
         <div
-          class={`acard big ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''}`}
+          class={`acard big ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''} ${c.lapse === 'review' ? 'lapsed' : ''}`}
           style={{ transform: `perspective(1100px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`, transition: `transform ${tilt.on ? '.08s' : '.5s'} ease-out`, '--fx': `${(tilt.x * 100).toFixed(0)}%`, '--fy': `${(tilt.y * 100).toFixed(0)}%` } as any}
           onPointerMove={move as any} onPointerLeave={() => setTilt({ x: 0.5, y: 0.5, on: false })}
         >
@@ -598,6 +647,7 @@ function CardSheet({ card: c, onClose }: { card: Card; onClose(): void }) {
           </dl>
           {c.state === 'earned' && c.grey && <p>En grises: la ganaste con Netero. Juégala sin errores en una partida (Entrenar) para darle su color.</p>}
           {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
+          {c.lapse === 'review' && c.clock && <p>{agoText(daysSince(c.clock, localDay())).replace(/^./, (x) => x.toUpperCase())} que no la repasas. Complétala sin errores en Netero o en una partida{c.grey ? '' : ' y vuelve su holograma'}.</p>}
           <p class="acard-moves" aria-label="La línea">
             {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? 'Aquí se separa de las demás líneas' : undefined}>{k.text}</span>{' '}</>)}
           </p>
