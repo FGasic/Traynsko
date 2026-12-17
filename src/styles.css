@@ -733,8 +733,16 @@ html.lm-dragging, html.lm-dragging * { cursor: grabbing !important; -webkit-user
 .atlas-head { display: flex; align-items: center; gap: 10px; }
 .atlas-head h2 { font-size: 18px; color: var(--gold-hi); flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .atlas-count { font-family: var(--font-display); font-weight: 800; font-size: 15px; color: var(--gold); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.atlas-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
-.atlas-bar i { display: block; height: 100%; background: var(--gold-btn); box-shadow: 0 0 10px rgba(220, 183, 94, 0.5); transition: width .4s ease; }
+.atlas-bar { display: flex; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+.atlas-bar i, .atlas-dombar i { display: block; flex: none; height: 100%; transition: width .4s ease; }
+/* Progreso: dominated, gone cold, to review (what is not won stays empty) */
+.atlas-bar i.d, .atlas-dombar i.d { background: var(--gold-btn); box-shadow: 0 0 10px rgba(220, 183, 94, 0.5); }
+.atlas-bar i.c, .atlas-dombar i.c { background: rgba(220, 183, 94, 0.4); }
+.atlas-bar i.r { background: repeating-linear-gradient(135deg, rgba(220, 183, 94, 0.4) 0 2px, transparent 2px 4px); }
+.atlas-dom { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+.atlas-dom-head { font-size: 14.5px; color: var(--text-dim); line-height: 1.4; }
+.atlas-dom-head b { margin-right: 8px; font-family: var(--font-display); font-size: 16px; font-weight: 800; color: var(--gold-hi); font-variant-numeric: tabular-nums; }
+.atlas-dombar { display: flex; max-width: 360px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
 .medal-badge { flex: none; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5)); }
 
 /* draw offers */
@@ -1702,7 +1710,8 @@ button.acard { cursor: pointer; }
 .acard.big.m-plata, .acard.big.m-oro, .acard.big.m-bronce { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 18px 50px rgba(0, 0, 0, .5), 0 0 34px 6px var(--m-glow); }
 /* won only with Netero: the whole card in greys, border and halo too, until a game gives it its colours */
 .acard.grey { filter: grayscale(1); }
-.acard.grey .acard-foil { display: none; }
+/* grey (won only with Netero) or to review (3 months without a clean attempt): no hologram */
+.acard.grey .acard-foil, .acard.lapsed .acard-foil { display: none; }
 .acard-grid li.leg.grey::before { filter: blur(9px) grayscale(1); }
 .acard:focus-visible { outline: 2px solid var(--gold-hi); outline-offset: 3px; }
 .acard-band { height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; }
@@ -1811,4 +1820,4 @@ button.acard { cursor: pointer; }
   .acard, .acard.big { transition: none; transform: none !important; }
   .acard-foil { animation: none; }
 }
-.atlas-head .atlas-bar { display: block; }
+.atlas-head .atlas-bar { display: flex; }

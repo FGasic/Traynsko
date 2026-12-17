@@ -7,6 +7,15 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 
 /** «83%». */
 export const pct = (x: number) => `${Math.round(x * 100)}%`;
 
+/** «hoy», «ayer», «hace 12 días», «hace 3 meses»: how long ago, from whole days. */
+export function agoText(days: number): string {
+  if (days <= 0) return 'hoy';
+  if (days === 1) return 'ayer';
+  if (days < 60) return `hace ${days} días`;
+  const m = Math.floor(days / 30.44);
+  return m < 24 ? `hace ${m} meses` : `hace ${Math.floor(m / 12)} años`;
+}
+
 /** «9 dic 2026». */
 export const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
 

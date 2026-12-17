@@ -7,7 +7,7 @@ import { Portal, MasterGate } from './Portal';
 import { AdminRoom } from './AdminRoom';
 import { AtlasScreen } from './Atlas';
 import { NeteroScreen } from './NeteroScreen';
-import { localDay, type NeteroState, type NeteroSummary } from '../../shared/netero';
+import { localDay, type NeteroLog, type NeteroState, type NeteroSummary } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import { Emblem } from './Emblem';
 import { Icon, type IconName } from './parts';
@@ -64,6 +64,8 @@ export function App() {
   /** Modo Netero in the open repertoire (account only), tagged with its repertoire so a stale one is never shown */
   const [netero, setNetero] = useState<{ world: string; state: NeteroState } | null>(null);
   const [neteroErr, setNeteroErr] = useState<string | null>(null);
+  /** Progreso in the open repertoire: each line's last attempts (account only), tagged like Netero's state; read when the Atlas opens */
+  const [progress, setProgress] = useState<{ world: string; log: NeteroLog } | null>(null);
   /** the Campaign in the open repertoire, the streak and the rivals (account only) */
   const [campaign, setCampaign] = useState<{ world: string; view: CampaignView } | null>(null);
   const [campaignErr, setCampaignErr] = useState<string | null>(null);
@@ -249,6 +251,14 @@ export function App() {
     }
   }
   const neteroState = session && netero?.world === session.world.id ? netero.state : null;
+  // Progreso: read each time the Atlas opens, so what Netero and the games just recorded is there (without it, the cards' emblems still give the clock)
+  const loadProgress = () => {
+    if (!user || !session || !loaded || tab !== 'atlas') return;
+    const wid = session.world.id;
+    api.progress(session.token).then((log) => setProgress({ world: wid, log })).catch((e) => { handleAuth(e); });
+  };
+  useEffect(loadProgress, [user?.token, session?.token, loaded, tab === 'atlas']);
+  const progressLog = session && progress?.world === session.world.id ? progress.log : null;
 
   async function saveNetero(s: NeteroSummary): Promise<NeteroResult> {
     if (!session) throw new Error('Entra a un repertorio.');
@@ -825,7 +835,7 @@ export function App() {
             )}
             {tab === 'atlas' && (
               <div class="screen page">
-                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')} />
+                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')} />
               </div>
             )}
             {tab === 'games' && (

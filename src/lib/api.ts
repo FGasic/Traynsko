@@ -1,7 +1,7 @@
 import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PublicWorld, RepMeta, Repertoire, Role, ShareInfo, SharedWorld } from '../../shared/types';
 import type { Medal, UserInfo } from '../../shared/atlas';
 import type { Picks } from '../../shared/picks';
-import type { NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
+import type { NeteroLog, NeteroRecord, NeteroState, NeteroSummary } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
@@ -146,6 +146,8 @@ export const api = {
   /** Modo Netero in the open repertoire: records, best times, lines to review and the daily streak (account only). */
   netero: (t: string) => call<{ netero: NeteroState }>('GET', 'netero', undefined, t).then((r) => r.netero),
   saveNetero: (t: string, session: NeteroSummary) => call<{ netero: NeteroState; result: NeteroResult }>('POST', 'netero', { session }, t),
+  /** Progreso in the open repertoire: each line's last attempts and the Netero sessions (account only). */
+  progress: (t: string) => call<{ progress: NeteroLog }>('GET', 'progress', undefined, t).then((r) => r.progress),
   /** The Campaign in the open repertoire, the streak and the collection of rivals (account only). */
   campaign: (t: string) => call<CampaignView>('GET', 'campaign', undefined, t),
   finishCampaign: (t: string, finish: CampaignFinish) => call<CampaignView & { outcome: CampaignOutcome }>('POST', 'campaign', { finish }, t),
