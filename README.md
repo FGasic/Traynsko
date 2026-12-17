@@ -31,6 +31,7 @@ Entrenamiento solo de la apertura, en su propia pestaña. Principio: **el reinte
 - **Top 3**: en un repertorio compartido (desde dos cuentas con nota en el alcance), las tres mejores notas, una por persona, con su nombre de Lichess y el dispositivo. En Ajustes, «Aparecer en los rankings de Netero» permite quedar fuera sin perder los récords.
 - **Pausa**: manual o automática al cambiar de pestaña, de aplicación o de ventana; el tablero se oculta y el cronómetro se detiene. La sesión se guarda en el dispositivo tras cada jugada y se puede continuar después de cerrar la app.
 - Una primera pasada limpia otorga el emblema de la línea si aún no lo tenía; las jugadas del autopiloto cuentan como acertadas.
+- **Progreso** (fase 1, sin interfaz todavía): con cuenta de Lichess, el servidor guarda aparte (`tr:ntl:<repertorio>:<cuenta>`) los **últimos 10 intentos de cada línea** (solo el primero de cada sesión: fecha, si salió limpia desde la jugada 1 y, si falló, la jugada donde se equivocó la primera vez) y el **historial de sesiones** de Netero (día, modalidad, alcance y huella si podía dar récord, dispositivo, nota, precisión y ritmo; hasta 400). Una partida de Entrenar que juega la línea limpia desde la primera jugada cuenta como un intento limpio; el emblema que da Netero no suma otro. De los intentos sale la fecha del último acierto limpio (`lastClean`). `GET /api/progress` lo devuelve. Los parámetros están en `NETERO` (`attemptsMax`, `attemptLinesMax`, `sessionsMax`). Se borra con la cuenta o con el repertorio.
 
 ## La Campaña
 

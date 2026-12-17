@@ -8,10 +8,10 @@ import { Chess } from 'chess.js';
 import { COVERAGE, DEP_RULES, depurationComplete, GAP_ID, POS_KEY, STAT_MAX_CP, THEORY_MARK, type Depuration } from '../shared/coverage';
 import { DEFAULT_ORDER, ORDER, ORDER_ID, type OrderCheck, type OrderSettings } from '../shared/order';
 import { LichessError, lichessClient, type ExplorerData, type ExplorerDb, type LichessClient } from './lichess';
-import { cleanPicks, type Picks } from '../shared/picks';
+import { cleanPicks, lineKey, type Picks } from '../shared/picks';
 import {
-  applyRecord, cleanSummary, daysBetween, neteroScore, nextBest, nextQueue, recordFor, scopeFingerprint, scopeLines, topKey, topOf, updateTop,
-  type NeteroRecord, type NeteroScope, type NeteroState, type TopEntry,
+  addAttempts, addSession, applyRecord, cleanSummary, daysBetween, emptyLog, neteroScore, nextBest, nextQueue, recordFor, scopeFingerprint, scopeLines, sessionAttempts, topKey, topOf, updateTop,
+  type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type SessionEntry, type TopEntry,
 } from '../shared/netero';
 import {
   addRival, applyCampaign, bumpCampaignStreak, cleanFinish, normStreak, type CampaignOutcome, type CampaignState, type CampaignView, type RivalCard, type Streak,
@@ -109,6 +109,8 @@ const K = {
   picks: (worldId: string) => `tr:wp:${worldId}`,
   /** Modo Netero, per account and repertoire: records, best time per line, lines to review */
   netero: (worldId: string, userId: string) => `tr:nt:${worldId}:${userId}`,
+  /** Progreso, per account and repertoire: the last attempts of each line and the history of Netero sessions */
+  neteroLog: (worldId: string, userId: string) => `tr:ntl:${worldId}:${userId}`,
   /** Modo Netero: each scope's table of best notas in a repertoire (field: `kind:fp`) */
   neteroTop: (worldId: string) => `tr:ntop:${worldId}`,
   /** the Campaign's streak, per account (it was the daily Netero's) */
@@ -634,7 +636,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const gameIds = await kv.zrevrange(K.worldGames(w.id), 0, -1);
     // each account's Netero data in this repertoire (accounts that entered are members)
     const accounts = Object.keys(await kv.hgetall<Member>(K.members(w.id))).filter((id) => id.startsWith(ACCOUNT_PREFIX));
-    if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
+    if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.neteroLog(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
     await kv.del(K.neteroTop(w.id));
     await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id), K.log(w.id));
     if (w.owner) await kv.srem(K.owned(w.owner), w.id);
@@ -1024,7 +1026,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const ak = accountKey(u.id);
       for (const w of await allWorlds(kv)) {
         await kv.hdel(K.picks(w.id), ak);
-        await kv.del(K.netero(w.id, u.id), K.campaign(w.id, u.id));
+        await kv.del(K.netero(w.id, u.id), K.neteroLog(w.id, u.id), K.campaign(w.id, u.id));
         const tops = await kv.hgetall<TopTable>(K.neteroTop(w.id));
         for (const [field, table] of Object.entries(tops)) {
           if (!table[u.id]) continue;
@@ -1115,6 +1117,12 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       };
       all[fp] = medal;
       await kv.set(K.medals(user.id), all);
+      // Progreso: a game that played the line clean from its first move is a clean attempt (Netero's come with its session)
+      if (inGame) {
+        const log = (await kv.get<NeteroLog>(K.neteroLog(world.id, user.id))) ?? emptyLog();
+        log.lines = addAttempts(log.lines, [{ k: lineKey(line!), a: { d: now.slice(0, 10), ok: 1 } }]);
+        await kv.set(K.neteroLog(world.id, user.id), log);
+      }
       return { status: 200, body: { medal, isNew: !prev } };
     }
 
@@ -1199,8 +1207,27 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       doc.best = nextBest(doc.best, s!.lineMs);
       doc.queue = nextQueue(doc.queue, s!.failed, s!.clean);
       await kv.set(K.netero(world.id, user.id), doc);
+      // Progreso: each line's first attempt in this session, and the session itself (its own key, so Netero's answers stay small)
+      const log = (await kv.get<NeteroLog>(K.neteroLog(world.id, user.id))) ?? emptyLog();
+      log.lines = addAttempts(log.lines, sessionAttempts(s!));
+      const round = (n: number) => Math.round(n * 1e4) / 1e4;
+      const entry: SessionEntry = {
+        day: s!.day, at: new Date().toISOString(), mode: s!.mode,
+        ...(scope ? { scope: { kind: scope.kind, id: scope.id }, fp: s!.fp! } : {}),
+        device: s!.device, nota: round(score.nota), precision: round(score.precision), ritmo: round(score.ritmo),
+        fails: s!.fails, lines: s!.lines, totalMs: s!.totalMs,
+      };
+      log.sessions = addSession(log.sessions, entry);
+      await kv.set(K.neteroLog(world.id, user.id), log);
       const state: NeteroState = { ...doc, tops: await tops() };
       return { status: 200, body: { netero: state, result: { nota: score.nota, recordable: !!scope, isRecord, prev, record } } };
+    }
+
+    /* ---------- Progreso: the attempts of each line and the Netero sessions (account only) ---------- */
+    if (a === 'progress' && !b && M === 'GET') {
+      const { world, user } = await worldUser(kv, req);
+      const log = (await kv.get<NeteroLog>(K.neteroLog(world.id, user.id))) ?? emptyLog();
+      return { status: 200, body: { progress: log } };
     }
 
     /* ---------- the Campaign (account only) ---------- */
