@@ -23,6 +23,9 @@ export const CAMPAIGN = {
   truceEvery: 7,
   truceMax: 2,
   historyMax: 120,
+  /** Progreso: days that added to the streak, and days a truce covered, kept for the calendar (the latest ones) */
+  daysMax: 200,
+  coveredMax: 60,
 };
 
 export type CampaignResult = 'win' | 'draw' | 'loss';
@@ -61,6 +64,10 @@ export interface Streak {
   last: string;
   truces: number;
   rewards: Reward[];
+  /** Progreso: the days that added to the streak (any repertoire), oldest first. Absent in streaks saved before it. */
+  days?: string[];
+  /** Progreso: the missed days a truce covered, oldest first. Absent in streaks saved before it. */
+  covered?: string[];
 }
 
 /** A grandmaster beaten (or held to a draw) in the Campaign. */
@@ -126,9 +133,19 @@ export function settleStreak(s: Streak, today: string): Streak {
   return { ...s, cur: 0 };
 }
 
+/** The missed days a truce covers as of `today` (the ones `settleStreak` spends truces on); none if the streak is broken. */
+export function truceDays(s: Streak, today: string): string[] {
+  if (!s.last || !validDay(today) || s.cur <= 0) return [];
+  const gap = daysBetween(s.last, today);
+  if (gap <= 1 || gap - 1 > s.truces) return [];
+  return Array.from({ length: gap - 1 }, (_, i) => addDays(s.last, i + 1));
+}
+
 /** A Campaign that counts, completed on `day`. The first one of each day adds to the streak. */
 export function bumpCampaignStreak(prev: Streak | null, day: string): { streak: Streak; counted: boolean; truceEarned: boolean; rewardEarned: Reward | null } {
-  const s = settleStreak(normStreak(prev), day);
+  const base = normStreak(prev);
+  const saved = truceDays(base, day);
+  const s = settleStreak(base, day);
   if (s.last && daysBetween(s.last, day) <= 0) return { streak: s, counted: false, truceEarned: false, rewardEarned: null };
   const cur = s.last && s.cur > 0 && daysBetween(s.last, day) === 1 ? s.cur + 1 : 1;
   const truceEarned = cur % CAMPAIGN.truceEvery === 0 && s.truces < CAMPAIGN.truceMax;
@@ -136,7 +153,11 @@ export function bumpCampaignStreak(prev: Streak | null, day: string): { streak: 
   let rewardEarned: Reward | null = null;
   if (cur >= 7 && !rewards.includes('board-campana')) { rewards.push('board-campana'); rewardEarned = 'board-campana'; }
   return {
-    streak: { cur, best: Math.max(s.best, cur), last: day, truces: s.truces + (truceEarned ? 1 : 0), rewards },
+    streak: {
+      cur, best: Math.max(s.best, cur), last: day, truces: s.truces + (truceEarned ? 1 : 0), rewards,
+      days: [...(s.days ?? []), day].slice(-CAMPAIGN.daysMax),
+      covered: [...(s.covered ?? []), ...saved].slice(-CAMPAIGN.coveredMax),
+    },
     counted: true, truceEarned, rewardEarned,
   };
 }

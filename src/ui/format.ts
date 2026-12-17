@@ -19,6 +19,9 @@ export function agoText(days: number): string {
 /** «9 dic 2026». */
 export const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' });
 
+/** «17 dic»: a day as YYYY-MM-DD, without a time zone shifting it. */
+export const fmtDay = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString('es', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+
 /** A score from the player's side: «+0,35», «−1,20», «+M3». */
 export function scoreText(e: number): string {
   if (Math.abs(e) > STAT_MAX_CP - 10000) return `${e > 0 ? '+' : '−'}M${Math.max(1, Math.round((STAT_MAX_CP - Math.abs(e)) / 100))}`;
