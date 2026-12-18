@@ -2,7 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { Bot } from '../lib/bots';
 
-export type IconName = 'train' | 'book' | 'bot' | 'archive' | 'sliders' | 'upload' | 'drive' | 'download' | 'copy' | 'trash' | 'next' | 'flag' | 'skip' | 'eye' | 'check' | 'x' | 'refresh' | 'chevron' | 'edit' | 'medal' | 'login' | 'logout' | 'external' | 'library' | 'clock' | 'play' | 'lock' | 'back' | 'search' | 'plus' | 'netero' | 'pause' | 'people';
+export type IconName = 'train' | 'book' | 'bot' | 'archive' | 'sliders' | 'upload' | 'drive' | 'download' | 'copy' | 'trash' | 'next' | 'flag' | 'skip' | 'eye' | 'check' | 'x' | 'refresh' | 'chevron' | 'edit' | 'medal' | 'login' | 'logout' | 'external' | 'library' | 'clock' | 'play' | 'lock' | 'back' | 'search' | 'plus' | 'netero' | 'pause' | 'people' | 'flame';
 
 const PATHS: Record<IconName, string> = {
   train: 'M4 4h16v16H4z M4 12h16 M12 4v16 M4 4l8 8 M12 12l8 8',
@@ -20,6 +20,7 @@ const PATHS: Record<IconName, string> = {
   skip: 'M5 5l9 7-9 7z M18 5v14',
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   check: 'M5 12l5 5 9-10',
+  flame: 'M12 3c.6 3 4.5 5.2 4.5 10a4.5 4.5 0 0 1-9 0c0-2.2 1-3.7 2.3-4.8.1 1.9.9 3 2 3.4-.6-3 .1-5.6.2-8.6z',
   x: 'M6 6l12 12 M18 6L6 18',
   refresh: 'M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7',
   chevron: 'M9 6l6 6-6 6',

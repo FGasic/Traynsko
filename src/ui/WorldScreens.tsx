@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import type { AttemptLog } from '../../shared/netero';
 import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
 import type { Depuration, Gap } from '../../shared/coverage';
 import { GameList, fmtPts, scoreLine } from './GameList';
@@ -87,7 +88,9 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, order, onOrder, dep, job, onDepurate }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, order, onOrder, dep, job, onDepurate, attempts }: {
+  /** Progreso's attempts by line (account only): the Forja's embers */
+  attempts: AttemptLog | null;
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
@@ -153,7 +156,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           own ? null : <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Todavía no hay líneas en este repertorio.'}</p>
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
-            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} />
+            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts} />
         )}
       </section>
       {coverage && loaded && hasLines && painted && (

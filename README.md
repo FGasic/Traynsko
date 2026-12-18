@@ -37,6 +37,12 @@ Entrenamiento solo de la apertura, en su propia pestaña. Principio: **el reinte
   - **Comparar intentos:** cada sesión guarda su **tiempo medio por jugada** (`meanMs`), porque el ritmo R llega al 100 % por debajo de 2 s/jug y deja de mostrar la mejora. Al guardar una sesión con récord posible, el servidor devuelve `trend`: las últimas 10 del mismo alcance, contenido y dispositivo (`comparable`). La hoja de resultado compara **Hoy / Anterior / Récord** en nota, s/jug y tiempo (con la diferencia en verde o rojo), dibuja esas sesiones en pequeño con el récord como línea, y dice cuánto faltó para el récord («Te faltaron 6 para tu récord (80)»). Antes de empezar un Netero completo, el **objetivo**: «superar 80, tu récord (1,4 s/jug)». La Tendencia tiene la métrica **Tiempo · s/jug** con su mejor marca por versión.
   - **Repasar:** la ficha de una carta tiene «Repasar en Netero» (esa línea sola) y el filtro «Por repasar» tiene «Repasar las N en Netero». Es práctica (modo `review`): no da récord, pero una pasada limpia a la primera revalida la línea. Si había una sesión de Netero a medias, se pregunta antes de dejarla; durante la partida de la Campaña, no se interrumpe.
   - **Frías en la Campaña:** la fase de memoria toma primero la cola de errores y después las líneas frías o por repasar (las que más tiempo llevan sin acierto limpio), dejando siempre al menos un hueco al azar para que salgan las no ganadas (`planCampaign`, `dueKeys`).
+- **Forja** (dificultad de cada línea, `shared/forja.ts`): se deriva del registro de intentos de Progreso, sin datos nuevos. Cada fallo suma una brasa (hasta 3) y pone a cero los días limpios; un acierto limpio en un día nuevo suma un día; con 3 días limpios la línea queda **forjada**. Se ve:
+  - en la Biblioteca, con las brasas junto al nombre (o una marca dorada si está forjada);
+  - en la ficha del Atlas, con el calor, dónde se quema y los últimos intentos ✓/✗;
+  - en el resumen de Netero, con las líneas que se calentaron, se enfriaron un día o quedaron forjadas.
+
+  La memoria de la Campaña toma primero las líneas al rojo (`hotKeys`, la más caliente primero), luego la cola de errores y después las frías.
 
 ## La Campaña
 

@@ -12,7 +12,9 @@ import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
 import { LevelChart, ProgresoPanel } from './Progreso';
-import { agoText, fmtDate, pct, scoreText, shareText } from './format';
+import { FORJA, heatOf } from '../../shared/forja';
+import type { Attempt } from '../../shared/netero';
+import { agoText, fmtDate, fmtDay, pct, scoreText, shareText } from './format';
 
 
 /** One Netero record, in a line: precision, pace, time, fails, date and device. */
@@ -175,6 +177,26 @@ interface Card extends Entry {
   stat: LineStat | null;
   /** Progreso: the day of its last clean attempt (the later of its attempts and its emblem) and what that makes of it; null when it is not won */
   clock: string | null; lapse: LineState | null;
+  /** Progreso's attempts at this line (account only): its Forja and its last attempts in the card's sheet */
+  attempts: Attempt[] | undefined;
+}
+
+/** The card's Forja (embers or forged, and where it burns) and its last attempts (✓ clean, ✗ failed). */
+function forjaFacts(c: Card): [string, any][] {
+  const a = c.attempts;
+  if (!a || !a.length) return [];
+  const h = heatOf(a);
+  const steps = traceLine(c.line)?.steps;
+  const at = h.burnsAt !== null ? steps?.[h.burnsAt]?.label : undefined;
+  const out: [string, any][] = [];
+  if (h.heat) out.push(['Forja', `Al rojo: ${h.heat} de ${FORJA.maxHeat} brasas · ${h.cleanDays} de ${FORJA.cleanDays} días limpios${at ? ` · se quema en ${at}` : ''}`]);
+  else if (h.forged) out.push(['Forja', 'Forjada: tras fallar, salió limpia tres días distintos']);
+  out.push(['Últimos intentos', (
+    <span class="acard-tries" role="img" aria-label={a.map((x) => (x.ok ? 'limpio' : 'fallo')).join(', ')}>
+      {a.map((x) => <i class={x.ok ? 'ok' : 'ko'} title={`${fmtDay(x.d)} · ${x.ok ? 'limpio' : `fallo${typeof x.p === 'number' && steps?.[x.p] ? ` en ${steps[x.p].label}` : ''}`}`}>{x.ok ? '✓' : '✗'}</i>)}
+    </span>
+  )]);
+  return out;
 }
 
 /** A line's state by its clock, as the file says it. */
@@ -274,7 +296,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           rep, line, index, metal: metalOf.get(line) ?? null, ranks: rankOf.get(line) ?? { p: null, e: null, n: 0 }, grey: false,
           p, share: shareOf.get(line) ?? null, fen: t?.endFen ?? null, moves: Math.ceil(plyCount(line) / 2), plies: plyCount(line),
           labels: t?.steps.map((x) => x.label) ?? [], own: t?.steps.map((x) => x.turn === rep.color) ?? [], no: noOf.get(index) ?? index + 1, diverge: dex.diverge[index], stat: dep?.stats?.[lineFp(rep.color, line)] ?? null,
-          clock: null as string | null, lapse: null as LineState | null,
+          clock: null as string | null, lapse: null as LineState | null, attempts: progress?.lines[lineKey(line)],
         };
         const medal = byFp.get(lineFingerprint(rep.color, line));
         if (medal) {
@@ -623,6 +645,7 @@ function CardSheet({ card: c, onClose, onReview }: { card: Card; onClose(): void
     ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
     ['Se separa en', c.labels[c.diverge] ?? '—'],
     ['Longitud', `${c.moves} jugadas`],
+    ...forjaFacts(c),
     ...(c.state === 'earned' && c.clock && c.lapse ? [['Último acierto limpio', `${agoText(daysSince(c.clock, localDay()))} · ${LAPSE_NAME[c.lapse]}`] as [string, any]] : []),
     ...(c.state === 'earned' && c.medal ? [['Ganada', `${c.grey ? 'con Netero' : 'en una partida'}, el ${fmtDate(c.grey ? c.medal.first : c.medal.firstGame ?? c.medal.first)}${c.medal.count > 1 ? ` · ${c.medal.count} veces sin errores${!c.grey && c.medal.games! < c.medal.count ? ` (${c.medal.games} en partida)` : ''}` : ''}`] as [string, any]] : []),
     ['Tus elecciones', !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>{' '}</>)}</> : 'Todas son la principal de los maestros'],
