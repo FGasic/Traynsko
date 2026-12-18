@@ -10,7 +10,9 @@ import { SessionCompare } from './Progreso';
 import type { AwardResult } from './TrainScreen';
 import type { Line, RepMeta, Repertoire } from '../../shared/types';
 import { lineFingerprint } from '../../shared/atlas';
-import { localDay, notaText, recordFor, topKey, type NeteroRecord, type NeteroScope, type NeteroState, type NeteroSummary } from '../../shared/netero';
+import { addAttempts, localDay, notaText, recordFor, sessionAttempts, topKey, type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type NeteroSummary } from '../../shared/netero';
+import { forjaChange } from '../../shared/forja';
+import { lineTitleOf } from '../../shared/repertoire';
 import { CAMPAIGN, type CampaignFinish, type CampaignOutcome, type CampaignView } from '../../shared/campaign';
 import { lineKey } from '../../shared/picks';
 import { CampaignCard, CampaignGame, CampaignResultSheet, type GameEnd } from './Campaign';
@@ -71,6 +73,10 @@ interface Props {
   onReviewTaken(): void;
   /** Progreso: the lines due for review (gone cold or to review), the oldest first; the Campaign makes room for them */
   due: string[];
+  /** Forja: the hot lines, the hottest first (the Campaign takes them first) */
+  hot: string[];
+  /** Progreso's attempts before this session (account only): the report says what the session did to each line's heat */
+  progress: NeteroLog | null;
 }
 
 /** The rival's reply of the line, and the first move of a line. */
@@ -90,6 +96,8 @@ type Report = {
   state: 'saving' | 'saved' | 'error' | 'guest';
   result?: NeteroResult;
   message?: string;
+  /** Forja: the lines this session heated, cooled a step or forged (their titles) */
+  forja?: { heated: string[]; cooled: string[]; forged: string[] };
 };
 
 type Banner = { text: string; kind: 'good' | 'bad' | 'info' };
@@ -357,6 +365,7 @@ export function NeteroScreen(p: Props) {
       score: { nota: live.nota, precision: live.precision, ritmo: live.ritmo, meanMs: live.nodes ? live.thinkMs / live.nodes : 0 },
       fails: x.failList,
       state: pRef.current.account ? 'saving' : 'guest',
+      forja: forjaOf(x, summary),
     };
     setReport(rep);
     bump();
@@ -367,7 +376,9 @@ export function NeteroScreen(p: Props) {
   function startCampaign(startLevel?: number) {
     const v = pRef.current.campaign;
     if (!v) return;
-    const plan = planCampaign(pRef.current.reps, pRef.current.off, pRef.current.netero?.queue ?? [], CAMPAIGN.lines, Math.random, pRef.current.due);
+    // the hot lines first (Forja), then the review queue (what the Forja has not seen yet, or without the log)
+    const first = [...new Set([...pRef.current.hot, ...(pRef.current.netero?.queue ?? [])])];
+    const plan = planCampaign(pRef.current.reps, pRef.current.off, first, CAMPAIGN.lines, Math.random, pRef.current.due);
     if (!plan.lines.length) return;
     setCamp({
       v: 1, worldId: pRef.current.worldId, day: localDay(), phase: 'memory', lines: plan.lines.map((x) => x.key),
@@ -393,6 +404,17 @@ export function NeteroScreen(p: Props) {
   }
 
   /** The memory phase is over: the game's line and rival are drawn, and the result goes to the server in the background. */
+  /** What the session did to the heat of its lines, by title (needs the attempts read before it: account only). */
+  function forjaOf(x: NeteroRun, summary: NeteroSummary): Report['forja'] {
+    const before = pRef.current.progress?.lines;
+    if (!pRef.current.account || !before) return undefined;
+    const add = sessionAttempts(summary);
+    const ch = forjaChange(before, addAttempts(before, add), add.map((a) => a.k));
+    const title = new Map(x.plan.lines.map((l) => [l.key, lineTitleOf(l.line)]));
+    const t = (ks: string[]) => ks.map((k) => title.get(k) ?? '').filter(Boolean);
+    return { heated: t(ch.heated), cooled: t(ch.cooled), forged: t(ch.forged) };
+  }
+
   function memoryPhaseDone(x: NeteroRun, summary: NeteroSummary) {
     const live = x.live;
     const keys = x.plan.lines.map((l) => l.key);
@@ -1003,6 +1025,20 @@ function gameItem(reps: Repertoire[], key: string): { rep: Repertoire; line: Lin
   return null;
 }
 
+/** Forja at the end of a session: the lines it heated, cooled a step toward forging, or forged. */
+function ForjaNote({ f }: { f: NonNullable<Report['forja']> }) {
+  if (!f.heated.length && !f.cooled.length && !f.forged.length) return null;
+  const names = (xs: string[]) => (xs.length <= 3 ? xs.join(', ') : `${xs.slice(0, 3).join(', ')} y ${xs.length - 3} más`);
+  return (
+    <div class="nt-forja" aria-label="Forja">
+      <span class="eyebrow"><Icon name="flame" size={14} />Forja</span>
+      {f.forged.length > 0 && <p class="forged"><b>{f.forged.length === 1 ? 'Línea forjada' : `${f.forged.length} líneas forjadas`}:</b> {names(f.forged)}</p>}
+      {f.heated.length > 0 && <p class="heated"><b>Se calentó:</b> {names(f.heated)}</p>}
+      {f.cooled.length > 0 && <p><b>Se enfrió un día:</b> {names(f.cooled)}</p>}
+    </div>
+  );
+}
+
 function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, onLobby, onAtlas }: {
   report: Report; account: boolean; signingIn: boolean;
   onRetry(): void; onLogin(): void; onAgain(): void; onLobby(): void; onAtlas(): void;
@@ -1037,6 +1073,7 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
         </dl>
         <p class="nt-formula">{summary.firstTry} de {summary.nodes} jugadas a la primera · ritmo {pct(score.ritmo)} → nota {notaText(score.nota)}</p>
         {state === 'saved' && result?.recordable && <SessionCompare nota={score.nota} meanMs={score.meanMs} totalMs={summary.totalMs} device={summary.device} result={result} />}
+        {report.forja && <ForjaNote f={report.forja} />}
 
         {state === 'saving' && <div class="save-ask"><p class="save-msg"><span class="spinner small" />Guardando…</p></div>}
         {state === 'error' && (

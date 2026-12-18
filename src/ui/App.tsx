@@ -18,6 +18,7 @@ import { LichessLinkContext, type LichessLink } from './MoveGuide';
 import { lineFingerprint, type Medal } from '../../shared/atlas';
 import { lineKey } from '../../shared/picks';
 import { dueKeys, lineClock } from '../../shared/progress';
+import { hotKeys } from '../../shared/forja';
 import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
@@ -257,7 +258,7 @@ export function App() {
   const neteroState = session && netero?.world === session.world.id ? netero.state : null;
   // Progreso: read each time the Atlas or Netero opens, so what Netero and the games just recorded is there (without it, the emblems still give the clock)
   const loadProgress = () => {
-    if (!user || !session || !loaded || (tab !== 'atlas' && tab !== 'netero')) return;
+    if (!user || !session || !loaded || (tab !== 'atlas' && tab !== 'netero' && tab !== 'library')) return;
     const wid = session.world.id;
     api.progress(session.token).then((log) => setProgress({ world: wid, log })).catch((e) => { handleAuth(e); });
   };
@@ -668,6 +669,8 @@ export function App() {
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
   const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
   // Progreso: the won lines gone cold or to review, the oldest first (the Campaign makes room for them)
+  // Forja: the hot lines, the hottest first
+  const hot = useMemo(() => hotKeys(progressLog?.lines), [progressLog]);
   const due = useMemo(() => {
     if (!medals) return [];
     const byFp = new Map(medals.map((m) => [m.fp, m]));
@@ -835,6 +838,8 @@ export function App() {
                 review={review?.world === session.world.id ? review : null}
                 onReviewTaken={() => setReview(null)}
                 due={due}
+                hot={hot}
+                progress={progressLog}
               />
             </div>
             {tab === 'library' && (
@@ -850,6 +855,7 @@ export function App() {
                   autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
                   coverage={coverage} onCoverage={changeCoverage}
                   order={order} onOrder={changeOrder}
+                  attempts={progressLog?.lines ?? null}
                   dep={dep?.world === session.world.id ? dep.dep : undefined}
                   job={job?.worldId === session.world.id ? job : null} onDepurate={depurate}
                 />
