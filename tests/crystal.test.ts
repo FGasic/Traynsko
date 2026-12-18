@@ -1,7 +1,10 @@
 // Cristalización: the annotated PGN reader (shared/pgnTree.ts) and the decisions on its tree (shared/crystal.ts).
 import { Chess } from 'chess.js';
 import { NAG, commentText, readStudy, studyLines, nodesOf, type SNode } from '../shared/pgnTree';
-import { CRYSTAL, acceptDefaults, fileNamer, marksOf, chaptersOf, crystalLines, guessColor, initDecisions, lineChance, lineMarks, lineUci, ownChoices, proposals, refreshChoices, setProposal, toAsk, toLines } from '../shared/crystal';
+import {
+  CRYSTAL, analyseLines, branchAt, chaptersOf, chosenOf, cleanDecisions, crystalLines, fileNamer, graphOf, guessColor, initDecisions, kindOf, lineUci,
+  ownChoices, ownReasons, propose, refreshChoices, setDrop, toAsk, toLines, trunkMoves, type LineInfo,
+} from '../shared/crystal';
 import { posKey } from '../shared/repertoire';
 import type { CovAnswer } from '../shared/coverage';
 
@@ -82,12 +85,6 @@ check(ownChoices(s, { color: 'w', skip: [2] }).length === 3, 'a game left out: i
   check(Object.keys(r.own).length === 3 && Object.values(r.own).every((u) => u !== 'zzzz'), 'refresh: choices no longer asked go, unknown picks take the default');
 }
 
-{
-  const mk = marksOf(s);
-  check(mk.get(mid(`${main} e5 O-O Nc6 d5 Nb8`)) === 'comentario' && mk.get(mid(`${main} e5 O-O Nc6 d5 Nb8 Be3`)) === 'comentario', 'marks: a commented move, and the moves before it');
-  check(mk.get(mid(`${main} e5 O-O Nc6 d5 Ne7 Ne1 Nd7 Be3`)) === 'partida modelo' && mk.get(mid(`${main} c5`)) === null, 'marks: a move only a model game plays; nothing below 6...c5');
-}
-
 /* ---------- the lines as decided ---------- */
 const L = (dec = dec0) => crystalLines(s, dec).map(lineUci);
 const uci = (sans: string) => { const c = new Chess(); return sans.split(' ').map((x) => { const m = c.move(x); return m.from + m.to; }).join(' '); };
@@ -99,10 +96,6 @@ const uci = (sans: string) => { const c = new Chess(); return sans.split(' ').ma
   check(L().includes(uci(`${main} c5 d5 e6 O-O exd5 cxd5 Re8 Nd2`)), 'the c5 line, to 10.Nd2 (not 10.h3?!)');
   check(!L().some((u) => u.includes(at(`${main} e5 O-O Nc6 d5 Ne7 b4`).uci + ' ')), 'the alternative not chosen is out');
   check(!L().some((u) => u.startsWith(uci('d4 Nf6 c4 g6 Nc3 Bg7 Nf3'))), 'the other move order (4.Nf3) is out with 4.e4 chosen');
-  const lm = lineMarks(ls);
-  check(lm.get(ls.find((l) => lineUci(l).endsWith(at(`${main} e5 O-O Nc6 d5 Nb8 Be3`).uci))!) === 'comentario', 'a line with a comment of its own is marked');
-  check(lm.get(ls.find((l) => lineUci(l).endsWith(at(`${main} c5 d5 e6 O-O exd5 cxd5 Re8 Nd2`).uci))!) === null, 'a line without one is not');
-  check(lm.get(ls.find((l) => lineUci(l).endsWith(at(`${main} e5 O-O Nc6 d5 Ne7 Ne1 Nd7 Nd3`).uci))!) === '!', 'a ! after it branches off (9.Ne1!) marks it');
 }
 {
   // another move order chosen: it reaches the same positions, so the file's lines go on from there
@@ -115,81 +108,154 @@ const uci = (sans: string) => { const c = new Chess(); return sans.split(' ').ma
   const both = readStudy('1. d4 Nf6 2. g3 g6 3. Bg2 Bg7 4. Nf3 O-O (4... d6 5. O-O) 5. O-O d6 6. c4 * \n\n[White "B"]\n\n1. d4 g6 2. g3 Bg7 3. Bg2 Nf6 4. Nf3 O-O 5. O-O d6 6. c4 *');
   const lb = crystalLines(both, initDecisions(both, 'w')).map(lineUci);
   check(lb.length === 3 && lb.includes(uci('d4 g6 g3 Bg7 Bg2')) && lb.filter((u) => u.endsWith('c2c4')).length === 1, `a transposition is gone through once; the other order ends where it joins, on the player's move (${lb.length})`);
-  const h = { ...dec0, drop: { [mid(`${main} e5 O-O Nc6 d5 Nb8`)]: 'hand' as const } };
+  const h = setDrop(dec0, mid(`${main} e5 O-O Nc6 d5 Nb8`), true);
   check(L(h).length === 2 && !L(h).some((u) => u.includes(at(`${main} e5 O-O Nc6 d5 Nb8`).uci)), 'a move taken out by hand: its line goes');
-  const c = { ...dec0, cut: { [mid(`${main} e5 O-O Nc6 d5`)]: true as const } };
-  check(L(c).includes(uci(`${main} e5 O-O Nc6 d5`)) && L(c).length === 2, 'a cut: the lines below end there, as one');
+  check(L(setDrop(h, mid(`${main} e5 O-O Nc6 d5 Nb8`), false)).length === 3, '…and put back');
   check(crystalLines(s, { ...dec0, skip: [0, 1, 2, 3, 4] }).length === 0, 'every game left out: no lines');
   check(L({ ...dec0, skip: [0, 2, 3] }).length === 1, 'games left out: only the lines of the others');
 }
 
+/* ---------- decisions kept on the device ---------- */
+check(cleanDecisions(null) === null && cleanDecisions({ color: 'x' }) === null, 'damaged decisions: none');
+{
+  const old = cleanDecisions({ color: 'w', skip: [1, 'a'], own: { k: 'e2e4', j: 3 }, drop: { a: 'hand', b: 'freq', c: true }, cut: { z: true }, kept: { y: true } })!;
+  check(old.skip.join() === '1' && Object.keys(old.own).join() === 'k' && Object.keys(old.drop).join() === 'a,c' && !Object.keys(old.pick).length && old.target === CRYSTAL.target,
+    'an older version\'s decisions: what was taken out by hand stays; the old proposals, cuts and the rest go');
+  check(cleanDecisions({ ...old, target: 30, pick: { x: true, y: 'no' } })!.target === 30 && Object.keys(cleanDecisions({ ...old, pick: { x: true, y: 'no' } })!.pick).join() === 'x', 'target and picks kept');
+}
+
 /* ---------- what the databases say ---------- */
 const play = (sans: string) => { const c = new Chess(); for (const x of sans.split(' ')) c.move(x); return c; };
-const ans = (moves: [string, number][], other = 0): CovAnswer['masters'] => {
-  const ms = moves.map(([u, g]) => ({ uci: u, san: '', white: Math.round(g / 3), draws: Math.round(g / 3), black: g - 2 * Math.round(g / 3) }));
+/** a database's answer: moves as [uci, games, White's score], and games of other moves */
+const db = (moves: [string, number, number][], other = 0, otherScore = 0.5): NonNullable<CovAnswer['masters']> => {
+  const ms = moves.map(([u, g, sc]) => ({ uci: u, san: '', white: Math.round(g * sc), draws: 0, black: g - Math.round(g * sc) }));
+  const w = ms.reduce((a, m) => a + m.white, 0) + Math.round(other * otherScore);
   const tot = moves.reduce((a, [, g]) => a + g, 0) + other;
-  return { white: Math.round(tot / 3), draws: Math.round(tot / 3), black: tot - 2 * Math.round(tot / 3), moves: ms };
+  return { white: w, draws: 0, black: tot - w, moves: ms };
 };
 const answers = new Map<string, CovAnswer>();
-const put = (sans: string, masters: CovAnswer['masters'], lichess: CovAnswer['lichess'] = null) => {
-  const c = play(sans);
-  const san = (u: string) => { const x = new Chess(c.fen()); const m = x.move({ from: u.slice(0, 2), to: u.slice(2, 4) }); return m.san; };
+const put = (sans: string | null, masters: CovAnswer['masters'], lichess: CovAnswer['lichess'] = null, into = answers) => {
+  const c = sans ? play(sans) : new Chess();
+  const san = (u: string) => new Chess(c.fen()).move({ from: u.slice(0, 2), to: u.slice(2, 4) }).san;
   for (const d of [masters, lichess]) d?.moves.forEach((m) => { m.san = san(m.uci); });
-  answers.set(posKey(c), { masters, lichess });
+  into.set(posKey(c), { masters, lichess });
 };
-put(main, ans([[at(`${main} e5`).uci, 900], [at(`${main} c5`).uci, 60]]));                         // 6...c5: 6 %
-put(`${main} e5 O-O Nc6 d5`, ans([[at(`${main} e5 O-O Nc6 d5 Ne7`).uci, 900], [at(`${main} e5 O-O Nc6 d5 Nb8`).uci, 40]])); // 8...Nb8: 4 %
-put(`${main} c5 d5 e6 O-O exd5 cxd5`, ans([], 3), ans([], 5));                                     // after 9.cxd5: thin
+const u = (sans: string) => at(sans).uci;
+const P0 = main, P1 = `${main} e5 O-O Nc6 d5`, P2 = `${main} e5 O-O Nc6 d5 Ne7 Ne1`, P3 = `${main} e5 O-O Nc6 d5 Ne7`;
+const endC = `${main} c5 d5 e6 O-O exd5 cxd5 Re8 Nd2`;
+// 6...c5: 6 % of the masters (does not count there), a quarter of Lichess (a human plan)
+put(P0, db([[u(`${P0} e5`), 900, 0.55], [u(`${P0} c5`), 60, 0.5]]), db([[u(`${P0} e5`), 9000, 0.55], [u(`${P0} c5`), 3000, 0.5]]));
+// 8...Nb8?!: 4 % of the masters, and played in Lichess
+put(P1, db([[u(`${P1} Ne7`), 900, 0.5], [u(`${P1} Nb8`), 40, 0.6]]), db([[u(`${P1} Ne7`), 5000, 0.52], [u(`${P1} Nb8`), 400, 0.7]]));
+// 9.Ne1: most play 9.Nd2 in Lichess, and score 10 points less
+put(P3, null, db([[u(`${P3} Ne1`), 300, 0.6], ['f3d2', 1000, 0.5]]));
+// 9...Nd7: scores 66 %, but so does the position (61 %): not an error
+put(P2, null, db([[u(`${P2} Nd7`), 2000, 0.66]], 2000, 0.56));
+// the end of the c5 line: White scores 65 % in Lichess
+put(endC, null, db([], 100, 0.65));
+const infos = analyseLines(s, dec0, answers);
+const info = (sans: string) => infos.find((x) => x.key === mid(sans))!;
+const A = info(`${P2} Nd7 Nd3`), B = info(`${P1} Nb8 Be3`), C = info(endC);
+const kinds = (x: LineInfo) => x.reasons.map((r) => r.kind).join(',');
+check(infos.length === 3 && !!A && !!B && !!C, 'every line as decided, by its last move');
+check(A.main && !B.main && !C.main && B.split?.mid === mid(`${P1} Nb8`) && C.split?.mid === mid(`${P0} c5`), 'a line is main while every reply on it counts; else where it stops counting');
+check(Math.abs(A.chance - (900 / 960) * (900 / 940) * 1 * 0.5) < 1e-9, `a line's chance: the replies' shares (the file's where the bases do not know) (${A.chance})`);
 {
-  const ps = proposals(s, dec0, answers);
-  const prune = ps.filter((p) => p.kind === 'prune'), cut = ps.filter((p) => p.kind === 'cut');
-  check(prune.length === 2 && cut.length === 1, `two replies barely played, one place where the theory ends (${prune.length}/${cut.length})`);
-  const c5 = prune.find((p) => p.move.mid === mid(`${main} c5`))!, nb8 = prune.find((p) => p.move.mid === mid(`${main} e5 O-O Nc6 d5 Nb8`))!;
-  check(!!c5 && c5.db === 'masters' && Math.abs(c5.share! - 60 / 960) < 1e-9 && c5.games === 60 && c5.lines === 1 && c5.guard === null, '6...c5: 6 % of the masters, one line, nothing marked');
-  check(c5.path.map((m) => m.san).join(' ') === `${main} c5`, 'a proposal shows the way to it');
-  check(!!nb8 && nb8.guard === 'comentario', '8...Nb8: its line has a comment, so it is guarded');
-  check(ps.every((p) => p.inside === null), 'nothing inside a guarded proposal here');
-  check(cut[0].move.mid === mid(`${main} c5 d5 e6 O-O exd5 cxd5`) && cut[0].left!.masters === 3 && cut[0].left!.lichess === 5 && cut[0].guard === null, 'after 9.cxd5 both bases are thin: cut there');
-  const d1 = acceptDefaults(dec0, ps);
-  check(d1.drop[c5.move.mid] === 'freq' && !d1.drop[nb8.move.mid] && d1.cut[cut[0].move.mid], 'defaults: the unguarded ones accepted, the guarded one not');
-  check(L(d1).length === 2, 'accepted: 6...c5 out');
-  check(proposals(s, d1, answers).length === 2, 'accepted proposals are still listed (to be turned down), but nothing below them');
-  const d2 = setProposal(d1, nb8, true);
-  check(L(d2).length === 1 && d2.drop[nb8.move.mid] === 'freq', 'a guarded proposal accepted by hand');
-  const d3 = setProposal(d2, c5, false);
-  check(L(d3).length === 2 && d3.kept[c5.move.mid] && L(d3).includes(uci(`${main} c5 d5 e6 O-O exd5 cxd5`)), 'turned down: back (and its cut still there)');
-  check(!acceptDefaults(d3, proposals(s, d3, answers)).drop[c5.move.mid], '…and not accepted again by default');
-  const ch = lineChance(crystalLines(s, d1).find((l) => lineUci(l) === uci(`${main} e5 O-O Nc6 d5 Ne7 Ne1 Nd7 Nd3`))!, answers, 'w');
-  check(Math.abs(ch - (900 / 960) * (900 / 940)) < 1e-9, "a line's chance: the shares of the replies the bases know");
+  const t = A.reasons.find((r) => r.kind === 'tactic'), f = A.reasons.find((r) => r.kind === 'fail');
+  check(!!t && /9\.Ne1!/.test(t.text) && A.line.moves[t.at].san === 'Ne1', 'a tactic: the ! of a move of the player\'s');
+  check(!!f && /9\.Nd2|Nd2/.test(f.text) && /10 puntos/.test(f.text) && A.line.moves[f.at].san === 'Ne1', `where the player's side goes wrong: the popular 9.Nd2, 10 points worse (${f?.text})`);
+  check(!A.reasons.some((r) => r.kind === 'error'), 'a reply that scores like the rest of its position is no error');
 }
 {
-  // a proposal inside a guarded one still waiting: it only matters if that one is turned down
-  const mk = new Map(marksOf(s));
-  mk.set(mid(`${main} c5`), 'comentario');                       // as if 6...c5 had a comment
-  const ps = proposals(s, dec0, answers, mk);
-  const c5 = ps.find((p) => p.move.mid === mid(`${main} c5`))!;
-  const cx = ps.find((p) => p.kind === 'cut')!;
-  check(c5.guard === 'comentario' && c5.inside === null && cx.inside === c5.move.mid, 'the cut inside a guarded 6...c5 still waiting: marked as inside it');
-  check(acceptDefaults(dec0, ps).cut[cx.move.mid] && !acceptDefaults(dec0, ps).drop[c5.move.mid], 'defaults: the guarded one waits, what is inside it is accepted');
-  const kept = setProposal(dec0, c5, false);
-  check(proposals(s, kept, answers, mk).every((p) => p.inside === null), 'the guarded one turned down: what is inside it is asked');
+  const b = new Map(answers);
+  put(P2, null, db([[u(`${P2} Nd7`), 2000, 0.66]], 2000, 0.48), b);
+  const e = analyseLines(s, dec0, b).find((x) => x.key === A.key)!.reasons.find((r) => r.kind === 'error');
+  check(!!e && /9\.\.\.Nd7 se juega: 2000 partidas/.test(e.text) && /66%/.test(e.text), `a reply played and clearly worse than the rest of its position: a rival's error (${e?.text})`);
+}
+check(B.reasons.some((r) => r.kind === 'error' && /8\.\.\.Nb8\?/.test(r.text) && B.line.moves[r.at].san === 'Nb8'), "a reply the file marks as bad and that is played: a rival's error");
+check(B.reasons.some((r) => r.kind === 'promised' && /Plan sencillo/.test(r.text) && r.at === B.line.moves.length - 1), 'a line ending in a comment: a Tierra Prometida');
+check(!B.reasons.some((r) => r.kind === 'human'), 'a reply rare in Lichess too is no human plan');
+check(C.reasons.some((r) => r.kind === 'human' && /25% en Lichess, 6% en Maestros/.test(r.text)), `a reply the masters barely play and Lichess does: a human plan (${kinds(C)})`);
+check(C.reasons.some((r) => r.kind === 'promised' && /65%/.test(r.text)), 'a line that scores well in practice: a Tierra Prometida');
+check(C.reasons[0].kind === 'promised', 'reasons by kind: a Tierra Prometida first');
+{
+  // the file's verdict for the player, at the end
+  const v = readStudy('1. e4 e5 2. Nf3 Nc6 3. Bb5 $16 *');
+  const r = analyseLines(v, initDecisions(v, 'w'), new Map())[0].reasons;
+  check(r.length === 1 && r[0].kind === 'promised' && /±/.test(r[0].text), 'a line the file judges ± for the player: a Tierra Prometida');
+  check(analyseLines(v, initDecisions(v, 'b'), new Map()).every((x) => !x.reasons.some((y) => y.kind === 'promised')), '…not if the player is the other side');
 }
 {
-  // asking: a move deeper each round, and nothing below what is taken out
+  // a model game: its line, shortened to CRYSTAL.modelTail after it leaves the rest of the file
+  const k = at(`${P2} Nd7`).key;
+  const d = { ...dec0, own: { ...dec0.own, [k]: u(`${P2} Nd7 Be3`) } };
+  const m = analyseLines(s, d, answers).find((x) => x.line.moves.some((y) => y.san === 'Be3' && y.no === 10))!;
+  check(!!m && m.line.moves.at(-1)!.san === 'f3' && m.reasons.some((r) => r.kind === 'promised' && /Kasparov, G – Topalov, V/.test(r.text)), 'a line only a model game plays: a Tierra Prometida');
+  const keep = CRYSTAL.modelTail;
+  CRYSTAL.modelTail = 2;
+  const short = analyseLines(s, d, answers).find((x) => x.line.moves.some((y) => y.san === 'Be3' && y.no === 10))!;
+  CRYSTAL.modelTail = keep;
+  check(short.line.moves.at(-1)!.san === 'Be3', `a model game's tail cut short, on the player's move (${short.line.moves.map((x) => x.san).join(' ')})`);
+}
+{
+  const keep = CRYSTAL.theoryPly;
+  CRYSTAL.theoryPly = 10;
+  const t = analyseLines(s, dec0, answers).find((x) => x.key === A.key)!.reasons.find((r) => r.kind === 'theory');
+  CRYSTAL.theoryPly = keep;
+  check(!!t && /jugada 8/.test(t.text), `masters still playing it deep: very theoretical (${t?.text})`);
+}
+
+/* ---------- the proposal ---------- */
+{
+  const p = propose(infos, 3);
+  check(p.trunk.join() === A.key, 'the trunk: the main lines (here one)');
+  check(p.chosen.join() === [A.key, C.key, B.key].join(), 'the proposal: the trunk, then the interesting ones (the best Tierra Prometida first)');
+  const p2 = propose(infos, 2);
+  check(p2.chosen.join() === [A.key, C.key].join(), 'fewer wanted: the trunk keeps its share, the best interesting one');
+  const trunk = new Set(p.trunk), inT = trunkMoves(infos, p.trunk);
+  check(kindOf(A, trunk, inT) === 'trunk' && kindOf(C, trunk, inT) === 'promised' && kindOf(B, trunk, inT) === 'promised', 'groups: the trunk, and each line by its first reason');
+  check(branchAt(B, inT) === B.line.moves.findIndex((m) => m.san === 'Nb8') && ownReasons(B, inT).every((r) => r.at >= branchAt(B, inT)), 'a line\'s own reasons: from where it leaves the trunk');
+  check(chosenOf(infos, p, { [B.key]: false }).map((x) => x.key).join() === [A.key, C.key].join(), 'a proposed line taken out');
+  check(chosenOf(infos, p2, { [B.key]: true }).length === 3, 'a candidate put in');
+  // two lines with the same reason: one is enough
+  const twin: LineInfo = { ...C, key: 'twin', line: { ...C.line, moves: [...C.line.moves] } };
+  check(propose([...infos, twin], 10).chosen.filter((k) => k === C.key || k === 'twin').length === 1, 'one line for one reason');
+  // many lines that all count: the trunk takes the most likely first and stops at what is barely played
+  const many = Array.from({ length: 6 }, (_, i): LineInfo => {
+    const rep = { ...A.line.moves[1], mid: `r${i}`, side: 'b' as const };
+    return { ...A, key: `m${i}`, main: true, chance: 0.5 ** (i + 1), shares: new Map([[`r${i}`, 0.5 ** (i + 1)]]), reasons: [], line: { root: A.line.root, moves: [A.line.moves[0], rep] } };
+  });
+  const pm = propose(many, 4);
+  check(pm.trunk.join() === 'm0,m1,m2,m3,m4,m5'.split(',').filter((_, i) => 0.5 ** (i + 1) >= CRYSTAL.minMass).join() && pm.chosen.join() === 'm0,m1,m2,m3', `the trunk by how often each reply comes up, cut to the target (${pm.trunk.join()} / ${pm.chosen.join()})`);
+}
+
+{
+  // asking: the start first, a move deeper each round, nothing below what the bases barely know or a reply that does not count
+  const g = graphOf(s);
   const a = new Map<string, CovAnswer>();
+  const root = s.roots[0].key;
   const q1 = toAsk(s, dec0, a);
-  check(q1.length === 1 && q1[0].key === posKey(play('d4')), 'first round: the position after 1.d4');
-  a.set(q1[0].key, { masters: null, lichess: null });
+  check(q1.length === 1 && q1[0].key === root, 'first round: the starting position');
+  put(null, db([[u('d4'), 1000, 0.5]]), null, a);
   const q2 = toAsk(s, dec0, a);
-  check(q2.length === 1 && q2[0].key === posKey(play('d4 Nf6 c4')), 'next round: a move deeper');
-  const full = new Map(answers);
-  for (const n of all) if (!full.has(n.key)) full.set(n.key, { masters: null, lichess: null });
+  check(q2.length === 1 && q2[0].key === posKey(play('d4')), 'next round: a move deeper');
+  a.set(posKey(play('d4')), { masters: null, lichess: null });
+  check(toAsk(s, dec0, a).length === 0, 'a position the bases do not know: nothing asked below it');
+  // everything known, each move of the file played as much
+  const full = new Map<string, CovAnswer>();
+  for (const key of [root, ...all.map((n) => n.key)]) {
+    const out = (g.out.get(key) ?? []);
+    const fen = out[0]?.fromFen;
+    if (!fen) { full.set(key, { masters: null, lichess: null }); continue; }
+    const ms = out.map((m) => ({ uci: m.uci, san: m.san, white: 50, draws: 0, black: 50 }));
+    full.set(key, { masters: { white: 50 * ms.length, draws: 0, black: 50 * ms.length, moves: ms }, lichess: null });
+  }
+  for (const [k, v] of answers) if (v.masters) full.set(k, v);
   check(toAsk(s, dec0, full).length === 0, 'everything answered: nothing to ask');
-  const d1 = acceptDefaults(dec0, proposals(s, dec0, answers));
   const some = new Map(full);
-  some.delete(posKey(play(`${main} c5 d5`))); some.delete(posKey(play(`${main} e5 O-O Nc6 d5 Ne7 Ne1`)));
-  const left = toAsk(s, d1, some, 500).map((x) => x.key);
-  check(left.length === 1 && left[0] === posKey(play(`${main} e5 O-O Nc6 d5 Ne7 Ne1`)), 'below a reply taken out: nothing asked; elsewhere, yes');
+  some.delete(posKey(play(`${P0} c5 d5`))); some.delete(posKey(play(P2)));
+  const left = toAsk(s, dec0, some, 500).map((x) => x.key);
+  check(left.length === 1 && left[0] === posKey(play(P2)), 'below a reply that does not count (6...c5): nothing asked; elsewhere, yes');
 }
 
 /* ---------- chapters and naming ---------- */
