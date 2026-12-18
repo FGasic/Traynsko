@@ -106,7 +106,7 @@ if __name__ == '__main__':
                 page.wait_for_timeout(500); page.mouse.click(*sq(LINE[i][:2])); page.wait_for_timeout(50); page.mouse.click(*sq(LINE[i][2:4]))
             ok &= check(page, f'{name}: mid-line')
             tabs = page.locator('.tab')
-            for t in ['Partidas', 'Bots', 'Ajustes']:
+            for t in ['Partidas', 'Biblioteca', 'Atlas', 'Ajustes', 'Netero']:
                 tabs.filter(has_text=t).click(); page.wait_for_timeout(1300)
                 tabs.filter(has_text='Entrenar').click()
                 ok &= check(page, f'{name}: back from {t}')

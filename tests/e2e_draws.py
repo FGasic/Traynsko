@@ -1,7 +1,9 @@
 # Draws against the bot: the player's offer and the bot's own offer in a dead rook ending.
-# Run `npm run dev` first (fresh data). Needs Node (tests/safe_move.mjs picks the player's quiet moves).
+# Run `DEV_FAKE_LICHESS=1 npm run dev` first (fresh data). Needs Node (tests/safe_move.mjs picks the player's quiet moves).
+# Traynsko is used only with an account: the page signs in and opens the repertoire by its (transition) key.
 import sys, json, subprocess
 from playwright.sync_api import sync_playwright
+from qa_util import enter_with_key
 SHOTS = sys.argv[1]
 BASE = 'http://localhost:8790'
 LINE = ['a1a7', 'a7a6']   # the player's moves of the line (White); the book plays ...Kf6
@@ -39,8 +41,7 @@ with sync_playwright() as p:
     page.get_by_role('button', name='Añadir a Finales').click(); page.wait_for_timeout(700)
     page.get_by_role('button', name='Todos los repertorios').click(); page.wait_for_timeout(300)
     page.get_by_role('button', name='Salir de la Sala').click(); page.wait_for_timeout(600)
-    page.fill('#key-name', 'Prueba'); page.fill('#key-pass', 'finales1'); page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click()
-    page.wait_for_timeout(2500)
+    enter_with_key(page, 'finales1', 'Prueba')
     page.locator('.train .start-btn').click(); page.wait_for_timeout(700)
 
     # A) the player offers a draw in an equal rook ending: accepted at once

@@ -1,11 +1,12 @@
 # La Campaña and the Top 3 in the browser: starting level, memory phase with a fail, the game from the end of the line,
 # carrying on after reloading, the resignation warning, the result, the Atlas, Entrenar's reminder, the Top 3 with two
 # accounts and hiding from rankings, phones.
-# Run `DEV_FAKE_LICHESS=1 npm run dev` first; lichess.org is simulated (the code returned is the username).
+# Run `DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev` first; lichess.org is simulated (the code returned is the username).
+# Traynsko is used only with an account: each page signs in and opens the repertoire by its (transition) key.
 import sys, json, os
 from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright
-from qa_util import BASE, make_world, new_key, new_context
+from qa_util import BASE, make_world, new_key, new_context, enter_with_key
 
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/qa'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,13 +65,7 @@ def play_game(page, until_move, limit=600):
     return game(page)
 
 def enter(page, key, name):
-    page.goto(BASE); page.wait_for_timeout(800)
-    page.fill('#key-name', name); page.fill('#key-pass', key)
-    page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(1500)
-
-def sign_in(page):
-    page.locator('.tab', has_text='Netero').click(); page.wait_for_timeout(500)
-    page.locator('.nt-guest').get_by_role('button', name='Entrar con Lichess').click(); page.wait_for_timeout(2000)
+    enter_with_key(page, key, name)
     page.locator('.tab', has_text='Netero').click(); page.wait_for_timeout(800)
 
 key = new_key('camp')
@@ -85,10 +80,7 @@ with sync_playwright() as p:
     page = ctx.new_page()
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
-    enter(page, key, 'Franco')
-    page.locator('.tab', has_text='Netero').click(); page.wait_for_timeout(500)
-    check(page.locator('.camp-card').get_by_role('button', name='Entrar con Lichess').count() == 1, 'guest: the Campaign asks for an account')
-    sign_in(page)
+    enter(page, key, 'CampQA')
 
     # Entrenar reminds that today's Campaign is pending
     page.locator('.tab', has_text='Entrenar').click(); page.wait_for_timeout(800)
@@ -177,8 +169,7 @@ with sync_playwright() as p:
     ctx2.route('https://lichess.org/oauth*', lichess_as('BeaQA'))
     p2 = ctx2.new_page()
     p2.on('pageerror', lambda e: errors.append(str(e)))
-    enter(p2, key, 'Bea')
-    sign_in(p2)
+    enter(p2, key, 'BeaQA')
     p2.locator('.nt-scope').first.get_by_role('button', name='Empezar').click(); p2.wait_for_timeout(600)
     p2.locator('.netero .start-btn').click(); p2.wait_for_timeout(300)
     play_netero(p2, fail_first=True)
@@ -201,8 +192,7 @@ with sync_playwright() as p:
         c.route('https://lichess.org/oauth*', lichess_as(f'Movil{name}'))
         pg = c.new_page()
         pg.on('pageerror', lambda e: errors.append(str(e)))
-        enter(pg, key, 'Movil')
-        sign_in(pg)
+        enter(pg, key, f'Movil{name}')
         pg.screenshot(path=f'{SHOTS}/c20-{name}-card.png')
         pg.get_by_role('button', name='Empezar la Campaña').click(); pg.wait_for_timeout(600)
         pg.locator('.netero .start-btn').click(); pg.wait_for_timeout(300)
