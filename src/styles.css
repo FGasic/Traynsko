@@ -1497,6 +1497,52 @@ table.accounts a { color: inherit; text-decoration: none; }
 /* ---------------- 1b: the board editor, chapters, activity ---------------- */
 .sheet.xwide { width: min(1000px, 100%); }
 .add-head { flex-wrap: wrap; }
+
+/* «Cristalizar PGN» */
+.crystal-offer { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.crystal-offer span { flex: 1 1 260px; }
+.crystal .gate-head .crystal-title { min-width: 0; flex: 1; }
+.crystal .gate-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crystal-count { margin-left: auto; color: var(--text-dim); font-size: 14px; white-space: nowrap; }
+.crystal-count b { font-family: var(--font-display); font-size: 22px; color: var(--gold-hi); font-variant-numeric: lining-nums tabular-nums; }
+.crystal-steps { display: flex; gap: 4px; padding: 8px 20px; border-bottom: 1px solid var(--hair-soft); overflow-x: auto; }
+.crystal-step { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--text-dim); font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.crystal-step:hover { color: var(--text); }
+.crystal-step.on { border-color: var(--hair); background: var(--gold-soft); color: var(--gold-hi); }
+.crystal-step-no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid currentColor; font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.crystal-step.done .crystal-step-no { background: var(--gold-lo); border-color: var(--gold-lo); color: var(--gold-ink); }
+.crystal-body { display: flex; flex-direction: column; gap: 12px; }
+.crystal-lede { margin: 0; color: var(--text-dim); font-size: 15px; line-height: 1.5; }
+.crystal-lede b { color: var(--gold-hi); }
+.crystal-games, .crystal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.crystal-game { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: rgba(4, 10, 22, 0.35); cursor: pointer; }
+.crystal-game.off { opacity: .55; }
+.crystal-game-name { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.crystal-game-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crystal-game-name small { color: var(--text-mute); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crystal-path { font-variant-numeric: tabular-nums; color: var(--text); overflow-wrap: anywhere; }
+.crystal-choice { display: flex; align-items: flex-start; gap: 12px; padding: 10px; border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.45); }
+.crystal-choice .mini-board { width: 92px; height: 92px; flex: none; }
+.crystal-choice-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+.crystal-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.crystal-options .chip small { font-weight: 400; opacity: .8; }
+.crystal-warn { color: #f0a07a; font-size: 13.5px; }
+.crystal-section { display: flex; flex-direction: column; gap: 8px; }
+.crystal-section .panel-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+.crystal-section .panel-head .row-actions { margin-left: auto; }
+.crystal-prop, .crystal-line { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 3px; background: rgba(4, 10, 22, 0.35); }
+.crystal-prop.on, .crystal-line.on { border-color: var(--hair); background: rgba(220, 183, 94, 0.06); }
+.crystal-prop.wait { border-color: rgba(255, 138, 61, 0.45); border-left-width: 3px; }
+.crystal-prop-main, .crystal-line-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.crystal-line input { flex: none; width: 18px; height: 18px; accent-color: var(--gold); }
+.crystal-chapters ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.crystal-chapters li { padding: 4px 10px; border: 1px solid var(--hair-soft); border-radius: 3px; background: rgba(4, 10, 22, 0.35); font-size: 14px; }
+@media (max-width: 560px) {
+  .crystal-steps { padding: 6px 12px; }
+  .crystal-choice .mini-board { width: 72px; height: 72px; }
+  .crystal-step .lbl-long { display: none; }
+  .crystal-step.on .lbl-long { display: inline; }
+}
 .add-head .segmented { margin-left: auto; }
 .gate-body.drag { box-shadow: inset 0 0 0 2px var(--gold); }
 .builder { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }

@@ -862,6 +862,7 @@ export function App() {
                     coverage={coverage} onCoverage={changeCoverage}
                     order={order} onOrder={changeOrder}
                     attempts={progressLog?.lines ?? null}
+                    explorer={{ token: user?.lichess?.token ?? null, session: session.token }}
                     dep={dep?.world === session.world.id ? dep.dep : undefined}
                     job={job?.worldId === session.world.id ? job : null} onDepurate={depurate}
                   />

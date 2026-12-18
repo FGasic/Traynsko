@@ -110,6 +110,9 @@ export const prefs = {
   netero: (worldId: string) => get<Snapshot | null>('netero:' + worldId, null),
   saveNetero: (worldId: string, s: Snapshot | null) => put('netero:' + worldId, s),
   /** The Campaign of the day in a repertoire, as it stands on this device. */
+  /** «Cristalizar PGN»: the decisions on the last file worked on (its fingerprint), until its lines are saved */
+  crystal: () => get<{ hash: string; dec: import('../../shared/crystal').Decisions; at: number } | null>('crystal', null),
+  saveCrystal: (c: { hash: string; dec: import('../../shared/crystal').Decisions; at: number } | null) => put('crystal', c),
   campaign: (worldId: string) => get<CampaignLocal | null>('campaign:' + worldId, null),
   saveCampaign: (worldId: string, c: CampaignLocal | null) => put('campaign:' + worldId, c),
   lastName: () => get<string>('name', ''),

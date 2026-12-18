@@ -65,6 +65,21 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 ## Repertorios propios
 
 - **Nuevo repertorio**: nombre y color. Después, **Añadir líneas** (Biblioteca) desde un PGN subido, arrastrado o pegado: cada partida y **cada variante** es una línea, con nombre automático («Benko · Aceptada · 5.e3»).
+- **Cristalizar PGN** (*Añadir líneas › PGN › Cristalizar*): para un PGN de trabajo (un estudio de Lichess o un archivo de ChessBase, con variantes de más, alternativas propias y líneas muy largas). Un PGN con más de tres veces el límite en variantes va directo aquí (importarlo tal cual sigue siendo posible). El archivo no se cambia; las decisiones quedan en el dispositivo hasta guardar (`prefs.crystal`, por huella del archivo). Cuatro pasos:
+  1. **Material**: qué partidas del archivo entran y con qué color juegas (se adivina: el bando que menos ramifica).
+  2. **Tus jugadas**: en cada posición (transposiciones unidas) donde el archivo tiene varias jugadas tuyas, queda la principal del archivo, nunca una marcada con ? o ?!. Se puede cambiar.
+  3. **Frecuencia y teoría**: se consulta a Lichess por rondas, una jugada más profundo cada vez y como mucho 1.200 posiciones por consulta, con la misma caché y cuota que la Depuración. Se proponen dos cosas:
+     - quitar las respuestas del rival que no cuentan (las reglas de *Variantes no consideradas*);
+     - cortar tras tu jugada donde Maestros y Online tienen menos de 8 partidas.
+
+     Las propuestas se aceptan por defecto, salvo las protegidas: un comentario, un ! o una partida modelo por debajo. Esas esperan tu decisión, y lo que hay dentro de ellas se pregunta después.
+  4. **Sellar**: líneas terminadas en tu jugada, sin repetidas ni contenidas.
+     - Si no caben todas, entran las más probables y, por delante, las que tienen un comentario o un ! propio.
+     - *Descartar* quita una variante a mano.
+     - Los capítulos (hasta los que quedan de 10) se reparten donde las líneas se ramifican, con el nombre del capítulo del archivo que más tiene; las ramas sueltas van a «Otras líneas».
+     - Lo que ya está en el repertorio o lo contradice no se guarda, y la Depuración corre sola en la primera vez.
+
+  Lector en `shared/pgnTree.ts` (comentarios `{}` y `;`, `$n` y símbolos, `[%cal]`/`[%csl]`/`[%evp]`/`[#]` que no son comentarios, partidas fusionadas en un árbol: un archivo de 21 capítulos y 15.000 jugadas se lee en unos 2 s sin congelar la página) y motor en `shared/crystal.ts` (grafo de posiciones: cada posición se desarrolla una vez por su camino más corto y los otros órdenes terminan al transponer).
 - **Vista previa** antes de guardar: cada línea aparece como *Nueva*, *Alarga una línea* (sustituye a la guardada que es su comienzo), *Ya está*, *Sin jugadas tuyas* o *Contradicción*. Hay contradicción cuando en una misma posición (también por transposición) y con tu color al turno dos líneas juegan distinto: se explica con las jugadas y se resuelve con *Elegir esta* (las líneas que la contradicen se dejan fuera o se borran, avisando antes). Dos líneas que solo cambian el orden de las mismas jugadas (ver «Orden indistinto») no son contradicción: se guardan las dos.
 - **En el tablero** (*Añadir líneas › Tablero*): se juegan las jugadas de ambos bandos; unas flechas y unos botones muestran lo que el repertorio ya juega en esa posición (verde: tus jugadas; azul: respuestas del rival), y tocar una jugada de la lista vuelve a ella para ramificar. La línea se comprueba como una importación (nueva, alarga otra y la sustituye, ya está, contradicción) y se le sugiere nombre a partir de la línea de la que sale.
 - **Guía de jugadas** (junto al tablero de *Añadir líneas*, al estilo de Chessbook): en cada posición, las jugadas que se juegan, con el nombre de la apertura (lista abierta de Lichess), su porcentaje en partidas de **maestros** (o de jugadores de Lichess 1800+ en blitz, rápidas y clásicas cuando los maestros tienen pocas partidas), la **evaluación** de Stockfish en el dispositivo y la barra de **resultados**. Tocar una fila juega la jugada. Cuando le toca al rival, sus respuestas salen por frecuencia y las que aún no cubres se marcan «sin cubrir», con el porcentaje cubierto. Los datos vienen del explorador de Lichess a través del servidor (`POST /api/explorer`), con el token de la propia cuenta del jugador, y se guardan en caché para todos (`tr:ex:*`, 30 días los maestros y 7 Lichess). Sin token (cuentas que entraron antes de esto) se ofrece *Conectar con Lichess* una vez, y mientras tanto la guía muestra las mejores jugadas de Stockfish.
@@ -186,6 +201,7 @@ python3 qa_flow.py   /tmp/qa   # «Comenzar partida», engranaje, color contrari
 python3 qa_sharing.py /tmp/qa  # compartir: solo Lichess, invitar, «Nuevo», copiar, exportar, quitar, salir, claves, Sala
 python3 qa_library.py /tmp/qa  # Biblioteca: conjuntos, arrastrar (ratón y dedo), búsqueda por jugada, solo estas, otro dispositivo
 python3 qa_order.py  /tmp/qa   # líneas al azar o en orden: engranaje, Biblioteca, saltar, recargar, vuelta completa
+python3 qa_crystal.py /tmp/qa [otro.pgn]  # Cristalizar PGN: material, tus jugadas, Lichess simulado, sellar, retomar, móviles
 python3 qa_viewer.py /tmp/qa   # visor de líneas de la Biblioteca y constructor con cursor
 python3 qa_trayner.py /tmp/qa  # Trayner: carga de la red, jugadas humanas, tiempo variable, ajustes antiguos, sin red
 npx esbuild tests/harness/maia-probe.ts --bundle --format=iife --outfile=.dev/maia-probe.js
