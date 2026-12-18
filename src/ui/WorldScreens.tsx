@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { LineViewer, type ViewerStart } from './LineViewer';
 import type { AttemptLog } from '../../shared/netero';
 import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
 import type { Depuration, Gap } from '../../shared/coverage';
@@ -110,7 +111,10 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
 }) {
   // the panels below the lines (depuración, variantes, orden) come one frame later: the top shows at once
   const painted = useAfterPaint();
-  const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string } | null>(null);
+  /** `at`: the viewer's cursor (where to branch off or trim) */
+  const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string; at?: number } | null>(null);
+  /** the viewer of lines and its tree */
+  const [viewer, setViewer] = useState<ViewerStart | null>(null);
   const [answer, setAnswer] = useState<Gap | null>(null);
   const answerRep = answer ? reps.find((r) => answer.repIds.includes(r.id) && r.color === answer.color) ?? reps.find((r) => r.color === answer.color) : undefined;
   const hasLines = reps.some((r) => r.lines.length > 0);
@@ -156,7 +160,8 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           own ? null : <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Todavía no hay líneas en este repertorio.'}</p>
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
-            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts} />
+            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts}
+            onOpenLine={(v, ply) => setViewer({ kind: 'line', repId: v.rep.id, lineId: v.line.id, ply })} onOpenTree={() => setViewer({ kind: 'tree' })} />
         )}
       </section>
       {coverage && loaded && hasLines && painted && (
@@ -167,15 +172,19 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           <OrderPanel reps={reps} order={order} coverage={coverage} onOrder={onOrder} />
         </>
       )}
+      {viewer && loaded && hasLines && (
+        <LineViewer reps={reps} start={viewer} boardTheme={boardTheme} coords={coords} active={!edit && !answer && !sharing} attempts={attempts}
+          onEdit={own ? (action, repId, lineId, at) => setEdit({ action, repId, lineId, at }) : undefined} onClose={() => setViewer(null)} />
+      )}
       {answer && answerRep && own && (
         <LineBoardSheet mode={{ kind: 'answer', rep: answerRep, line: { ...answerLine(answer), white: `Respuesta a ${answer.label}` } }} reps={reps} own={own}
           onClose={() => setAnswer(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
       )}
       {edit && editRep && editLine && own && (edit.action === 'extend' || edit.action === 'branch') && (
-        <LineBoardSheet mode={{ kind: edit.action, rep: editRep, line: editLine }} reps={reps} own={own} onClose={() => setEdit(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
+        <LineBoardSheet mode={{ kind: edit.action, rep: editRep, line: editLine, at: edit.at }} reps={reps} own={own} onClose={() => setEdit(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
       )}
       {edit && editRep && editLine && edit.action !== 'extend' && edit.action !== 'branch' && (
-        <LineEditSheet action={edit.action} rep={editRep} line={editLine} reps={reps} onClose={() => setEdit(null)} onSaveAll={onSaveAll}
+        <LineEditSheet action={edit.action} rep={editRep} line={editLine} at={edit.at} reps={reps} onClose={() => setEdit(null)} onSaveAll={onSaveAll}
           onDeleted={(r, before, title) => setUndo({ repId: r.id, lines: before, title })} />
       )}
       {sharing && own?.creator && (

@@ -49,6 +49,9 @@ interface Props {
   stats?: Record<string, LineStat> | null;
   /** Progreso's attempts by line (account only): the Forja's embers */
   attempts?: AttemptLog | null;
+  /** the viewer: a line on the board (at `ply`, e.g. the first move a search found), or the whole repertoire as a tree */
+  onOpenLine?(view: LineView, ply?: number): void;
+  onOpenTree?(): void;
 }
 
 type Sort = 'mine' | 'prob' | 'eval';
@@ -56,10 +59,16 @@ type Sort = 'mine' | 'prob' | 'eval';
 
 type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts }: Props) {
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts, onOpenLine, onOpenTree }: Props) {
   // Forja: each line's heat, from Progreso's attempts (nothing without an account)
   const heats = useMemo(() => new Map(Object.entries(attempts ?? {}).map(([k, a]) => [k, heatOf(a)])), [attempts]);
   const heatFor = (k: string) => heats.get(k);
+  /** a line's row: the viewer opens on it (on the first move a search found), or without one its notation unfolds */
+  const openLine = (v: LineView, hit?: Set<number>) => {
+    if (onOpenLine) { onOpenLine(v, hit && hit.size ? Math.min(...hit) + 1 : undefined); return; }
+    const id = v.rep.id + ':' + v.key;
+    setFull(full === id ? null : id);
+  };
   const index = useMemo(() => buildIndex(reps), [reps]);
   const repIds = useMemo(() => reps.map((r) => r.id), [reps]);
   const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps]);
@@ -173,6 +182,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
 
       <div class="lm-sort" role="group" aria-label="Ordenar las líneas">
         <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: 'Mi orden' }, { value: 'prob', label: 'Más probable' }, { value: 'eval', label: 'Más fuerte' }]} onChange={(v) => setSort(v as Sort)} />
+        {onOpenTree && <button type="button" class="btn ghost small lm-tree" onClick={onOpenTree} title="Todo el repertorio en el tablero, posición a posición"><Icon name="book" size={16} />Árbol</button>}
         {sort !== 'mine' && (
           <p class="lm-order-text">
             {sort === 'prob' ? 'Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).' : 'Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.'}
@@ -206,7 +216,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
             <LineRow v={v} key={v.rep.id + ':' + v.key} heat={heatFor(v.key)} rank={i + 1} chapter={reps.length > 1 ? v.rep.name : undefined}
               stat={x === null ? '—' : sort === 'prob' ? shareText(x) : scoreText(-x)} statKind={x === null ? 'none' : sort === 'eval' ? (-x > 40 ? 'good' : -x < -80 ? 'bad' : 'even') : 'prob'}
               on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(v.rep.id + ':' + v.key)} full={full === v.rep.id + ':' + v.key}
-              onFull={() => setFull(full === v.rep.id + ':' + v.key ? null : v.rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))}
+              onFull={() => openLine(v, hits?.get(v.rep.id + ':' + v.key))} opens={!!onOpenLine} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))}
               onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} dragging={false} />
           ))}
         </ol>
@@ -265,7 +275,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                           <button type="button" class="icon-btn lm-more" aria-label={`Opciones del conjunto ${set.name}`} onClick={() => setMenu({ kind: 'set', set, rep: rep.id, siblings })}><Dots /></button>
                         </header>
                         {!closed && (vis.length
-                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
+                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => openLine(v, hits?.get(rep.id + ':' + v.key))} opens={!!onOpenLine} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
                           : <p class="lm-empty">Arrastra líneas aquí, o usa <Dots size={14} /> › Mover en cada línea.</p>)}
                       </section>
                     );
@@ -279,7 +289,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                       <section class={`lm-set loose ${blocks.length ? '' : 'bare'} ${drag.state?.over === 'loose:' + rep.id ? 'drop' : ''}`} data-drop={`loose:${rep.id}`} data-rep={rep.id} aria-label="Líneas sin conjunto">
                         {blocks.length > 0 && <header class="lm-loose-head"><span>Sin conjunto</span><span class="lm-count">{lay.loose.length}</span></header>}
                         {vis.length
-                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => setFull(full === rep.id + ':' + v.key ? null : rep.id + ':' + v.key)} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
+                          ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => openLine(v, hits?.get(rep.id + ':' + v.key))} opens={!!onOpenLine} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
                           : <p class="lm-empty">Todas las líneas están en algún conjunto. Arrastra una aquí para sacarla.</p>}
                       </section>
                     );
@@ -352,7 +362,9 @@ function Moves({ tokens }: { tokens: MoveToken[] }) {
   return <>{tokens.map((t, i) => <>{i > 0 && ' '}{t.num && <span class="mn">{t.num}</span>}{t.hit ? <mark>{t.text}</mark> : t.text}</>)}</>;
 }
 
-function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging, editable, rank, chapter, stat, statKind, heat }: {
+function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dragging, editable, rank, chapter, stat, statKind, heat, opens }: {
+  /** the row opens the viewer (instead of unfolding the notation) */
+  opens?: boolean;
   v: LineView; on: boolean; next: boolean; hits?: Set<number>; full: boolean; dragging: boolean; editable?: boolean;
   /** Forja: its embers (account only) */
   heat?: Heat;
@@ -374,7 +386,8 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
         ? <span class="lm-grip" title="Arrastrar a otro conjunto" onPointerDown={(e) => onGrab(e as unknown as PointerEvent)}><Grip /></span>
         : <span class="lm-rank" aria-label={rank ? `Puesto ${rank}` : undefined}>{rank}</span>}
       <Check state={on ? 'on' : 'off'} label={`Entrenar ${title}`} onToggle={onToggle} />
-      <button type="button" class="lm-text" aria-expanded={full} onClick={onFull} title={full ? 'Ocultar las jugadas' : 'Ver todas las jugadas'}>
+      <button type="button" class="lm-text" aria-expanded={opens ? undefined : full} aria-haspopup={opens ? 'dialog' : undefined} onClick={onFull}
+        title={opens ? 'Ver en el tablero' : full ? 'Ocultar las jugadas' : 'Ver todas las jugadas'}>
         {next && <span class="lm-next">Siguiente en el orden</span>}
         {(tag || chapter) && <span class="lm-event">{[chapter, tag].filter(Boolean).join(' · ')}</span>}
         <span class="lm-title"><span class="lm-name">{title}</span>{sub && <span class="lm-sub">{sub}</span>}{heat && <Embers h={heat} line={v.line} />}</span>

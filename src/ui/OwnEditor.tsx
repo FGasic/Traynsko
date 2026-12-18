@@ -479,7 +479,8 @@ function PgnImport({ reps, own, onClose, onSave }: {
 /* ---------------- building a line on the board ---------------- */
 
 /** `answer`: from «Variantes no consideradas», the way to an opponent's reply the repertoire lacks (the line is not saved) */
-export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch' | 'answer'; rep: Repertoire; line: Line };
+/** `at`: where the cursor starts (plies from the line's start); by default, its end */
+export type BuildMode = { kind: 'new' } | { kind: 'extend' | 'branch' | 'answer'; rep: Repertoire; line: Line; at?: number };
 
 
 /**
@@ -494,6 +495,18 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   const base = mode.kind === 'new' ? null : mode;
   const startFen = base?.line.fen || START_FEN;
   const [moves, setMoves] = useState<string[]>(() => (base ? base.line.uci.split(' ').filter(Boolean) : []));
+  /**
+   * Where the board is: how many of the line's moves are played. Going back never deletes anything; playing another
+   * move from there replaces what follows (Deshacer brings it back).
+   */
+  const [cursor, setCursor] = useState<number>(() => {
+    const n = base ? base.line.uci.split(' ').filter(Boolean).length : 0;
+    return base?.at !== undefined ? Math.max(0, Math.min(n, base.at)) : n;
+  });
+  /** the changes to the line, to undo them one by one */
+  const [history, setHistory] = useState<{ moves: string[]; cursor: number }[]>([]);
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
   const [target, setTarget] = useState(base?.rep.id ?? reps[0]?.id ?? 'new');
   const [name, setName] = useState<string | null>(null);   // null: the suggested one
   const [busy, setBusy] = useState(false);
@@ -524,13 +537,16 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   const { chess, plies } = useMemo(() => {
     const c = new Chess(startFen);
     const pl: { uci: string; label: string; san: string; turn: 'w' | 'b' }[] = [];
+    let at: Chess | null = cursor === 0 ? new Chess(c.fen()) : null;
     for (const u of moves) {
       const no = c.moveNumber(), turn = c.turn();
       const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
       pl.push({ uci: u, san: m.san, turn, label: moveLabel(no, turn, m.san) });
+      if (pl.length === cursor) at = new Chess(c.fen());
     }
-    return { chess: c, plies: pl };
-  }, [moves]);
+    // `chess`: the position at the cursor (the board, the arrows and the guide are about it)
+    return { chess: at ?? c, plies: pl };
+  }, [moves, cursor]);
   const here = known.get(posKey(chess));
   const hereMoves = here ? [...here.entries()] : [];
   const covered = useMemo(() => new Map(hereMoves.map(([u, x]) => [u, x.titles.length])), [here]);
@@ -560,11 +576,11 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   const answered = mode.kind !== 'answer' || moves.length > base!.line.uci.split(' ').filter(Boolean).length;
   const canSave = !!item && (item.state === 'new' || item.state === 'extends') && plan!.total <= own.limit && answered;
 
-  // the board follows the moves
+  // the board follows the cursor
   useEffect(() => {
     const api = cg.current;
     if (!api) return;
-    const last = plies[plies.length - 1];
+    const last = cursor > 0 ? plies[cursor - 1] : undefined;
     const turn = cgColor(chess.turn());
     api.set({
       fen: chess.fen(), orientation: cgColor(color), turnColor: turn,
@@ -573,17 +589,48 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
       movable: { free: false, color: turn, dests: destsOf(chess), showDests: true },
     });
     api.setAutoShapes(hereMoves.map(([u]) => ({ orig: u.slice(0, 2) as Key, dest: u.slice(2, 4) as Key, brush: chess.turn() === color ? 'green' : 'paleBlue' })));
-  }, [moves, color, known]);
+  }, [moves, cursor, color, known]);
 
+  /** A move from the cursor: the line's next move just goes on; another one replaces what follows. */
   function play(from: string, to: string) {
+    const cur = cursorRef.current, all = movesRef.current;
     const c = new Chess(startFen);
-    for (const u of movesRef.current) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+    for (const u of all.slice(0, cur)) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
     const m = c.moves({ verbose: true }).find((x) => x.from === from && x.to === to);
     if (!m) return;
+    const uci = m.from + m.to + (m.promotion ? 'q' : '');
     setJustSaved(null);
-    setMoves([...movesRef.current, m.from + m.to + (m.promotion ? 'q' : '')]);
+    if (all[cur] === uci) { setCursor(cur + 1); return; }
+    setHistory((h) => [...h, { moves: all, cursor: cur }].slice(-200));
+    setMoves([...all.slice(0, cur), uci]);
+    setCursor(cur + 1);
   }
-  const goTo = (n: number) => { setJustSaved(null); setMoves(movesRef.current.slice(0, n)); };
+  /** Move the cursor (nothing is deleted). */
+  const goTo = (n: number) => { setJustSaved(null); setCursor(Math.max(0, Math.min(movesRef.current.length, n))); };
+  /** Undo the last change to the line (a move added, or a continuation replaced). */
+  function undo() {
+    const last = history[history.length - 1];
+    if (!last) return;
+    setJustSaved(null);
+    setHistory(history.slice(0, -1));
+    setMoves(last.moves);
+    setCursor(last.cursor);
+  }
+  // ← → Inicio Fin move the cursor (not while typing the name or choosing a chapter)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const n = movesRef.current.length, cur = cursorRef.current;
+      const to = e.key === 'ArrowLeft' ? cur - 1 : e.key === 'ArrowRight' ? cur + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? n : null;
+      if (to === null) return;
+      e.preventDefault();
+      goTo(to);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   /** next: back to just before the opponent's last move, to cover another of their replies */
   async function save(andNext = false) {
@@ -616,7 +663,9 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
     let back = 0;
     plies.forEach((p, i) => { if (p.turn !== color) back = i; });
     setJustSaved(lineTitleOf(line));
+    setHistory([]);
     setMoves(moves.slice(0, back));
+    setCursor(back);
   }
 
   const status = justSaved
@@ -639,7 +688,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
             config={{ movable: { free: false, events: { after: (o, d) => play(o, d) } }, premovable: { enabled: false } }} />
         </div>
         <div class="builder-side">
-          {mode.kind === 'branch' && <p class="help">Toca la jugada desde la que quieres seguir distinto y juega la nueva continuación. La línea original se conserva.</p>}
+          {mode.kind === 'branch' && <p class="help">Ve a la jugada desde la que quieres seguir distinto (tócala o usa ← →) y juega la nueva continuación. La línea original se conserva.</p>}
           {mode.kind === 'extend' && <p class="help">Sigue jugando desde el final de la línea. Al guardar, la línea alargada sustituye a la original.</p>}
           {mode.kind === 'answer' && <p class="help">Juega tu respuesta y, si quieres, sigue la línea. Se guarda como una línea nueva; la guía muestra qué se juega aquí.</p>}
           {mode.kind === 'new' && reps.length > 1 && (
@@ -650,14 +699,18 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
             </label>
           )}
           <p class="builder-moves" aria-label="Jugadas de la línea">
-            <button type="button" class={`trim-move ${moves.length === 0 ? 'last' : ''}`} onClick={() => goTo(0)}>Inicio</button>
+            <button type="button" class={`trim-move ${cursor === 0 ? 'last' : ''}`} aria-current={cursor === 0 ? 'step' : undefined} onClick={() => goTo(0)}>Inicio</button>
             {plies.map((p, i) => (
-              <button type="button" class={`trim-move ${i === plies.length - 1 ? 'last' : ''}`} title="Volver a esta jugada" onClick={() => goTo(i + 1)}>
+              <button type="button" class={`trim-move ${i === cursor - 1 ? 'last' : ''} ${i >= cursor ? 'ahead' : ''}`} aria-current={i === cursor - 1 ? 'step' : undefined}
+                title="Ir a esta jugada (no borra lo que sigue)" onClick={() => goTo(i + 1)}>
                 {p.turn === 'w' || i === 0 ? p.label : p.san}
               </button>
             ))}
           </p>
-          <MoveGuide fen={chess.fen()} after={plies.length ? plies[plies.length - 1].label : undefined} color={color} covered={covered} onPlay={(u) => play(u.slice(0, 2), u.slice(2, 4))} />
+          {cursor < moves.length && (
+            <p class="hint-text builder-cursor">En {cursor ? plies[cursor - 1].label : 'el inicio'}: lo que sigue se conserva. Si juegas otra jugada aquí, la sustituye (Deshacer lo recupera).</p>
+          )}
+          <MoveGuide fen={chess.fen()} after={cursor ? plies[cursor - 1].label : undefined} color={color} covered={covered} onPlay={(u) => play(u.slice(0, 2), u.slice(2, 4))} />
           <p class={`builder-status ${status.cls}`} role="status">{status.text}</p>
           <label class="field-label" for="bl-name">Nombre</label>
           <input id="bl-name" class="input small" value={name ?? suggestion.white} maxLength={120} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
@@ -668,7 +721,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
       <div class="sheet-foot">
         <span class="row-actions">
           <button type="button" class="btn ghost" onClick={onDone}>{mode.kind === 'new' ? 'Cerrar' : 'Cancelar'}</button>
-          <button type="button" class="btn ghost" disabled={!moves.length} onClick={() => goTo(moves.length - 1)}>Deshacer</button>
+          <button type="button" class="btn ghost" disabled={!history.length} onClick={undo} title="Deshace el último cambio de la línea">Deshacer</button>
         </span>
         {mode.kind === 'new' ? (
           <span class="row-actions">
@@ -705,15 +758,17 @@ export function LineBoardSheet({ mode, reps, own, onClose, onSaveAll, toast, boa
 
 export type LineAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineEditSheet({ action, rep, line, reps, onClose, onSaveAll, onDeleted }: {
+export function LineEditSheet({ action, rep, line, reps, onClose, onSaveAll, onDeleted, at }: {
   action: 'rename' | 'trim' | 'delete' | 'move'; rep: Repertoire; line: Line; reps: Repertoire[]; onClose(): void; onSaveAll: SaveAll;
+  /** trimming from the viewer: the line ends after this many moves */
+  at?: number;
   onDeleted(rep: Repertoire, before: Line[], title: string): void;
 }) {
   const index = rep.lines.findIndex((l) => l.id === line.id);
   const title = lineTitle(line, index);
   const [name, setName] = useState(title);
   const plies = useMemo(() => walk(line) ?? [], [line]);
-  const [cut, setCut] = useState(plies.length - 1);
+  const [cut, setCut] = useState(at !== undefined && at > 0 ? Math.min(plies.length - 1, at - 1) : plies.length - 1);
   const [busy, setBusy] = useState(false);
   useEscape(onClose);
 
