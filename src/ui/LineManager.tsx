@@ -49,9 +49,8 @@ interface Props {
   stats?: Record<string, LineStat> | null;
   /** Progreso's attempts by line (account only): the Forja's embers */
   attempts?: AttemptLog | null;
-  /** the viewer: a line on the board (at `ply`, e.g. the first move a search found), or the whole repertoire as a tree */
+  /** the viewer: a line on the board (at `ply`, e.g. the first move a search found) */
   onOpenLine?(view: LineView, ply?: number): void;
-  onOpenTree?(): void;
 }
 
 type Sort = 'mine' | 'prob' | 'eval';
@@ -59,7 +58,7 @@ type Sort = 'mine' | 'prob' | 'eval';
 
 type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts, onOpenLine, onOpenTree }: Props) {
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts, onOpenLine }: Props) {
   // Forja: each line's heat, from Progreso's attempts (nothing without an account)
   const heats = useMemo(() => new Map(Object.entries(attempts ?? {}).map(([k, a]) => [k, heatOf(a)])), [attempts]);
   const heatFor = (k: string) => heats.get(k);
@@ -182,7 +181,6 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
 
       <div class="lm-sort" role="group" aria-label="Ordenar las líneas">
         <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: 'Mi orden' }, { value: 'prob', label: 'Más probable' }, { value: 'eval', label: 'Más fuerte' }]} onChange={(v) => setSort(v as Sort)} />
-        {onOpenTree && <button type="button" class="btn ghost small lm-tree" onClick={onOpenTree} title="Todo el repertorio en el tablero, posición a posición"><Icon name="book" size={16} />Árbol</button>}
         {sort !== 'mine' && (
           <p class="lm-order-text">
             {sort === 'prob' ? 'Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).' : 'Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.'}

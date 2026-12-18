@@ -113,7 +113,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
   const painted = useAfterPaint();
   /** `at`: the viewer's cursor (where to branch off or trim) */
   const [edit, setEdit] = useState<{ action: LineAction; repId: string; lineId: string; at?: number } | null>(null);
-  /** the viewer of lines and its tree */
+  /** the viewer of lines */
   const [viewer, setViewer] = useState<ViewerStart | null>(null);
   const [answer, setAnswer] = useState<Gap | null>(null);
   const answerRep = answer ? reps.find((r) => answer.repIds.includes(r.id) && r.color === answer.color) ?? reps.find((r) => r.color === answer.color) : undefined;
@@ -161,7 +161,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
             onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts}
-            onOpenLine={(v, ply) => setViewer({ kind: 'line', repId: v.rep.id, lineId: v.line.id, ply })} onOpenTree={() => setViewer({ kind: 'tree' })} />
+            onOpenLine={(v, ply) => setViewer({ repId: v.rep.id, lineId: v.line.id, ply })} />
         )}
       </section>
       {coverage && loaded && hasLines && painted && (

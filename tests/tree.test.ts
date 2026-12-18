@@ -1,10 +1,19 @@
-// The repertoire as a tree of positions (Biblioteca: visor y árbol).
-import { buildTree, contradicts, contradictions, linesThrough, walkPath } from '../shared/tree';
+// The repertoire as a tree of positions (Biblioteca: el visor de líneas).
+import { buildTree, contradicts } from '../shared/tree';
 import { posKey } from '../shared/repertoire';
 import { Chess } from 'chess.js';
 import type { Line, Repertoire } from '../shared/types';
 
 let ok = 0, failed = 0;
+/** the keys of the positions along `path` from `fen` (null if a move is illegal) */
+function walkPath(fen: string, path: string[]): { keys: string[] } | null {
+  try {
+    const c = new Chess(fen);
+    const keys = [posKey(c)];
+    for (const u of path) { c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); keys.push(posKey(c)); }
+    return { keys };
+  } catch { return null; }
+}
 function check(c: boolean, name: string) { if (c) ok++; else { failed++; console.log('FAIL', name); } }
 
 const L = (id: string, uci: string, white = id): Line => ({ id, event: '', white, black: '', uci });
@@ -31,8 +40,7 @@ check(afterC5.moves[0].refs.map((r) => r.line.id).join() === 'najdorf,najdorf6be
 check(afterC5.moves[0].label === '2.Nf3', 'labels with the move number');
 const najEnd = t.nodes.get(walkPath(new Chess().fen(), 'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6'.split(' '))!.keys[10])!;
 check(najEnd.ends.map((r) => r.line.id).join() === 'najdorf' && najEnd.moves.map((m) => m.san).join() === 'Be3', 'a line that ends where another goes on');
-check(linesThrough(najEnd) === 2 && linesThrough(root) === 5 && linesThrough(undefined) === 0, 'lines through a position (once each)');
-check(contradictions(t).length === 1 && contradictions(t)[0].key === afterE4.key, 'the contradictions of the tree');
+check([...t.nodes.values()].filter(contradicts).map((n) => n.key).join() === afterE4.key && !contradicts(undefined), 'one contradiction in the tree');
 const tw = buildTree([sic, fr, wh], 'w');
 check(tw.nodes.get(start)!.moves[0].own && tw.nodes.get(start)!.moves[0].refs.length === 1, 'the white tree: my move at the start');
 
@@ -51,7 +59,6 @@ const fenRep: Repertoire = { id: 'z', name: 'Z', color: 'b', lineCount: 1, lines
 const tf = buildTree([fenRep], 'b');
 check(tf.root === posKey(new Chess(fen)) && tf.nodes.get(tf.root)!.moves[0].san === 'Nf3', 'a line from a FEN: the tree starts there');
 check(buildTree([], 'w').nodes.size === 0, 'no lines: empty');
-check(walkPath(new Chess().fen(), ['e2e5']) === null && walkPath(new Chess().fen(), [])!.keys.length === 1, 'walking a path');
 
 console.log(`tree: ${ok} ok, ${failed} failed`);
 if (failed) process.exit(1);
