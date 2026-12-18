@@ -10,8 +10,9 @@ import { SessionCompare } from './Progreso';
 import type { AwardResult } from './TrainScreen';
 import type { Line, RepMeta, Repertoire } from '../../shared/types';
 import { lineFingerprint } from '../../shared/atlas';
-import { addAttempts, localDay, notaText, recordFor, sessionAttempts, topKey, type NeteroLog, type NeteroRecord, type NeteroScope, type NeteroState, type NeteroSummary } from '../../shared/netero';
-import { forjaChange } from '../../shared/forja';
+import { addAttempts, localDay, notaText, recordFor, sessionAttempts, topKey, type NeteroLog, type NeteroMode, type NeteroRecord, type NeteroScope, type NeteroState, type NeteroSummary } from '../../shared/netero';
+import { FORJA, forjaChange, heatOf, temperedToday } from '../../shared/forja';
+import { Embers } from './LineManager';
 import { lineTitleOf } from '../../shared/repertoire';
 import { CAMPAIGN, type CampaignFinish, type CampaignOutcome, type CampaignView } from '../../shared/campaign';
 import { lineKey } from '../../shared/picks';
@@ -21,7 +22,7 @@ import type { Maia } from '../lib/maia';
 import type { SaveResult } from './TrainScreen';
 import { randomRival, rememberRival } from '../lib/rivals';
 import {
-  AUTOPILOT_MS, NeteroRun, deviceKind, fmtDuration, fmtSec, planCampaign, planErrors, planFromKeys, planFull, planReview,
+  AUTOPILOT_MS, NeteroRun, deviceKind, fmtDuration, fmtSec, planCampaign, planErrors, planForja, planFromKeys, planFull, planReview,
   type FailEntry, type LineEnd, type Plan,
 } from '../lib/netero';
 import type { NeteroResult } from '../lib/api';
@@ -85,7 +86,7 @@ const AUTO_FIRST_MS = 480;
 /** The pause between lines, long enough to read the banner. */
 const BETWEEN_MS = { clean: 1100, repeat: 1700, finish: 700 };
 
-const MODE_NAME = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria', review: 'Repaso' } as const;
+const MODE_NAME: Record<NeteroMode, string> = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria', review: 'Repaso', forja: 'Forja' };
 
 
 type Report = {
@@ -937,6 +938,9 @@ function Lobby(props: Props & {
           </div>
         ) : (
           <>
+            {props.account && props.progress && (
+              <ForjaCard reps={props.reps} off={props.off} hot={props.hot} log={props.progress.lines} today={props.today} locked={locked} onStart={props.onStart} />
+            )}
             <section class="panel nt-card">
               <div class="panel-head">
                 <h2 class="section-title">Netero completo</h2>
@@ -975,6 +979,48 @@ function Lobby(props: Props & {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * La Forja in Netero: the lines on fire (active ones, the hottest first) and a session to temper them. Only the
+ * ones not tempered yet today go in, because only one clean day a day counts (three forge a line); when all of them
+ * came out clean today, the card says so and still lets them be played (practice).
+ */
+function ForjaCard({ reps, off, hot, log, today, locked, onStart }: {
+  reps: Repertoire[]; off: Set<string>; hot: string[]; log: NeteroLog['lines']; today: string; locked: boolean; onStart(plan: Plan): void;
+}) {
+  const all = useMemo(() => planForja(reps, off, hot, Infinity).lines, [reps, off, hot]);
+  if (!all.length) return null;
+  const pending = all.filter((x) => !temperedToday(log[x.key], today));
+  const plan = planForja(reps, off, (pending.length ? pending : all).map((x) => x.key));
+  const shown = all.slice(0, 3);
+  const n = plan.lines.length;
+  return (
+    <section class="panel nt-card nt-forja-card" aria-label="Forja">
+      <div class="panel-head">
+        <h2 class="section-title">Forja</h2>
+        <span class="hint-text">{all.length} {all.length === 1 ? 'línea al rojo' : 'líneas al rojo'}</span>
+      </div>
+      <ul class="nt-forja-lines">
+        {shown.map((x) => (
+          <li>
+            <span class="nt-forja-name"><b>{lineTitleOf(x.line)}</b><small>{x.rep.name}</small></span>
+            {temperedToday(log[x.key], today) && <span class="nt-forja-today" title="Hoy salió limpia: su siguiente día limpio cuenta mañana">hoy ✓</span>}
+            <Embers h={heatOf(log[x.key])} line={x.line} />
+          </li>
+        ))}
+        {all.length > shown.length && <li class="nt-forja-more">y {all.length - shown.length} más</li>}
+      </ul>
+      <div class="nt-forja-foot">
+        <p class="help">{pending.length
+          ? `Cada día limpio enfría una línea; ${FORJA.cleanDays} la forjan.`
+          : all.length === 1 ? 'Hoy ya salió limpia: el siguiente día limpio cuenta mañana.' : 'Hoy ya salieron limpias: el siguiente día limpio cuenta mañana.'}</p>
+        <button type="button" class={`btn ${pending.length ? 'primary' : 'ghost'} small`} disabled={locked} onClick={() => onStart(plan)}>
+          <Icon name="flame" size={16} />{pending.length ? (n > 1 ? `Templar ${n}` : 'Templar') : 'Repasar igualmente'}
+        </button>
+      </div>
+    </section>
   );
 }
 

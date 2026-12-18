@@ -14,6 +14,8 @@ export const FORJA = {
   maxHeat: 3,
   /** clean days (each on a different day) that forge a hot line */
   cleanDays: 3,
+  /** a Forja session in Netero takes at most this many lines, the hottest first */
+  session: 10,
 };
 
 export interface Heat {
@@ -54,6 +56,12 @@ export function heatOf(attempts: Attempt[] | undefined): Heat {
   let burnsAt: number | null = null, best = { n: 0, at: -1 };
   for (const [p, e] of plies) if (e.n > best.n || (e.n === best.n && e.at > best.at)) { burnsAt = p; best = e; }
   return { heat, cleanDays: clean, forged, burnsAt, lastFail };
+}
+
+/** Its latest attempt came out clean today: today's clean day is already counted, the next one is tomorrow. */
+export function temperedToday(attempts: Attempt[] | undefined, today: string): boolean {
+  const a = attempts?.[attempts.length - 1];
+  return !!a && a.ok === 1 && a.d === today;
 }
 
 /** The hot lines, the hottest first (then the latest failure first): the Campaign takes them before anything else. */

@@ -46,7 +46,8 @@ Entrenamiento solo de la apertura, en su propia pestaña. Principio: **el reinte
 - **Forja** (dificultad de cada línea, `shared/forja.ts`): se deriva del registro de intentos de Progreso, sin datos nuevos. Cada fallo suma una brasa (hasta 3) y pone a cero los días limpios; un acierto limpio en un día nuevo suma un día; con 3 días limpios la línea queda **forjada**. Se ve:
   - en la Biblioteca, con las brasas junto al nombre (o una marca dorada si está forjada);
   - en la ficha del Atlas, con el calor, dónde se quema y los últimos intentos ✓/✗;
-  - en el resumen de Netero, con las líneas que se calentaron, se enfriaron un día o quedaron forjadas.
+  - en el resumen de Netero, con las líneas que se calentaron, se enfriaron un día o quedaron forjadas;
+  - en Netero, en la tarjeta **Forja**: las líneas al rojo (las 3 más calientes y cuántas más) y «Templar», una sesión de práctica (modo `forja`, `planForja`) con las que aún no salieron limpias hoy, hasta 10, la más caliente primero. Solo cuenta un día limpio por día: si hoy ya salieron todas, la tarjeta lo dice y ofrece «Repasar igualmente».
 
   La memoria de la Campaña toma primero las líneas al rojo (`hotKeys`, la más caliente primero), luego la cola de errores y después las frías.
 
@@ -195,7 +196,7 @@ Modo Netero y Campaña, con Lichess simulado (el código devuelto se toma como n
 
 ```bash
 DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
-python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas), visor, repetir errores, Atlas, móviles
+python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas, tarjeta y sesión), visor, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
 ```
