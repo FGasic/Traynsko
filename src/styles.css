@@ -1416,6 +1416,58 @@ table.students .access-switch .segmented button { padding: 4px 8px; font-size: 1
 .trim-move { border: 1px solid var(--hair-soft); background: rgba(4, 10, 22, 0.5); color: var(--text); border-radius: 3px; padding: 4px 8px; font-size: 14px; cursor: pointer; }
 .trim-move.cut { color: var(--text-mute); text-decoration: line-through; opacity: 0.6; }
 .trim-move.last { border-color: var(--gold); color: var(--gold-hi); box-shadow: 0 0 0 1px var(--gold) inset; }
+/* moves ahead of the cursor (builder and viewer): kept, but not on the board yet */
+.trim-move.ahead { color: var(--text-mute); opacity: .62; }
+.builder-cursor { margin: 0; }
+
+/* Biblioteca: the viewer of lines and its tree */
+.lv-head { align-items: center; }
+.lv-titles { flex: 1; min-width: 0; }
+.lv-titles h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lv-tabs { display: inline-flex; gap: 6px; flex: none; }
+.lv-close { flex: none; }
+.lv-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.lv-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lv-steps { display: inline-flex; gap: 2px; }
+.lv-steps .icon-btn { width: 44px; height: 44px; font-size: 22px; line-height: 1; }
+.lv-meta { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; color: var(--text-mute); }
+.lv-pos { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px; background: rgba(4, 10, 22, 0.35); }
+.lv-row { display: flex; flex-direction: column; gap: 4px; }
+.lv-label { font-size: 12.5px; color: var(--text-mute); }
+.lv-moves-here { display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-move { display: inline-flex; align-items: baseline; gap: 6px; min-height: 36px; padding: 5px 10px; border-radius: 3px; border: 1px solid var(--hair-soft); background: rgba(4, 10, 22, 0.5); color: var(--text); font-weight: 700; font-size: 14.5px; cursor: pointer; }
+.lv-move small { font-weight: 600; font-size: 12px; color: var(--text-mute); }
+.lv-move:hover { border-color: var(--gold-mid); }
+.lv-move.own { border-color: rgba(92, 184, 120, 0.5); }
+.lv-move.next { border-color: var(--gold); color: var(--gold-hi); box-shadow: 0 0 0 1px var(--gold) inset; }
+.lv-move.clash { border-color: rgba(226, 80, 70, 0.75); }
+.lv-clash { margin: 0; padding: 8px 10px; border-radius: 3px; background: rgba(226, 80, 70, 0.12); border: 1px solid rgba(226, 80, 70, 0.45); color: #f6b7ae; font-size: 14px; }
+.lv-clash b { color: #ffd1ca; }
+.lv-end { margin: 0; font-size: 13.5px; color: var(--text-dim); }
+.lv-edit { display: flex; flex-direction: column; gap: 6px; }
+.lv-edit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.lv-del { color: #f19a90; }
+.lv-colors { display: flex; gap: 6px; }
+.lv-tree-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lv-tree-move { width: 100%; display: grid; grid-template-columns: minmax(72px, auto) auto 1fr auto; align-items: baseline; gap: 10px; min-height: 40px; padding: 7px 10px; border-radius: 3px; border: 1px solid var(--line); background: rgba(4, 10, 22, 0.45); color: var(--text); font-size: 14.5px; text-align: left; cursor: pointer; }
+.lv-tree-move:hover { border-color: var(--gold-mid); }
+.lv-tree-move.own b { color: #8fdca8; }
+.lv-tree-move.clash { border-color: rgba(226, 80, 70, 0.6); }
+.lv-who { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-mute); }
+.lv-count { font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.lv-fin { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--gold); }
+.lv-tree-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.lm-tree { margin-left: auto; }
+@media (max-width: 720px) {
+  .lv-head { flex-wrap: wrap; }
+  .lv-tabs { order: 3; width: 100%; }
+  .lv-tree-move { grid-template-columns: minmax(64px, auto) auto 1fr; }
+  .lv-fin { grid-column: 1 / -1; max-width: none; }
+}
+@media (max-width: 520px) {
+  .lv-navtxt { display: none; }
+  .lv-steps .icon-btn { width: 42px; }
+}
 .sheet.lm-sheet.wide { width: min(620px, 100%); }
 /* the master's room */
 .segmented button.has-news { color: var(--gold-hi); }
