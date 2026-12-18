@@ -57,7 +57,12 @@ class Finger:
         self._send('down', x, y); page.wait_for_timeout(50)
         if hold_top is not None:
             x, y = self.glide(x, y, x, hold_top)
-            page.wait_for_timeout(1600)                       # the page scrolls up while the pointer waits there
+            # the page scrolls up while the pointer waits there: at least 1.6 s, until the target is on screen (≤ 6 s)
+            page.wait_for_timeout(1600)
+            for _ in range(22):
+                tb = target_fn().bounding_box()
+                if tb and tb['y'] > hold_top + 40: break
+                page.wait_for_timeout(200)
             x, y = self.glide(x, y, x, page.viewport_size['height'] / 2, 4)
             page.wait_for_timeout(150)
         t = target_fn().bounding_box()

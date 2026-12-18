@@ -563,15 +563,19 @@ function useLineDrag(onDrop: (key: string, rep: string, target: string) => void)
     const move = (ev: PointerEvent) => { if (ev.pointerId !== e.pointerId) return; ev.preventDefault(); l.x = ev.clientX; l.y = ev.clientY; place(); hitTest(); };
     const up = (ev: PointerEvent) => { if (ev.pointerId !== e.pointerId) return; const over = l.over; stop(); if (over && ev.type === 'pointerup') dropRef.current(data.key, data.rep, over); };
     const key = (ev: KeyboardEvent) => { if (ev.key === 'Escape') stop(); };
-    const tick = () => {
-      // near the top or bottom edge, the page scrolls by itself
+    // near the top or bottom edge, the page scrolls by itself, by time and not by frame: the same speed on a
+    // 120 Hz screen and on a slow phone (up to ~960 px/s at the very edge; a long pause doesn't jump)
+    let last = 0;
+    const tick = (now: number) => {
+      const dt = last ? Math.min(now - last, 100) : 16;
+      last = now;
       if (scroller) {
         const r = scroller.getBoundingClientRect();
         const top = Math.max(r.top, 0), bottom = Math.min(r.bottom, window.innerHeight);
-        const zone = 72;
+        const zone = 72, speed = 0.96;
         let dy = 0;
-        if (l.y < top + zone) dy = -Math.ceil(((top + zone - l.y) / zone) * 16);
-        else if (l.y > bottom - zone) dy = Math.ceil(((l.y - (bottom - zone)) / zone) * 16);
+        if (l.y < top + zone) dy = -Math.ceil(((top + zone - l.y) / zone) * speed * dt);
+        else if (l.y > bottom - zone) dy = Math.ceil(((l.y - (bottom - zone)) / zone) * speed * dt);
         if (dy) { scroller.scrollTop += dy; hitTest(); }
       }
       l.raf = requestAnimationFrame(tick);

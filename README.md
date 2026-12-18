@@ -200,7 +200,7 @@ python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza s
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
 ```
 
-Tablas en un final de torres (con `DEV_FAKE_LICHESS=1 npm run dev` y datos limpios):
+Tablas en un final de torres (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha):
 
 ```bash
 python3 tests/e2e_draws.py /tmp/qa

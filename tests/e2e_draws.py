@@ -1,9 +1,9 @@
 # Draws against the bot: the player's offer and the bot's own offer in a dead rook ending.
-# Run `DEV_FAKE_LICHESS=1 npm run dev` first (fresh data). Needs Node (tests/safe_move.mjs picks the player's quiet moves).
+# Run `DEV_FAKE_LICHESS=1 npm run dev` first. Needs Node (tests/safe_move.mjs picks the player's quiet moves).
 # Traynsko is used only with an account: the page signs in and opens the repertoire by its (transition) key.
 import sys, json, subprocess
 from playwright.sync_api import sync_playwright
-from qa_util import enter_with_key
+from qa_util import api, enter_with_key
 SHOTS = sys.argv[1]
 BASE = 'http://localhost:8790'
 LINE = ['a1a7', 'a7a6']   # the player's moves of the line (White); the book plays ...Kf6
@@ -32,15 +32,12 @@ with sync_playwright() as p:
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(BASE); page.wait_for_timeout(800)
     page.evaluate("localStorage.setItem('traynsko:settings', JSON.stringify({v: 2, botMoveSec: 1, baseMin: 10, incSec: 5}))")
-    page.locator('.master-star').first.click(); page.fill('#master-pass', 'maestro-dev'); page.get_by_role('button', name='Entrar a la Sala').click(); page.wait_for_timeout(600)
-    page.get_by_role('button', name='+ Nuevo repertorio').click(); page.wait_for_timeout(200)
-    page.fill('#c-name', 'Finales'); page.fill('#c-pass', 'finales1')
-    page.get_by_role('button', name='Crear repertorio').click(); page.wait_for_timeout(700)
-    page.set_input_files('#rep-file', 'tests/fixtures/final-torres.pgn'); page.wait_for_timeout(300)
-    page.fill('#rep-name', 'Torres'); page.locator('#rep-color button', has_text='Blancas').click()
-    page.get_by_role('button', name='Añadir a Finales').click(); page.wait_for_timeout(700)
-    page.get_by_role('button', name='Todos los repertorios').click(); page.wait_for_timeout(300)
-    page.get_by_role('button', name='Salir de la Sala').click(); page.wait_for_timeout(600)
+    # the rook ending (tests/fixtures/final-torres.pgn), made through the master's API like the other checks
+    t = api('POST', 'admin/login', {'password': 'maestro-dev'})['token']
+    w = api('POST', 'admin/worlds', {'name': 'Finales', 'password': 'finales1', 'emblem': 'rook', 'hue': 30}, t)['world']
+    api('POST', f"admin/worlds/{w['id']}/reps", {'name': 'Torres', 'color': 'w', 'lines': [
+        {'id': 'torres', 'event': 'Finales', 'white': 'Torres igualadas', 'black': 'Fortaleza con h4-h5',
+         'fen': '1r6/6k1/6p1/7p/7P/6P1/6K1/R7 w - - 0 50', 'uci': 'a1a7 g7f6 a7a6'}]}, t)
     enter_with_key(page, 'finales1', 'Prueba')
     page.locator('.train .start-btn').click(); page.wait_for_timeout(700)
 
