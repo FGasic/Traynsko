@@ -89,9 +89,11 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 
-export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, order, onOrder, dep, job, onDepurate, attempts }: {
+export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, isMaster, onOpenMaster, own, onSaveAll, onRenameOwn, onDeleteOwn, onSetCopyable, share, room, onCopy, onLeave, onAuthError, autoImport, onAutoImportDone, boardTheme, coords, coverage, onCoverage, order, onOrder, dep, job, onDepurate, attempts, explorer }: {
   /** Progreso's attempts by line (account only): the Forja's embers */
   attempts: AttemptLog | null;
+  /** the opening explorer («Cristalizar PGN»): the sign-in's Lichess token and the repertoire's session */
+  explorer: { token: string | null; session: string };
   world: PublicWorld; reps: Repertoire[]; loaded: boolean; picks: Picks | null; onPicks(p: Picks): void; toast(t: string, k?: 'info' | 'good' | 'bad'): void;
   lineOrder: 'random' | 'ordered'; orderAt: string | undefined; onLineOrder(v: 'random' | 'ordered'): void; onRestartOrder(): void;
   isMaster: boolean; onOpenMaster(): void;
@@ -145,7 +147,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           </div>
         </div>
         {own && loaded && (
-          <OwnTools worldName={world.name} reps={reps} own={own} autoImport={autoImport} onAutoImportDone={onAutoImportDone}
+          <OwnTools worldName={world.name} reps={reps} own={own} autoImport={autoImport} onAutoImportDone={onAutoImportDone} explorer={explorer}
             onSaveAll={onSaveAll} onRename={onRenameOwn} onDelete={onDeleteOwn} onShare={() => setSharing(true)} toast={toast} boardTheme={boardTheme} coords={coords} />
         )}
         {share && loaded && <MemberTools share={share} worldName={world.name} reps={reps} room={room} onCopy={onCopy} onLeave={onLeave} />}

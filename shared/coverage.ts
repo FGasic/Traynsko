@@ -431,6 +431,12 @@ function movesIn(fen: string, d: CovDbAnswer | null | undefined): Map<string, { 
   return m;
 }
 
+/** A database's games in a position (0 without an answer). */
+export const dbGames = (d: CovDbAnswer | null | undefined) => total(d);
+
+/** One move's games (standard UCI: castling as the king's move) in a database's answer for the position `fen`. */
+export const moveGames = (fen: string, d: CovDbAnswer | null | undefined, uci: string) => movesIn(fen, d).get(uci)?.games ?? 0;
+
 /**
  * How likely a position can still turn out to be, from the door: on the best way the lines take to it, the product
  * of the shares of the opponent's moves already known (an unknown one counts as certain, so this is an upper bound).

@@ -1,0 +1,36 @@
+﻿[Event "?"]
+[White "Contra e5"]
+[Black "(Principal)"]
+[Result "*"]
+
+{[%evp 0,10,12]} 1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 {[%cal Ge5d4]} 7. O-O Nc6
+8. d5 Ne7 (8... Nb8 $6 9. Be3 {Plan sencillo}) (8... Na5 9. Nd2 c5 10. Rb1) 9. Ne1 $1 (9. b4!? Nh5) 9... Nd7 (9... Ne8 10. Be3 f5 11. f3) 10. Nd3 f5 11. Bd2 Nf6 12. f3 *
+
+[Event "?"]
+[White "Contra c5"]
+[Black "?"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 c5 7. d5 e6 (7... b5 8. cxb5 a6 9. a4) 8. O-O exd5 9. cxd5 Re8 10. Nd2 (10. h3?! a6) 10... Na6 11. f3 *
+
+[Event "?"]
+[White "Contra Na6"]
+[Black "6...Na6"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 Na6 7. O-O e5 8. Be3 Ng4 (8... c6 9. d5) 9. Bg5 Qe8 10. dxe5 *
+
+[Event "?"]
+[White "Orden"]
+[Black "?"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. Nf3 O-O 5. e4 d6 6. h3 e5 7. d5 ; pocas partidas
+*
+
+[Event "Olimpiada"]
+[White "Kasparov, G"]
+[Black "Topalov, V"]
+[Result "1-0"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 Bg7 4. e4 d6 5. Nf3 O-O 6. Be2 e5 7. O-O Nc6 8. d5 Ne7 9. Ne1 Nd7 10. Be3 f5 11. f3 1-0

@@ -8,6 +8,7 @@ import { Chess } from 'chess.js';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { AccountStatus, Line, OwnEdit, OwnWorld, Repertoire } from '../../shared/types';
+import { CrystalSheet } from './Crystal';
 import { OWN, START_FEN, lineTitleOf, moveLabel, planImport, posKey, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
 import { parseLines, type TreeReport } from '../lib/pgn';
 import { linesToPgn } from '../lib/pgnOut';
@@ -171,10 +172,12 @@ export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onC
 
 /* ---------------- the owner's tools in the Biblioteca ---------------- */
 
-export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSaveAll, onRename, onDelete, onShare, toast, boardTheme, coords }: {
+export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, onSaveAll, onRename, onDelete, onShare, toast, boardTheme, coords, explorer }: {
   worldName: string; reps: Repertoire[]; own: OwnEdit; autoImport: boolean; onAutoImportDone(): void;
   onSaveAll: SaveAll; onRename(name: string): Promise<boolean>; onDelete(): Promise<void>; onShare(): void; toast: Toast;
   boardTheme: string; coords: boolean;
+  /** the opening explorer for «Cristalizar PGN» (the sign-in's Lichess token and the repertoire's session) */
+  explorer: { token: string | null; session: string };
 }) {
   const total = reps.reduce((n, r) => n + r.lines.length, 0);
   const [adding, setAdding] = useState<'board' | 'pgn' | null>(null);
@@ -197,7 +200,7 @@ export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, o
         </div>
       )}
       {adding && (
-        <AddLinesSheet tab={adding} onTab={setAdding} reps={reps} own={own} onClose={() => setAdding(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
+        <AddLinesSheet tab={adding} onTab={setAdding} reps={reps} own={own} onClose={() => setAdding(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} explorer={explorer} />
       )}
       {menu && (
         <RepertoireSheet name={worldName} reps={reps} own={own} onClose={() => setMenu(false)} onSaveAll={onSaveAll} toast={toast}
@@ -324,9 +327,18 @@ function RepertoireSheet({ name, reps, own, onClose, onRename, onDelete, onSaveA
 
 /* ---------------- adding lines: on the board, or from a PGN ---------------- */
 
-function AddLinesSheet({ tab, onTab, reps, own, onClose, onSaveAll, toast, boardTheme, coords }: {
+function AddLinesSheet({ tab, onTab, reps, own, onClose, onSaveAll, toast, boardTheme, coords, explorer }: {
   tab: 'board' | 'pgn'; onTab(t: 'board' | 'pgn'): void; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
-  boardTheme: string; coords: boolean;
+  boardTheme: string; coords: boolean; explorer: { token: string | null; session: string };
+}) {
+  const [crystal, setCrystal] = useState<{ text: string; name: string } | null>(null);
+  if (crystal) return <CrystalSheet text={crystal.text} fileName={crystal.name} reps={reps} own={own} explorer={explorer} onClose={onClose} onSaveAll={onSaveAll} toast={toast} />;
+  return <AddLinesBody tab={tab} onTab={onTab} reps={reps} own={own} onClose={onClose} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} onCrystal={(text, name) => setCrystal({ text, name })} />;
+}
+
+function AddLinesBody({ tab, onTab, reps, own, onClose, onSaveAll, toast, boardTheme, coords, onCrystal }: {
+  tab: 'board' | 'pgn'; onTab(t: 'board' | 'pgn'): void; reps: Repertoire[]; own: OwnEdit; onClose(): void; onSaveAll: SaveAll; toast: Toast;
+  boardTheme: string; coords: boolean; onCrystal(text: string, name: string): void;
 }) {
   useEscape(onClose);
   return (
@@ -339,7 +351,7 @@ function AddLinesSheet({ tab, onTab, reps, own, onClose, onSaveAll, toast, board
         </div>
         {tab === 'board'
           ? <LineBuilder reps={reps} own={own} mode={{ kind: 'new' }} onSaveAll={onSaveAll} toast={toast} onDone={onClose} boardTheme={boardTheme} coords={coords} />
-          : <PgnImport reps={reps} own={own} onClose={onClose} onSave={async (next, n) => {
+          : <PgnImport reps={reps} own={own} onClose={onClose} onCrystal={onCrystal} onSave={async (next, n) => {
             const ok = await onSaveAll(next);
             if (ok) { onClose(); toast(`${plural(n, 'línea añadida', 'líneas añadidas')}.`, 'good'); }
             return ok;
@@ -362,11 +374,14 @@ function applyPlan(reps: Repertoire[], own: OwnEdit, target: string, gone: Set<s
   return next;
 }
 
-function PgnImport({ reps, own, onClose, onSave }: {
+function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
   reps: Repertoire[]; own: OwnEdit; onClose(): void; onSave(next: ChapterDraft[], added: number): Promise<boolean>;
+  /** «Cristalizar PGN» with this text (and the file's name) */
+  onCrystal(text: string, name: string): void;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
+  const [fileName, setFileName] = useState('');
   const [report, setReport] = useState<TreeReport | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [target, setTarget] = useState(reps[0]?.id ?? 'new');
@@ -376,13 +391,24 @@ function PgnImport({ reps, own, onClose, onSave }: {
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
 
-  function analyse(src: string) {
+  // a working PGN with hundreds of variations: reading every one as a line takes long and freezes the page, and no
+  // more than the limit fits anyway; it goes to «Cristalizar» unless the player wants it as it is
+  const [big, setBig] = useState<number | null>(null);
+  const [analysing, setAnalysing] = useState(false);
+  function analyse(src: string, anyway = false) {
+    const ends = (src.match(/\(/g)?.length ?? 0) + (src.match(/^\s*\[Event\s/gm)?.length ?? 1);
+    if (!anyway && ends > 3 * own.limit) { setErr(null); setBig(ends); return; }
+    setBig(null);
+    if (anyway) { setAnalysing(true); setTimeout(() => { analyseNow(src); setAnalysing(false); }, 40); return; }
+    analyseNow(src);
+  }
+  function analyseNow(src: string) {
     const r = parseLines(src);
     if (!r.lines.length) { setErr(r.errors[0] ? `No se encontró ninguna línea válida. ${r.errors[0].reason}.` : 'El texto no contiene partidas PGN.'); return; }
     setErr(null); setOn(new Set()); setOff(new Set()); setPrefer([]);
     setReport(r);
   }
-  const readFile = async (f: File) => { const t = await f.text(); setText(t); analyse(t); };
+  const readFile = async (f: File) => { const t = await f.text(); setText(t); setFileName(f.name); analyse(t); };
 
   // a chapter that no longer exists (or the first one, created by the first line saved here): the first chapter
   useEffect(() => { if (!reps.some((r) => r.id === target) && reps[0]) setTarget(reps[0].id); }, [reps]);
@@ -414,7 +440,21 @@ function PgnImport({ reps, own, onClose, onSave }: {
 
   return (
     <>
-      {!report ? (
+      {!report && (big || analysing) ? (
+        <div class="gate-body">
+          {analysing ? (
+            <div class="gaps-progress" role="status"><div class="spinner" /><span>Leyendo cada variante como una línea… puede tardar un poco.</span></div>
+          ) : (
+            <>
+              <div class="notice gold crystal-offer">
+                <span>Este PGN tiene unas {big} variantes: es un PGN de trabajo y caben {own.limit} líneas. Cristalízalo: eliges tus jugadas, Lichess dice qué sobra y dónde acaba la teoría, y eliges qué entra.</span>
+                <button type="button" class="btn primary small" onClick={() => onCrystal(text, fileName)}><Icon name="book" size={16} />Cristalizar</button>
+              </div>
+              <p class="help">O <button type="button" class="link" onClick={() => analyse(text, true)}>impórtalo tal cual</button>: cada variante es una línea (con un archivo así, tarda).</p>
+            </>
+          )}
+        </div>
+      ) : !report ? (
         <div class={`gate-body ${drag ? 'drag' : ''}`}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
           onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer?.files?.[0]; if (f) readFile(f); }}>
@@ -424,8 +464,8 @@ function PgnImport({ reps, own, onClose, onSave }: {
             <input ref={file} type="file" accept=".pgn,.txt,application/x-chess-pgn,application/vnd.chess-pgn,text/plain" hidden
               onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
           </div>
-          <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={'[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …'} onInput={(e) => setText((e.target as HTMLTextAreaElement).value)} />
-          <p class="help">Cada partida y cada variante es una línea. Los comentarios se ignoran.</p>
+          <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={'[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …'} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setFileName(''); }} />
+          <p class="help">Cada partida y cada variante es una línea. Los comentarios se ignoran. Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas), mejor <b>Cristalizar</b>.</p>
           {err && <p class="form-error" role="alert">{err}</p>}
         </div>
       ) : (
@@ -438,6 +478,12 @@ function PgnImport({ reps, own, onClose, onSave }: {
             </label>
           )}
           <p class="imp-summary"><b>{plural(plan!.adding, 'línea se añade', 'líneas se añaden')}</b> · el repertorio queda con {plan!.total}/{own.limit}</p>
+          <div class={`notice ${over > 0 || plan!.items.some((it) => it.state === 'conflict') ? 'gold' : ''} crystal-offer`}>
+            <span>{over > 0 || plan!.items.some((it) => it.state === 'conflict')
+              ? `Este PGN parece de trabajo (${plural(report.lines.length, 'línea', 'líneas')}${plan!.items.some((it) => it.state === 'conflict') ? ', con jugadas tuyas que se contradicen' : ''}). Cristalízalo: eliges tus jugadas, Lichess dice qué sobra y dónde acaba la teoría.`
+              : '¿Prefieres elegir tus jugadas, podar lo que no se juega y cortar donde acaba la teoría?'}</span>
+            <button type="button" class="btn primary small" onClick={() => onCrystal(text, fileName)}><Icon name="book" size={16} />Cristalizar</button>
+          </div>
           {report.errors.length > 0 && (
             <ul class="notes">{report.errors.slice(0, 3).map((e) => <li class="bad">«{e.name}»: {e.reason}. No se importa.</li>)}</ul>
           )}
@@ -469,7 +515,7 @@ function PgnImport({ reps, own, onClose, onSave }: {
       )}
       <div class="sheet-foot">
         {!report
-          ? <><button type="button" class="btn ghost" onClick={onClose}>Cancelar</button><button type="button" class="btn primary" disabled={!text.trim()} onClick={() => analyse(text)}>Analizar</button></>
+          ? <><button type="button" class="btn ghost" onClick={big ? () => setBig(null) : onClose}>{big ? 'Volver' : 'Cancelar'}</button>{!big && <button type="button" class="btn primary" disabled={!text.trim() || analysing} onClick={() => analyse(text)}>Analizar</button>}</>
           : <><button type="button" class="btn ghost" onClick={() => setReport(null)}>Volver</button><button type="button" class="btn primary" disabled={busy || !plan || plan.adding === 0 || over > 0} onClick={save}>{busy ? 'Guardando…' : plan!.adding ? `Añadir ${plural(plan!.adding, 'línea', 'líneas')}` : 'Nada que añadir'}</button></>}
       </div>
     </>
