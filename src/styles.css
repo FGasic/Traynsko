@@ -335,7 +335,7 @@ button.world-badge:hover { border-color: var(--gold); box-shadow: 0 0 12px rgba(
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
 }
 .player-elo { flex: none; font-family: var(--font-body); font-weight: 700; font-size: 17px; color: var(--text-dim); font-variant-numeric: tabular-nums lining-nums; }
-.player .thinking { align-self: center; flex: none; }
+.player .thinking { align-self: center; flex: none; gap: 2px; margin-left: -3px; }
 .clock {
   font-family: var(--font-body); font-weight: 800; font-size: 25px; font-variant-numeric: tabular-nums lining-nums; letter-spacing: 0.02em;
   min-width: 116px; text-align: right; padding: 4px 14px; border-radius: 3px;
@@ -346,6 +346,8 @@ button.world-badge:hover { border-color: var(--gold); box-shadow: 0 0 12px rgba(
 .clock.idle { opacity: .5; }
 .thinking { display: inline-flex; gap: 3px; }
 .thinking i { width: 4px; height: 4px; border-radius: 50%; background: var(--gold); animation: blink 1s infinite ease-in-out; }
+.thinking.idle { visibility: hidden; }
+.thinking.idle i { animation: none; }
 .thinking i:nth-child(2) { animation-delay: .15s; } .thinking i:nth-child(3) { animation-delay: .3s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
 
@@ -815,7 +817,10 @@ html.lm-dragging, html.lm-dragging * { cursor: grabbing !important; -webkit-user
   .game-opts .go-more-lbl { display: none; }
   .game-opts .go-start { flex: 1; min-width: 0; justify-content: center; }
 }
-@media (max-width: 440px) and (max-height: 620px) { .go-body { gap: 12px; } }
+/* short phones: the whole sheet fits without scrolling (the title on one line, tighter rows) */
+@media (max-width: 440px) and (max-height: 620px) { .go-body { gap: 10px; } .go-head { padding-top: 14px; } }
+@media (max-width: 380px) { .go-head h2 { font-size: 18px; } }
+@media (max-width: 340px) { .go-head h2 { font-size: 16px; } }
 .control-inline { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
 .control-inline .field-label { margin: 0; }
 .cp-text { display: flex; flex-direction: column; line-height: 1.15; min-width: 0; }

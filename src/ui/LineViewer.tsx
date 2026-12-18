@@ -108,11 +108,13 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    // functional updates: two quick presses never read a cursor from before the last render
+    const n = steps.length, clamp = (c: number) => Math.max(0, Math.min(n, c));
     let done = true;
-    if (e.key === 'ArrowLeft') setCursor(Math.max(0, at - 1));
-    else if (e.key === 'ArrowRight') setCursor(Math.min(steps.length, at + 1));
+    if (e.key === 'ArrowLeft') setCursor(c => clamp(clamp(c) - 1));
+    else if (e.key === 'ArrowRight') setCursor(c => clamp(clamp(c) + 1));
     else if (e.key === 'Home') setCursor(0);
-    else if (e.key === 'End') setCursor(steps.length);
+    else if (e.key === 'End') setCursor(n);
     else if (e.key === 'ArrowUp') stepLine(-1);
     else if (e.key === 'ArrowDown') stepLine(1);
     else done = false;

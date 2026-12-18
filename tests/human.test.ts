@@ -1,7 +1,7 @@
 // Pure checks of Trayner's choice (human.ts) and of the Maia encoding (maia.ts).
 import { chooseHuman, consideredMoves, humanParams, searchTime, thinkTime, type HumanInput } from '../src/lib/human';
 import { boardPlanes, historyTokens, maiaElo, moveIndex } from '../src/lib/maia';
-import { RECENT_MAX, RIVALS, randomRival, rememberRival } from '../src/lib/rivals';
+import { RECENT_MAX, RIVALS, randomRival, rememberRival, shorterNames } from '../src/lib/rivals';
 import { humanScores } from '../src/lib/trayner';
 
 let ok = 0, bad = 0;
@@ -136,6 +136,13 @@ const pol = (o: Record<string, number>) => Object.entries(o).map(([uci, p]) => (
   for (let i = 0; i < 300; i++) recent = rememberRival(recent, randomRival(recent, r));
   check(recent.length === RECENT_MAX, `the recent list stops at ${RECENT_MAX}`);
   check(['A', 'B'].includes(randomRival(['A', 'B'], r, ['A', 'B'])), 'every name recent: still a rival');
+  // shorter forms for a narrow strip: the initials go first, then the title; nothing to drop, nothing offered
+  check(JSON.stringify(shorterNames('GM A. Aleksandrov')) === '["GM Aleksandrov","Aleksandrov"]', 'short names: initials, then title');
+  check(JSON.stringify(shorterNames('GM C. Henriquez Villagra')) === '["GM Henriquez Villagra","Henriquez Villagra","GM Henriquez","Henriquez"]', 'short names: both surnames, then the first');
+  check(JSON.stringify(shorterNames('GM A.M. Erdoğdu')) === '["GM Erdoğdu","Erdoğdu"]', 'short names: several initials, accents');
+  check(JSON.stringify(shorterNames('GM Ding Liren')) === '["Ding Liren"]' && JSON.stringify(shorterNames('GM Aditya Mittal')) === '["Aditya Mittal"]' && JSON.stringify(shorterNames('A. Alekhine')) === '["Alekhine"]', 'short names: no initials / no title');
+  check(shorterNames('Trayner').length === 0 && shorterNames('GM').length === 0, 'short names: nothing to drop');
+  check(RIVALS.every((n) => shorterNames(n).every((x) => x.length > 0 && x.length < n.length)), 'short names: every rival, always shorter and never empty');
 }
 // 12. Deep and shallow scores from the two searches.
 {

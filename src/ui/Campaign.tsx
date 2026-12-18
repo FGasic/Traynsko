@@ -364,7 +364,7 @@ export function CampaignGame(p: {
           {!ready && !over && !confirmResign && (
             <>
               <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title="Ofrecer tablas" aria-label="Ofrecer tablas"><span class="half" aria-hidden="true">½</span><span class="lbl-long">Tablas</span></button>
-              <button type="button" class="btn ghost" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} />Abandonar</button>
+              <button type="button" class="btn ghost" title="Abandonar" aria-label="Abandonar" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">Abandonar</span></button>
             </>
           )}
           {confirmResign && (

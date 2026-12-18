@@ -6,7 +6,7 @@ import type { Square } from 'chess.js';
 import { Board, cgColor, destsOf } from './Board';
 import { BotAvatar, GearIcon, Icon, Segmented } from './parts';
 import { BOTS, type Bot } from '../lib/bots';
-import { randomRival, rememberRival } from '../lib/rivals';
+import { randomRival, rememberRival, shorterNames } from '../lib/rivals';
 import { Session, type PlayedMove } from '../lib/session';
 import type { Engine } from '../lib/engine';
 import type { Maia } from '../lib/maia';
@@ -618,7 +618,7 @@ export function TrainScreen(p: Props) {
           {phase === 'bot' && !confirmResign && (
             <>
               <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title="Ofrecer tablas" aria-label="Ofrecer tablas"><span class="half" aria-hidden="true">½</span><span class="lbl-long">Tablas</span></button>
-              <button type="button" class="btn ghost" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} />Abandonar</button>
+              <button type="button" class="btn ghost" title="Abandonar" aria-label="Abandonar" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">Abandonar</span></button>
             </>
           )}
           {phase === 'bot' && confirmResign && (
@@ -651,32 +651,45 @@ export function TrainScreen(p: Props) {
 /* ---------- pieces ---------- */
 
 /** One line of text that shrinks (never below 14px) until it fits its box. */
-function FitText({ text, cls }: { text: string; cls: string }) {
+/** A one-line name that fits its room: the full form while it fits at a good size (it may shrink a little),
+ *  then a shorter form (`alts`), and only past the smallest size an ellipsis. The text is set here, not by
+ *  Preact (the span has no children), so measuring never fights a render; the full name stays in `title`. */
+function FitText({ text, cls, alts = [] }: { text: string; cls: string; alts?: string[] }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    const cands = [text, ...alts];
+    const MIN = 14;
     const fit = () => {
-      el.style.fontSize = '';
-      let size = parseFloat(getComputedStyle(el).fontSize) || 16;
-      while (el.scrollWidth > el.clientWidth + 0.5 && size > 14) { size -= 1; el.style.fontSize = `${size}px`; }
+      const tryOne = (t: string, floor: number) => {
+        el.textContent = t; el.style.fontSize = '';
+        let size = parseFloat(getComputedStyle(el).fontSize) || 16;
+        const low = Math.max(MIN, Math.floor(size * floor));
+        while (el.scrollWidth > el.clientWidth + 0.5 && size > low) { size -= 1; el.style.fontSize = `${size}px`; }
+        return el.scrollWidth <= el.clientWidth + 0.5;
+      };
+      // a form that fits at three quarters of the full size or more; else any that fits; else the shortest, cut
+      if (cands.some((t) => tryOne(t, 0.75))) return;
+      if (cands.some((t) => tryOne(t, 0))) return;
     };
     fit();
     const ro = typeof ResizeObserver !== 'undefined' && el.parentElement ? new ResizeObserver(fit) : null;
     if (ro && el.parentElement) ro.observe(el.parentElement);
     (document as any).fonts?.ready?.then(fit).catch(() => {});
     return () => ro?.disconnect();
-  }, [text]);
-  return <span ref={ref} class={cls}>{text}</span>;
+  }, [text, alts.join('|')]);
+  return <span ref={ref} class={cls} title={text} />;
 }
 
 export function PlayerStrip({ name, elo, side, session, thinking, top }: { name: string; elo?: number; side: 'w' | 'b'; session: Session | null; thinking: boolean; top?: boolean }) {
   return (
     <div class={`player ${top ? 'top' : 'bottom'}`}>
       <div class="player-id">
-        <FitText cls="player-name" text={name} />
+        <FitText cls="player-name" text={name} alts={top ? shorterNames(name) : []} />
         {elo !== undefined && <span class="player-elo">({elo})</span>}
-        {thinking && <span class="thinking" aria-label="pensando"><i /><i /><i /></span>}
+        {/* the rival's strip keeps the dots' room even while it waits, so its name never jumps or gets cut when it starts thinking */}
+        {(top || thinking) && <span class={`thinking ${thinking ? '' : 'idle'}`} role={thinking ? 'status' : undefined} aria-label={thinking ? 'pensando' : undefined} aria-hidden={thinking ? undefined : 'true'}><i /><i /><i /></span>}
       </div>
       <ClockFace side={side} session={session} />
     </div>
