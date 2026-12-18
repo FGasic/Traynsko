@@ -1,5 +1,5 @@
 """Trayner QA: the human-style bot plays by default, its network loads in the background and answers every move,
-thinking time follows the position, old settings move to Trayner, the Bots page explains it, and when the network
+thinking time follows the position, old settings move to Trayner, the bots in Ajustes explain it, and when the network
 can't load the bot still plays (Stockfish). Run against the dev server (npm run dev). Exit code 1 on failure."""
 import json, random, sys
 import chess
@@ -79,13 +79,14 @@ def main():
         print('     network confidence per move:', tops)
         maia_ms = [t.get('maiaMs', 0) for t in traces]
         expect(max(maia_ms) < 1500, f'network answers fast: {maia_ms} ms')
-        expect('Trayner' in page.locator('.player.top').inner_text(), 'its name shows on the board')
+        top = page.locator('.player.top .player-name').get_attribute('title') or ''
+        expect(top.startswith('GM ') or '. ' in top, f'the board shows the grandmaster it plays as ({top})')
         page.screenshot(path=f'{SHOTS}/t01-game.png')
 
-        # Bots page
-        page.locator('.tabs .tab', has_text='Bots').first.click(); page.wait_for_timeout(900)
+        # the bots, in Ajustes
+        page.locator('.tabs .tab', has_text='Ajustes').first.click(); page.wait_for_timeout(900)
         cards = page.locator('.bot-card')
-        expect(cards.first.locator('.bot-name').inner_text() == 'Trayner', 'Trayner is first in Bots')
+        expect(cards.first.locator('.bot-name').inner_text() == 'Trayner', 'Trayner is the first bot (Ajustes)')
         on = [c.locator('.bot-name').inner_text() for c in cards.all() if 'off' not in (c.get_attribute('class') or '')]
         expect(on == ['Trayner'], f'only Trayner on by default: {on}')
         expect('listo' in cards.first.locator('.maia-state').inner_text().lower(), 'the card says the model is ready')
@@ -101,14 +102,15 @@ def main():
         enter_with_key(page, key, name='Antiguo')
         st = json.loads(page.evaluate("localStorage.getItem('traynsko:settings')"))
         expect(st['enabledBots'] == ['trayner'] and st['v'] == 3 and st['elo'] == 2100, f'old settings: Trayner on, the rest kept ({st["enabledBots"]}, {st["elo"]})')
-        page.locator('.tabs .tab', has_text='Bots').first.click(); page.wait_for_timeout(700)
+        page.locator('.tabs .tab', has_text='Ajustes').first.click(); page.wait_for_timeout(700)
+        page.locator('.bots-more summary').click(); page.wait_for_timeout(200)   # the Stockfish bots are folded away
         page.locator('#bot-tormenta').click(); page.wait_for_timeout(200)
         page.reload(); page.wait_for_selector('.tabs .tab'); page.wait_for_timeout(800)
         st = json.loads(page.evaluate("localStorage.getItem('traynsko:settings')"))
         expect(st['enabledBots'] == ['trayner', 'tormenta'], f'switching another bot back on sticks ({st["enabledBots"]})')
-        page.locator('.tabs .tab', has_text='Bots').first.click(); page.wait_for_timeout(700)
+        page.locator('.tabs .tab', has_text='Ajustes').first.click(); page.wait_for_timeout(700)
         over = page.evaluate("() => document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.bot-card')].some((c) => c.scrollWidth > c.clientWidth + 1)")
-        expect(not over, '390px: Bots page fits')
+        expect(not over, '390px: the bots in Ajustes fit')
         page.locator('.bot-card').first.scroll_into_view_if_needed()
         page.screenshot(path=f'{SHOTS}/t03-bots-phone.png')
         ctx.close()
@@ -126,7 +128,7 @@ def main():
         play(page, 'e2e4', wait=1500)
         traces = play_some(page, 3, rng)
         expect(len(traces) == 3 and all(t['how'] in ('engine', 'fallback') for t in traces), f'without the network, Stockfish plays: {[t["how"] for t in traces]}')
-        page.locator('.tabs .tab', has_text='Bots').first.click(); page.wait_for_timeout(900)
+        page.locator('.tabs .tab', has_text='Ajustes').first.click(); page.wait_for_timeout(900)
         expect('no pudo' in page.locator('.bot-card').first.locator('.maia-state').inner_text().lower(), 'the card says the model could not load')
         expect(not errs, f'no page errors {errs[:3]}')
         ctx.close()

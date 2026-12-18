@@ -1,10 +1,11 @@
 # Modo Netero in the browser: full session with a fail and its repetition, pause, resume after reloading,
-# the result and its record, «Repetir solo errores», the Atlas, phones.
-# Run `DEV_FAKE_LICHESS=1 npm run dev` first; lichess.org is simulated (the code returned is the username).
+# the result and its record, the comparison and the Forja, «Repetir solo errores», the Atlas, phones.
+# Run `DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev` first; lichess.org is simulated (the code returned is the username).
+# Traynsko is used only with an account: each page signs in and opens the repertoire by its (transition) key.
 import sys, json, os
 from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright
-from qa_util import BASE, make_world, new_key, new_context
+from qa_util import BASE, make_world, new_key, new_context, enter_with_key
 
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/qa'
 BENKO = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixtures', 'benko-negras.json')))
@@ -65,18 +66,9 @@ with sync_playwright() as p:
     page = ctx.new_page()
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
-    page.goto(BASE); page.wait_for_timeout(800)
-    page.fill('#key-name', 'Franco'); page.fill('#key-pass', key)
-    page.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); page.wait_for_timeout(1500)
-
-    # guest: the lobby says nothing is kept, and offers the account
-    page.locator('.tab', has_text='Netero').click(); page.wait_for_timeout(500)
-    page.screenshot(path=f'{SHOTS}/n01-lobby-guest.png', full_page=True)
-    check(page.locator('.nt-guest').count() == 1, 'guest notice in the lobby')
-    check(page.locator('.nt-scope').count() == 3, 'scopes: whole repertoire + 2 chapters')
-    page.locator('.nt-guest').get_by_role('button', name='Entrar con Lichess').click(); page.wait_for_timeout(2000)
+    enter_with_key(page, key, 'NeteroQA')
     page.locator('.tab', has_text='Netero').click(); page.wait_for_timeout(800)
-    check(page.locator('.nt-guest').count() == 0, 'signed in: no guest notice')
+    check(page.locator('.nt-scope').count() == 3, 'scopes: whole repertoire + 2 chapters')
     check('Sin récord' in page.locator('.nt-scope').first.inner_text(), 'no record yet')
     page.screenshot(path=f'{SHOTS}/n02-lobby-account.png', full_page=True)
 
@@ -119,6 +111,7 @@ with sync_playwright() as p:
     rep = page.locator('.nt-report').inner_text()
     log('report:', rep.replace('\n', ' | ')[:300])
     check('primer récord' in rep.lower(), 'first full session sets the record')
+    check(page.locator('.nt-forja').count() == 1 and 'se calentó' in page.locator('.nt-forja').inner_text().lower(), 'Forja: the failed line heated up')
     check(page.locator('.nt-fails-list li').count() == 1, 'the failed move is listed')
     page.screenshot(path=f'{SHOTS}/n08-report.png')
     nota = int(page.locator('.nt-nota').inner_text())
@@ -133,14 +126,36 @@ with sync_playwright() as p:
     page.wait_for_selector('.nt-report', timeout=15000); page.wait_for_timeout(1200)
     page.screenshot(path=f'{SHOTS}/n09-report-errors.png')
     page.locator('.nt-report').get_by_role('button', name='Netero').click(); page.wait_for_timeout(500)
+    # a second full session: it is compared with the first (previous and record)
+    page.locator('.nt-scope').first.get_by_role('button', name='Empezar').click(); page.wait_for_timeout(700)
+    page.locator('.netero .start-btn').click(); page.wait_for_timeout(300)
+    play(page)
+    page.wait_for_selector('.nt-report', timeout=15000); page.wait_for_timeout(1500)
+    check(page.locator('.pg-table').count() == 1 and 'anterior' in page.locator('.pg-table').inner_text().lower(), 'second session: compared with the previous one and the record')
+    page.screenshot(path=f'{SHOTS}/n09b-compare.png')
+    page.locator('.nt-report').get_by_role('button', name='Netero').click(); page.wait_for_timeout(500)
     first = page.locator('.nt-scope').first.inner_text()
-    check(str(nota) in first, 'the lobby shows the record')
+    check('100' in first or str(nota) in first, 'the lobby shows the record')
     page.screenshot(path=f'{SHOTS}/n10-lobby-record.png', full_page=True)
+
+    # the Library: the failed line shows its embers; tapping a line opens the viewer
+    page.locator('.tab', has_text='Biblioteca').click(); page.wait_for_timeout(800)
+    for i in range(page.locator('.rep-open[aria-expanded="false"]').count()):   # open every chapter: the failed line can be in any
+        page.locator('.rep-open[aria-expanded="false"]').first.click(); page.wait_for_timeout(300)
+    check(page.locator('.lm-forja .lit').count() >= 1, 'Library: the failed line has embers')
+    page.locator('.lm-line .lm-text').first.click(); page.wait_for_selector('.vl-sheet', timeout=5000)
+    page.keyboard.press('Home'); page.keyboard.press('ArrowRight'); page.keyboard.press('ArrowRight'); page.keyboard.press('ArrowLeft'); page.wait_for_timeout(300)
+    cur = page.locator('.vl-moves .trim-move.last').inner_text()
+    check(cur.startswith('1.') and '…' not in cur, f'viewer: quick arrow presses walk the line ({cur})')
+    page.screenshot(path=f'{SHOTS}/n11-viewer.png')
+    page.keyboard.press('Escape'); page.wait_for_timeout(300)
+    check(page.locator('.vl-sheet').count() == 0, 'viewer: Escape closes it')
 
     # the Atlas: the record (the Campaign has its own check, qa_campaign.py)
     page.locator('.tab', has_text='Atlas').click(); page.wait_for_timeout(800)
-    atlas = page.locator('.nt-atlas:not(.camp-atlas)').inner_text()
-    check(str(nota) in atlas, 'Atlas: Netero records')
+    atlas = page.locator('.nt-atlas[aria-label="Récords Netero"]').inner_text()
+    check(page.locator('.pg-panel').count() == 1, 'Atlas: the Progreso panel is there')
+    check('100' in atlas, 'Atlas: Netero records (the clean second session is the record)')
     page.screenshot(path=f'{SHOTS}/n12-atlas.png', full_page=True)
     ctx.close()
 
@@ -149,9 +164,7 @@ with sync_playwright() as p:
         c = new_context(b, w, h)
         pg = c.new_page()
         pg.on('pageerror', lambda e: errors.append(str(e)))
-        pg.goto(BASE); pg.wait_for_timeout(800)
-        pg.fill('#key-name', 'Movil'); pg.fill('#key-pass', key)
-        pg.locator('.key-form').get_by_role('button', name='Entrar', exact=True).click(); pg.wait_for_timeout(1500)
+        enter_with_key(pg, key, 'Movil' + name)
         pg.locator('.tab', has_text='Netero').click(); pg.wait_for_timeout(500)
         over = pg.evaluate("[...document.querySelectorAll('.tab span')].filter(s => s.scrollWidth > s.parentElement.clientWidth + 1).map(s => s.textContent)")
         check(not over, f'{name}: tab labels fit ({over})')

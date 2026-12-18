@@ -115,7 +115,8 @@ MEASURE = """() => {
   for (const n of document.querySelectorAll('.train .player-name')) {
     const fs = parseFloat(getComputedStyle(n).fontSize), sh = n.closest('.player').getBoundingClientRect().height;
     if (fs < 14) out.problems.push('name too small ' + fs);
-    if (n.textContent.length <= 12 && fs < sh * 0.5) out.problems.push(`short name drawn small (${fs}px in a ${sh}px strip)`);
+    // (the rival's strip keeps room for the «thinking» dots, so its name may be a touch smaller: 45%)
+    if (n.textContent.length <= 12 && fs < sh * (n.closest('.player.top') ? 0.45 : 0.5)) out.problems.push(`short name drawn small (${fs}px in a ${sh}px strip)`);
   }
   // tab labels: inside their tab and never touching the next one
   const labels = [...document.querySelectorAll('.tabs .tab span')].filter((x) => getComputedStyle(x).display !== 'none').map((x) => x.getBoundingClientRect());

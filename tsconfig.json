@@ -23,6 +23,7 @@
     "src",
     "server",
     "shared",
-    "dev"
+    "dev",
+    "tests"
   ]
 }

@@ -37,12 +37,11 @@ Entrenamiento solo de la apertura, en su propia pestaña. Principio: **el reinte
   - **Comparar intentos:** cada sesión guarda su **tiempo medio por jugada** (`meanMs`), porque el ritmo R llega al 100 % por debajo de 2 s/jug y deja de mostrar la mejora. Al guardar una sesión con récord posible, el servidor devuelve `trend`: las últimas 10 del mismo alcance, contenido y dispositivo (`comparable`). La hoja de resultado compara **Hoy / Anterior / Récord** en nota, s/jug y tiempo (con la diferencia en verde o rojo), dibuja esas sesiones en pequeño con el récord como línea, y dice cuánto faltó para el récord («Te faltaron 6 para tu récord (80)»). Antes de empezar un Netero completo, el **objetivo**: «superar 80, tu récord (1,4 s/jug)». La Tendencia tiene la métrica **Tiempo · s/jug** con su mejor marca por versión.
   - **Repasar:** la ficha de una carta tiene «Repasar en Netero» (esa línea sola) y el filtro «Por repasar» tiene «Repasar las N en Netero». Es práctica (modo `review`): no da récord, pero una pasada limpia a la primera revalida la línea. Si había una sesión de Netero a medias, se pregunta antes de dejarla; durante la partida de la Campaña, no se interrumpe.
   - **Frías en la Campaña:** la fase de memoria toma primero la cola de errores y después las líneas frías o por repasar (las que más tiempo llevan sin acierto limpio), dejando siempre al menos un hueco al azar para que salgan las no ganadas (`planCampaign`, `dueKeys`).
-- **Visor de líneas y árbol** (Biblioteca, `src/ui/LineViewer.tsx`, `shared/tree.ts`):
+- **Visor de líneas** (Biblioteca, `src/ui/LineViewer.tsx`, `shared/tree.ts`):
   - **Abrir**: tocar una línea abre el tablero en esa línea (con una búsqueda, en la primera jugada encontrada).
   - **Recorrer**: ← y → recorren las jugadas sin borrar nada; ↑ y ↓ (o Anterior y Siguiente) pasan de línea.
   - **En esta posición**: tu jugada (o la **contradicción**, si hay dos) y las respuestas del rival que cubres, cada una con su número de líneas; tocarla abre esa línea.
   - **Editar** desde el visor: seguir distinto desde la jugada del cursor, alargar, recortar aquí, renombrar, mover y borrar.
-  - **Árbol**: el botón junto a los órdenes, o la pestaña del visor, navega el repertorio posición a posición (por color), con quién juega cada jugada, cuántas líneas pasan y dónde terminan.
   - **Constructor**: tocar una jugada mueve el cursor y ya no borra lo que sigue; jugar otra jugada sustituye la continuación, y Deshacer deshace el último cambio.
 - **Forja** (dificultad de cada línea, `shared/forja.ts`): se deriva del registro de intentos de Progreso, sin datos nuevos. Cada fallo suma una brasa (hasta 3) y pone a cero los días limpios; un acierto limpio en un día nuevo suma un día; con 3 días limpios la línea queda **forjada**. Se ve:
   - en la Biblioteca, con las brasas junto al nombre (o una marca dorada si está forjada);
@@ -175,7 +174,7 @@ npm test
 npm run typecheck
 ```
 
-Pruebas visuales (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha, porque todo se usa con cuenta; requieren Python con Playwright):
+Pruebas visuales (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha, porque todo se usa con cuenta; requieren Python con Playwright). `qa_sharing.py` se corre **sin** `DEV_AUTO_APPROVE` (revisa la aprobación de la Sala y «Invitado por»); las demás funcionan con o sin él:
 
 ```bash
 cd tests
@@ -186,28 +185,22 @@ python3 qa_flow.py   /tmp/qa   # «Comenzar partida», engranaje, color contrari
 python3 qa_sharing.py /tmp/qa  # compartir: solo Lichess, invitar, «Nuevo», copiar, exportar, quitar, salir, claves, Sala
 python3 qa_library.py /tmp/qa  # Biblioteca: conjuntos, arrastrar (ratón y dedo), búsqueda por jugada, solo estas, otro dispositivo
 python3 qa_order.py  /tmp/qa   # líneas al azar o en orden: engranaje, Biblioteca, saltar, recargar, vuelta completa
+python3 qa_viewer.py /tmp/qa   # visor de líneas de la Biblioteca y constructor con cursor
 python3 qa_trayner.py /tmp/qa  # Trayner: carga de la red, jugadas humanas, tiempo variable, ajustes antiguos, sin red
 npx esbuild tests/harness/maia-probe.ts --bundle --format=iife --outfile=.dev/maia-probe.js
 python3 qa_maia_ref.py         # la red en el navegador frente a la referencia en Python (tests/fixtures/maia_ref.json)
 ```
 
-Cuentas y emblemas, con Lichess simulado (el código devuelto se toma como nombre de usuario; `DEV_AUTO_APPROVE=1` aprueba las cuentas nuevas sin pasar por la Sala):
-
-```bash
-DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev   # también simula el explorador (DEV_FAKE_EXPLORER=busy|token para sus errores)
-python3 tests/e2e_accounts.py /tmp/qa   # escrito para la época de invitados con clave: pendiente de rehacer
-```
-
-Modo Netero y Campaña, con Lichess simulado:
+Modo Netero y Campaña, con Lichess simulado (el código devuelto se toma como nombre de usuario; `DEV_AUTO_APPROVE=1` aprueba las cuentas nuevas sin pasar por la Sala; también se simula el explorador, con `DEV_FAKE_EXPLORER=busy|token` para sus errores):
 
 ```bash
 DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
-python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord, repetir errores, Atlas, móviles
+python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas), visor, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
 ```
 
-Tablas en un final de torres (con `npm run dev` y datos limpios):
+Tablas en un final de torres (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha):
 
 ```bash
 python3 tests/e2e_draws.py /tmp/qa
@@ -229,6 +222,9 @@ node --env-file=.env.local scripts/backup.mjs restore archivo.json --yes
 | `server/` | API: contenidos, sesiones y registro de partidas |
 | `shared/` | Tipos comunes |
 | `dev/` | Servidor local con datos en memoria |
+| `tests/` | Pruebas (`npm test`, también revisadas por `tsc`) y comprobaciones en el navegador (`qa_*.py`) |
+| `scripts/` | Herramientas: copia de seguridad (`backup.mjs`), rivales, red de Maia, piezas centradas y sonidos |
+| `.github/workflows/` | CI: `tsc`, compilación y pruebas en cada PR y en `main` |
 
 ## Licencias
 

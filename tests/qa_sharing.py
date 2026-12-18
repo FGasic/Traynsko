@@ -1,7 +1,10 @@
 """Sharing QA (phase 2): Traynsko only with Lichess; a repertoire shared by username like a Lichess study; «Compartidos
 conmigo» with «Nuevo»; copy and export when allowed; taking someone out and leaving; old keys only during the transition;
 the master's room (banner, sharing, a repertoire without a key). Phone and desktop.
-Run against the dev server started with DEV_FAKE_LICHESS=1 (npm run dev). Exit code 1 on failure."""
+Run against the dev server started with DEV_FAKE_LICHESS=1 (npm run dev) and WITHOUT DEV_AUTO_APPROVE: the master's
+approval and «Invitado por» are part of what is checked. Exit code 1 on failure.
+A repertoire shared by its owner makes its members collaborators (they edit it and may always copy it); the master can
+make one a viewer (trains it only; copies only when the owner allows them)."""
 import sys, re
 from datetime import datetime, timedelta, timezone
 from playwright.sync_api import sync_playwright
@@ -81,17 +84,17 @@ def main():
         card.click(); al.wait_for_selector('.topbar')
         al.locator('.tab', has_text='Biblioteca').click(); al.wait_for_selector('.member-bar')
         expect(al.locator('.member-bar').get_by_role('button', name='Copiar a mis repertorios').count() == 1, 'student: may copy')
-        expect(al.locator('.own-actions').get_by_role('button', name='Añadir líneas').count() == 0, 'student: no editing')
+        expect(al.locator('.own-actions').get_by_role('button', name='Añadir líneas').count() == 1 and 'colaborador' in text(al, '.member-bar').lower(), 'student: a collaborator by default (edits it)')
         al.screenshot(path=f'{SHOTS}/s04-student-library.png', full_page=True)
         with al.expect_download() as dl:
             al.locator('.member-bar').get_by_role('button', name='Exportar PGN').click()
         expect(dl.value.suggested_filename.endswith('.pgn'), 'student: export PGN')
         al.locator('.member-bar').get_by_role('button', name='Copiar a mis repertorios').click(); al.wait_for_selector('.copy-sheet')
-        expect('3/50' in text(al, '.copy-sheet .share-head'), 'copy: all lines picked when they fit')
+        expect(re.search(r'\b3/\d+', text(al, '.copy-sheet .share-head')), 'copy: all lines picked when they fit')
         if al.get_attribute('.copy-chap-name', 'aria-expanded') != 'true':
             al.locator('.copy-chap-name').click()
         al.locator('.copy-line .check').first.click()
-        expect('2/50' in text(al, '.copy-sheet .share-head'), 'copy: one line left out')
+        expect(re.search(r'\b2/\d+', text(al, '.copy-sheet .share-head')), 'copy: one line left out')
         al.fill('#copy-name', 'Mi Benko'); al.screenshot(path=f'{SHOTS}/s05-copy.png')
         al.locator('.copy-sheet .sheet-foot .btn.primary').click()
         al.wait_for_selector('.own-actions >> text=Añadir líneas', timeout=10000)
@@ -103,7 +106,12 @@ def main():
         expect('nuevo' not in text(al, '.shared-mine').lower(), 'student: no longer new once opened')
         al.locator('.shared-mine .world-card', has_text='Benko compartida').click(); al.wait_for_selector('.topbar')
         al.locator('.tab', has_text='Biblioteca').click(); al.wait_for_selector('.member-bar')
-        expect(al.locator('.member-bar').get_by_role('button', name='Copiar a mis repertorios').count() == 0, 'student: no copying when the owner turns it off')
+        expect(al.locator('.member-bar').get_by_role('button', name='Copiar a mis repertorios').count() == 1, 'student (collaborator): may still copy when copies are off')
+        # the master makes the student a viewer: no copying (copies are off) and no editing
+        wid = next(w['id'] for w in api('GET', 'admin/overview', token=admin)['worlds'] if w['name'] == 'Benko compartida' and w['owner'] == PROFE.lower())
+        api('POST', f'admin/worlds/{wid}/access', {'member': 'lichess:' + ALU.lower(), 'access': 'viewer'}, admin)
+        al.reload(); al.wait_for_selector('.topbar'); al.locator('.tab', has_text='Biblioteca').click(); al.wait_for_selector('.member-bar')
+        expect(al.locator('.member-bar').get_by_role('button', name='Copiar a mis repertorios').count() == 0 and al.locator('.own-actions').get_by_role('button', name='Añadir líneas').count() == 0, 'student (viewer): no copying when the owner turns it off, no editing')
         pr.locator('.share-sheet').get_by_role('button', name='Cerrar').click()   # reopened: the student is in now
         pr.locator('.own-actions').get_by_role('button', name='Compartir').click(); pr.wait_for_selector('.member:not(.waiting)')
         pr.locator('.member:not(.waiting)').get_by_role('button', name='Quitar').click()

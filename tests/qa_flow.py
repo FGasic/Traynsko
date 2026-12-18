@@ -180,7 +180,7 @@ def main():
         page = ctx.new_page()
         page.on('pageerror', lambda e: errs.append(str(e)))
         enter_with_key(page, key_c, name=f'Luis{tag}')
-        toast = page.locator('.toast').first.inner_text() if page.locator('.toast').count() else ''
+        toast = ' | '.join(page.locator('.toast').all_inner_texts())   # the sign-in toast may come first
         expect('2 repertorios' in toast, f'a key that opens two repertoires says so: {toast!r}')
         page.locator('.topbar .brand').click(); page.wait_for_timeout(600)
         cards = [x.lower() for x in page.locator('.portal .shared-mine .wc-name').all_inner_texts()]

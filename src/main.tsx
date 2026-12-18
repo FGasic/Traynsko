@@ -1,5 +1,6 @@
 import { render } from 'preact';
 import { App } from './ui/App';
+import { Guard } from './ui/Guard';
 
 declare module 'preact' {
   namespace JSX {
@@ -7,4 +8,4 @@ declare module 'preact' {
   }
 }
 
-render(<App />, document.getElementById('root')!);
+render(<Guard name="Traynsko"><App /></Guard>, document.getElementById('root')!);

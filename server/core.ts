@@ -391,7 +391,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
    * Invite Lichess accounts to a repertoire. An account that already signed in becomes a member at once;
    * one that never did (but exists on Lichess) gets it at its first sign-in.
    */
-  async function invite(kv: KV, w: WorldDoc, raw: unknown, by: { id: string; name: string; master?: boolean }, ip: string) {
+  async function invite(kv: KV, w: WorldDoc, raw: unknown, by: { id: string; name: string; master?: boolean }) {
     if (!Array.isArray(raw) || !raw.length || raw.length > 50) fail(400, 'invalid', 'Escribe uno o varios usuarios de Lichess.');
     const out = { added: [] as string[], waiting: [] as string[], unknown: [] as string[], already: [] as string[] };
     const members = await kv.hgetall<Member>(K.members(w.id));
@@ -1633,7 +1633,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (b && c === 'members' && !d && (M === 'GET' || M === 'POST')) {
         const w = await ownWorld(kv, u, b);
         if (M === 'POST') {
-          const out = await invite(kv, w, req.body?.users, { id: u.id, name: u.name }, req.ip);
+          const out = await invite(kv, w, req.body?.users, { id: u.id, name: u.name });
           return { status: 200, body: { ...out, ...(await memberList(kv, w)) } };
         }
         return { status: 200, body: await memberList(kv, w) };
@@ -1852,7 +1852,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
       if (b === 'worlds' && c && d === 'members' && !parts[4] && M === 'POST') {
         const w = await loadWorld(kv, c);
-        const out = await invite(kv, w, req.body?.users, { ...MASTER, master: true }, req.ip);
+        const out = await invite(kv, w, req.body?.users, { ...MASTER, master: true });
         return { status: 200, body: { ...out, ...(await memberList(kv, w)) } };
       }
       if (b === 'worlds' && c && d === 'members' && parts[4] && M === 'DELETE') {

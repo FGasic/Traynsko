@@ -1,6 +1,6 @@
 /**
- * The repertoire as a tree of positions (the Biblioteca's viewer and its «Árbol»): for each position, the moves the
- * repertoire plays from it and the lines that play them, with transpositions joined (positions by key, without
+ * The repertoire as a tree of positions (the Biblioteca's viewer): for each position, the moves the repertoire plays
+ * from it and the lines that play them, with transpositions joined (positions by key, without
  * move counters, as in the «Depuración»). One tree per colour: a position where White moves is the player's move in
  * a White chapter and the opponent's in a Black one.
  */
@@ -72,32 +72,3 @@ export function buildTree(reps: Repertoire[], color: 'w' | 'b'): RepTree {
 
 /** A position where the player has more than one move: a contradiction. */
 export const contradicts = (n: TreeNode | undefined) => !!n && n.moves.filter((m) => m.own).length > 1;
-
-/** The contradictions of a tree, in the order their positions first appear. */
-export function contradictions(tree: RepTree): TreeNode[] {
-  return [...tree.nodes.values()].filter(contradicts);
-}
-
-/** How many different lines pass through (or end in) a position. */
-export function linesThrough(n: TreeNode | undefined): number {
-  if (!n) return 0;
-  const ids = new Set<string>();
-  for (const m of n.moves) for (const r of m.refs) ids.add(`${r.rep.id}:${r.line.id}`);
-  for (const r of n.ends) ids.add(`${r.rep.id}:${r.line.id}`);
-  return ids.size;
-}
-
-/** Play `path` (uci moves) from `fen`: the positions passed and where it ends (null if a move is illegal). */
-export function walkPath(fen: string, path: string[]): { keys: string[]; fen: string; labels: string[] } | null {
-  try {
-    const c = new Chess(fen);
-    const keys = [posKey(c)], labels: string[] = [];
-    for (const u of path) {
-      const no = c.moveNumber(), turn = c.turn();
-      const m = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-      labels.push(turn === 'w' ? `${no}.${m.san}` : `${no}...${m.san}`);
-      keys.push(posKey(c));
-    }
-    return { keys, fen: c.fen(), labels };
-  } catch { return null; }
-}
