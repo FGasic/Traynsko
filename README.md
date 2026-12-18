@@ -228,6 +228,9 @@ node --env-file=.env.local scripts/backup.mjs restore archivo.json --yes
 | `server/` | API: contenidos, sesiones y registro de partidas |
 | `shared/` | Tipos comunes |
 | `dev/` | Servidor local con datos en memoria |
+| `tests/` | Pruebas (`npm test`, también revisadas por `tsc`) y comprobaciones en el navegador (`qa_*.py`) |
+| `scripts/` | Herramientas: copia de seguridad (`backup.mjs`), rivales, red de Maia, piezas centradas y sonidos |
+| `.github/workflows/` | CI: `tsc`, compilación y pruebas en cada PR y en `main` |
 
 ## Licencias
 

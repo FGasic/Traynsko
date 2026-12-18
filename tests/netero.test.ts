@@ -86,7 +86,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(tp.n === 3 && tp.top[0].id === 'ana', 'top: people who hide are left out (and not counted)');
 
   /* ---------- records ---------- */
-  const rec = (fp: string, nota: number, date: string, scope = WORLD): NeteroRecord => ({ fp, scope, nota, precision: 1, ritmo: 1, nodes: 1, firstTry: 1, thinkMs: 1, totalMs: 1, fails: 0, lines: 1, date, device: 'pc' });
+  const rec = (fp: string, nota: number, date: string, scope: NeteroRecord['scope'] = WORLD): NeteroRecord => ({ fp, scope, nota, precision: 1, ritmo: 1, nodes: 1, firstTry: 1, thinkMs: 1, totalMs: 1, fails: 0, lines: 1, date, device: 'pc' });
   let rs = applyRecord([], rec('aaaaaaaaaaaaaaaaaaaaaa', 80, '2026-11-01'));
   check(rs.isRecord && rs.records.length === 1, 'first result is the record');
   rs = applyRecord(rs.records, rec('aaaaaaaaaaaaaaaaaaaaaa', 80, '2026-11-02'));
@@ -447,7 +447,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   res = (r.body as any).result;
   check(!res.isRecord && Math.round(res.record.nota) === 80 && Math.round(res.prev.nota) === 80, 'netero: a lower nota keeps the record');
   check(res.trend.length === 2 && res.trend[0].meanMs === 2500 && res.trend[1].meanMs === 3000, 'netero: the previous session to compare with, this one last');
-  check((await call('POST', '/api/netero', { session: { ...session(p1, 3000), device: 'movil' } }, wt, ut)).body.result.trend.length === 1, 'netero: another device is compared only with itself');
+  check(((await call('POST', '/api/netero', { session: { ...session(p1, 3000), device: 'movil' } }, wt, ut)).body as any).result.trend.length === 1, 'netero: another device is compared only with itself');
   r = await call('POST', '/api/netero', { session: session(p1, 1000, (i, pass) => (i === 2 && pass === 1 ? 500 : null)) }, wt, ut);
   res = (r.body as any).result;
   const st1 = (r.body as any).netero;

@@ -498,7 +498,7 @@ const BENKO = `[Event "Benko"]
     /* the master creates a repertoire without a key and shares it */
     r = await call('POST', '/api/admin/worlds', { name: 'Sin clave', emblem: 'rook', hue: 30 }, admin);
     const nk = (r.body as any).world?.id;
-    check(r.status === 200 && (await call('GET', '/api/admin/overview', {}, admin)).body && true, 'master: a repertoire without a key');
+    check(r.status === 200 && !!(await call('GET', '/api/admin/overview', {}, admin)).body, 'master: a repertoire without a key');
     r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 403 && (r.body as any).error === 'not_member', 'master: not shared yet');
     await call('POST', `/api/admin/worlds/${nk}/members`, { users: ['tardio'] }, admin);
     r = await call('POST', '/api/enter', { world: nk }, undefined, tar.token); check(r.status === 200, 'master: shared, in');

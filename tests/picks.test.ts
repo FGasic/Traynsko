@@ -118,7 +118,7 @@ check(lineKey({ uci: 'e2e4 c7c5' }) === lineKey({ uci: ' e2e4  c7c5 ', fen: 'rnb
   check(ns.item === plain[3] && ns.pos === 2 && ns.total === plain.length - 2, `out-of-training lines are skipped (${ns.pos}/${ns.total})`);
   check(nextInOrder(plain, new Set([plain[2].key]), plain[2].at)!.item === plain[3], 'the last line played was switched off: go on after it');
   check(nextInOrder(plain, new Set(plain.map((x) => x.key)), undefined) === null, 'nothing in training: nothing next');
-  check(nextInOrder(plain, none, 'gone:nothere').item === plain[0], 'unknown history: the first line');
+  check(nextInOrder(plain, none, 'gone:nothere')!.item === plain[0], 'unknown history: the first line');
   check(nextInOrder(plain, none, 'NewRepId:' + plain[4].key)!.item === plain[5], 'chapter uploaded again (new id): the moves still say where we were');
   const solo = new Set(plain.slice(1).map((x) => x.key));
   const one = nextInOrder(plain, solo, plain[0].at)!;

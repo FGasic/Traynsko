@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Guard } from './Guard';
 import { TrainScreen, type AwardResult, type SaveResult } from './TrainScreen';
 import { BotsPanel } from './BotsScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -778,131 +779,143 @@ export function App() {
           </header>
           <main class="content" aria-hidden={view === 'portal'}>
             <div class={`screen train-layer ${tab === 'train' ? '' : 'is-hidden'}`} aria-hidden={tab !== 'train'}>
-              <TrainScreen
-                key={session.world.id}
-                orderAlt={orderAlt}
-                active={tab === 'train' && view === 'world'}
-                settings={settings}
-                reps={reps0}
-                off={offKeys}
-                order={lineOrder}
-                orderAt={settings.orderAt[session.world.id]}
-                onOrderAt={(at) => setOrderAt(session.world.id, at)}
-                linesLoaded={loaded && !!picks}
-                engine={engine}
-                maia={maia}
-                playerName={playerName}
-                isMaster={!!session.asMaster}
-                account={!!user}
-                medalFps={medalFps}
-                onAwardMedal={awardMedal}
-                onSaveGame={saveGame}
-                onUpdateSettings={updateSettings}
-                onOpenMaster={openMaster}
-                goTo={(t) => setTab(t as Tab)}
-                onBusy={setBusy}
-                campaignPending={!!campaignView && campaignView.campaign?.lastDay !== localDay()}
-              />
+              <Guard name="Entrenar">
+                <TrainScreen
+                  key={session.world.id}
+                  orderAlt={orderAlt}
+                  active={tab === 'train' && view === 'world'}
+                  settings={settings}
+                  reps={reps0}
+                  off={offKeys}
+                  order={lineOrder}
+                  orderAt={settings.orderAt[session.world.id]}
+                  onOrderAt={(at) => setOrderAt(session.world.id, at)}
+                  linesLoaded={loaded && !!picks}
+                  engine={engine}
+                  maia={maia}
+                  playerName={playerName}
+                  isMaster={!!session.asMaster}
+                  account={!!user}
+                  medalFps={medalFps}
+                  onAwardMedal={awardMedal}
+                  onSaveGame={saveGame}
+                  onUpdateSettings={updateSettings}
+                  onOpenMaster={openMaster}
+                  goTo={(t) => setTab(t as Tab)}
+                  onBusy={setBusy}
+                  campaignPending={!!campaignView && campaignView.campaign?.lastDay !== localDay()}
+                />
+              </Guard>
             </div>
             {/* Netero stays mounted like the board above: a session keeps its place while other tabs are open (it pauses) */}
             <div class={`screen train-layer netero-layer ${tab === 'netero' ? '' : 'is-hidden'}`} aria-hidden={tab !== 'netero'}>
-              <NeteroScreen
-                key={session.world.id}
-                orderAlt={orderAlt}
-                active={tab === 'netero' && view === 'world'}
-                worldId={session.world.id}
-                worldName={session.world.name}
-                settings={settings}
-                reps={reps0}
-                off={offKeys}
-                linesLoaded={loaded && !!picks}
-                playerName={playerName}
-                account={!!user}
-                userId={user?.id ?? null}
-                signingIn={signingIn}
-                netero={neteroState}
-                neteroError={neteroErr}
-                onRetryLoad={loadNetero}
-                medalFps={medalFps}
-                onAwardMedal={awardMedal}
-                onSave={saveNetero}
-                onUpdateSettings={updateSettings}
-                onLogin={() => login()}
-                goTo={(t) => setTab(t as Tab)}
-                campaign={campaignView}
-                campaignError={campaignErr}
-                onRetryCampaign={loadCampaign}
-                onFinishCampaign={finishCampaign}
-                onSaveGame={saveGame}
-                maia={maia}
-                review={review?.world === session.world.id ? review : null}
-                onReviewTaken={() => setReview(null)}
-                due={due}
-                hot={hot}
-                progress={progressLog}
-              />
+              <Guard name="Netero">
+                <NeteroScreen
+                  key={session.world.id}
+                  orderAlt={orderAlt}
+                  active={tab === 'netero' && view === 'world'}
+                  worldId={session.world.id}
+                  worldName={session.world.name}
+                  settings={settings}
+                  reps={reps0}
+                  off={offKeys}
+                  linesLoaded={loaded && !!picks}
+                  playerName={playerName}
+                  account={!!user}
+                  userId={user?.id ?? null}
+                  signingIn={signingIn}
+                  netero={neteroState}
+                  neteroError={neteroErr}
+                  onRetryLoad={loadNetero}
+                  medalFps={medalFps}
+                  onAwardMedal={awardMedal}
+                  onSave={saveNetero}
+                  onUpdateSettings={updateSettings}
+                  onLogin={() => login()}
+                  goTo={(t) => setTab(t as Tab)}
+                  campaign={campaignView}
+                  campaignError={campaignErr}
+                  onRetryCampaign={loadCampaign}
+                  onFinishCampaign={finishCampaign}
+                  onSaveGame={saveGame}
+                  maia={maia}
+                  review={review?.world === session.world.id ? review : null}
+                  onReviewTaken={() => setReview(null)}
+                  due={due}
+                  hot={hot}
+                  progress={progressLog}
+                />
+              </Guard>
             </div>
             {tab === 'library' && (
               <div class="screen page">
-                <LibraryScreen
-                  world={session.world} reps={reps} loaded={loaded} picks={picks} onPicks={changePicks} toast={toast}
-                  lineOrder={settings.lineOrder} orderAt={settings.orderAt[session.world.id]}
-                  onLineOrder={(v) => updateSettings({ lineOrder: v })} onRestartOrder={() => setOrderAt(session.world.id, null)}
-                  isMaster={!!session.asMaster} onOpenMaster={openMaster}
-                  own={own} onSaveAll={saveOwnAll} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn} onSetCopyable={setCopyable}
-                  share={share} room={!!mine && mine.worlds.length < mine.limit} onCopy={copyShared} onLeave={leaveShared} onAuthError={handleAuth}
-                  boardTheme={settings.boardTheme} coords={settings.coords}
-                  autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
-                  coverage={coverage} onCoverage={changeCoverage}
-                  order={order} onOrder={changeOrder}
-                  attempts={progressLog?.lines ?? null}
-                  dep={dep?.world === session.world.id ? dep.dep : undefined}
-                  job={job?.worldId === session.world.id ? job : null} onDepurate={depurate}
-                />
+                <Guard name="la Biblioteca">
+                  <LibraryScreen
+                    world={session.world} reps={reps} loaded={loaded} picks={picks} onPicks={changePicks} toast={toast}
+                    lineOrder={settings.lineOrder} orderAt={settings.orderAt[session.world.id]}
+                    onLineOrder={(v) => updateSettings({ lineOrder: v })} onRestartOrder={() => setOrderAt(session.world.id, null)}
+                    isMaster={!!session.asMaster} onOpenMaster={openMaster}
+                    own={own} onSaveAll={saveOwnAll} onRenameOwn={renameOwn} onDeleteOwn={deleteOwn} onSetCopyable={setCopyable}
+                    share={share} room={!!mine && mine.worlds.length < mine.limit} onCopy={copyShared} onLeave={leaveShared} onAuthError={handleAuth}
+                    boardTheme={settings.boardTheme} coords={settings.coords}
+                    autoImport={autoImport} onAutoImportDone={() => setAutoImport(false)}
+                    coverage={coverage} onCoverage={changeCoverage}
+                    order={order} onOrder={changeOrder}
+                    attempts={progressLog?.lines ?? null}
+                    dep={dep?.world === session.world.id ? dep.dep : undefined}
+                    job={job?.worldId === session.world.id ? job : null} onDepurate={depurate}
+                  />
+                </Guard>
               </div>
             )}
             {tab === 'atlas' && (
               <div class="screen page">
-                <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')}
-                  onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }} />
+                <Guard name="el Atlas">
+                  <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')}
+                    onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }} />
+                </Guard>
               </div>
             )}
             {tab === 'games' && (
               <div class="screen page">
-                <MyGamesScreen token={session.token} player={playerName} boardTheme={settings.boardTheme} refreshKey={gamesKey} toast={toast} onAuthError={handleAuth} />
+                <Guard name="tus partidas">
+                  <MyGamesScreen token={session.token} player={playerName} boardTheme={settings.boardTheme} refreshKey={gamesKey} toast={toast} onAuthError={handleAuth} />
+                </Guard>
               </div>
             )}
             {tab === 'settings' && (
               <div class="screen page">
-                <SettingsScreen
-                  rival={<BotsPanel settings={settings} onUpdate={updateSettings} maiaState={() => maiaRef.current?.state ?? 'idle'} />}
-                  rewards={campaignView?.streak.rewards ?? []}
-                  settings={settings}
-                  onUpdate={updateSettings}
-                  world={session.world}
-                  name={session.name}
-                  asMaster={!!session.asMaster}
-                  token={session.token}
-                  user={user}
-                  signingIn={signingIn}
-                  onLogin={() => login()}
-                  onLogout={() => logout()}
-                  onLogoutAll={async () => { try { await api.logoutAll(); logout('Sesión cerrada en todos tus dispositivos.'); } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); } }}
-                  onDeleteAccount={async () => {
-                    try { const r = await api.deleteAccount(); logout(`Cuenta borrada, con ${r.games} ${r.games === 1 ? 'partida' : 'partidas'} y tus emblemas.`); }
-                    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
-                  }}
-                  onClaimed={(n) => { setGamesKey((k) => k + 1); toast(`${n} ${n === 1 ? 'partida pasó' : 'partidas pasaron'} a tu cuenta.`, 'good'); }}
-                  onAuthError={handleAuth}
-                  onRename={(n) => {
-                    const s = { ...session, name: n };
-                    prefs.saveSession(s); prefs.saveLastName(n); setSession(s);
-                    setKnown(prefs.known().map((k) => (k.world.id === s.world.id ? { ...k, name: n } : k)));
-                    toast('Nombre guardado.', 'good');
-                  }}
-                  onLeave={() => setView('portal')}
-                  onMaster={openMaster}
-                />
+                <Guard name="los ajustes">
+                  <SettingsScreen
+                    rival={<BotsPanel settings={settings} onUpdate={updateSettings} maiaState={() => maiaRef.current?.state ?? 'idle'} />}
+                    rewards={campaignView?.streak.rewards ?? []}
+                    settings={settings}
+                    onUpdate={updateSettings}
+                    world={session.world}
+                    name={session.name}
+                    asMaster={!!session.asMaster}
+                    token={session.token}
+                    user={user}
+                    signingIn={signingIn}
+                    onLogin={() => login()}
+                    onLogout={() => logout()}
+                    onLogoutAll={async () => { try { await api.logoutAll(); logout('Sesión cerrada en todos tus dispositivos.'); } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); } }}
+                    onDeleteAccount={async () => {
+                      try { const r = await api.deleteAccount(); logout(`Cuenta borrada, con ${r.games} ${r.games === 1 ? 'partida' : 'partidas'} y tus emblemas.`); }
+                      catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+                    }}
+                    onClaimed={(n) => { setGamesKey((k) => k + 1); toast(`${n} ${n === 1 ? 'partida pasó' : 'partidas pasaron'} a tu cuenta.`, 'good'); }}
+                    onAuthError={handleAuth}
+                    onRename={(n) => {
+                      const s = { ...session, name: n };
+                      prefs.saveSession(s); prefs.saveLastName(n); setSession(s);
+                      setKnown(prefs.known().map((k) => (k.world.id === s.world.id ? { ...k, name: n } : k)));
+                      toast('Nombre guardado.', 'good');
+                    }}
+                    onLeave={() => setView('portal')}
+                    onMaster={openMaster}
+                  />
+                </Guard>
               </div>
             )}
           </main>
