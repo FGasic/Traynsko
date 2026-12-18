@@ -1,5 +1,5 @@
 // Forja: a line's heat from the attempts Progreso keeps.
-import { FORJA, forjaChange, heatOf, hotKeys } from '../shared/forja';
+import { FORJA, forjaChange, heatOf, hotKeys, temperedToday } from '../shared/forja';
 import { addAttempts, type Attempt, type AttemptLog } from '../shared/netero';
 
 let ok = 0, failed = 0;
@@ -56,6 +56,13 @@ check(ch.cooled.join() === 'x', 'cooled: a clean day toward forging');
 check(ch.forged.join() === 'y', 'forged: the third clean day');
 check(ch.heated.join() === 'z,w', 'heated: a new failure, also at 3 embers already');
 check(forjaChange(before, before, ['x', 'y']).heated.length + forjaChange(before, before, ['x', 'y']).cooled.length === 0, 'nothing new: no change');
+
+// tempered today: its latest attempt came out clean today (a failure after it, or a clean one on another day, no)
+const T = '2026-12-18';
+check(temperedToday([{ d: T, ok: 0 }, { d: T, ok: 1 }], T), 'tempered today: failed, then clean, today');
+check(!temperedToday([{ d: T, ok: 1 }, { d: T, ok: 0 }], T), 'not tempered: the latest attempt today failed');
+check(!temperedToday([{ d: '2026-12-17', ok: 1 }], T) && !temperedToday(undefined, T) && !temperedToday([], T), 'not tempered: clean yesterday, or no attempts');
+check(FORJA.session === 10, 'a Forja session takes up to 10 lines');
 
 console.log(`forja: ${ok} ok, ${failed} failed`);
 if (failed) process.exit(1);

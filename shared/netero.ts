@@ -35,7 +35,7 @@ export const NETERO = {
 
 /** `daily` is the retired daily Netero (older apps may still send it: practice). `campaign`: the memory phase of a Campaign.
  *  `review`: lines chosen in the Atlas (one card, or the ones to review): practice. */
-export type NeteroMode = 'full' | 'daily' | 'errors' | 'campaign' | 'review';
+export type NeteroMode = 'full' | 'daily' | 'errors' | 'campaign' | 'review' | 'forja';
 export type NeteroDevice = 'movil' | 'pc';
 export type ScopeKind = 'world' | 'rep';
 
@@ -303,7 +303,7 @@ export function topOf(table: Record<string, Omit<TopEntry, 'id'>>, hidden: Set<s
 const KEY = /^[0-9a-z]{6,16}$/;
 const FP = /^[0-9a-z]{16,32}$/;
 const ID = /^[0-9A-Za-z_-]{1,40}$/;
-const MODES = new Set<NeteroMode>(['full', 'daily', 'errors', 'campaign', 'review']);
+const MODES = new Set<NeteroMode>(['full', 'daily', 'errors', 'campaign', 'review', 'forja']);
 const int = (v: unknown, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? Math.round(v) : null);
 const keys = (v: unknown, max: number) => (Array.isArray(v) && v.length <= max && v.every((k) => typeof k === 'string' && KEY.test(k)) ? [...new Set(v as string[])] : null);
 

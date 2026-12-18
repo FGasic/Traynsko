@@ -6,7 +6,7 @@ import {
   type Attempt, type NeteroLog, type NeteroRecord, type NeteroSummary, type SessionEntry,
 } from '../shared/netero';
 import { lineKey } from '../shared/picks';
-import { ANIM_MS, WRONG_MS, NeteroRun, drawPause, lineNodes, planCampaign, planDaily, planErrors, planFromKeys, planFull, planReview, userPlies, type Plan } from '../src/lib/netero';
+import { ANIM_MS, WRONG_MS, NeteroRun, drawPause, lineNodes, planCampaign, planDaily, planErrors, planForja, planFromKeys, planFull, planReview, userPlies, type Plan } from '../src/lib/netero';
 import type { Line, Repertoire } from '../shared/types';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
@@ -134,6 +134,11 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   const again = planFromKeys(reps, [keys[0], keys[1]], 'campaign');
   check(again.mode === 'campaign' && again.lines.length === 2, 'campaign memory: the same lines again from their keys');
   check(planErrors(reps, [keys[0]]).lines.length === 1, 'errors: only the lines given');
+  // Forja: the hot lines in the order given (the hottest first), active only, at most `max`, practice
+  const fj = planForja(reps, new Set(), [keys[2], 'zzzzzz', keys[0]]);
+  check(fj.mode === 'forja' && !fj.eligible && !fj.scope && fj.lines.map((x) => x.key).join() === [keys[2], keys[0]].join(), 'forja: hottest first, unknown lines dropped');
+  check(planForja(reps, new Set([keys[2]]), [keys[2], keys[0]]).lines.map((x) => x.key).join() === keys[0], 'forja: lines off stay out');
+  check(planForja(reps, new Set(), keys, 2).lines.length === 2 && planForja(reps, new Set(), []).lines.length === 0, 'forja: at most max lines; none hot, none');
   check(userPlies(benko[0], 'b') === 8 && userPlies(benko[0], 'w') === 8 && userPlies(benko[1], 'b') === 5, 'player moves per line');
 
   /* ---------- a perfect session ---------- */
@@ -395,6 +400,7 @@ function track(run: NeteroRun, clock: { t: number }, think: (i: number) => numbe
   check(cleanSummary({ ...good, firstTry: good.nodes + 1 }) === null, 'more right than nodes: refused');
   check(cleanSummary({ ...good, day: '2026-02-30' }) === null, 'impossible date: refused');
   check(cleanSummary({ ...good, mode: 'hack' }) === null, 'unknown mode: refused');
+  check(cleanSummary({ ...good, mode: 'forja' })?.mode === 'forja' && !cleanSummary({ ...good, mode: 'forja', eligible: true })!.eligible, 'a Forja session: accepted, practice');
   check(cleanSummary({ ...good, mode: 'review' })?.mode === 'review' && !cleanSummary({ ...good, mode: 'review' })!.eligible, 'a review from the Atlas: accepted, practice');
   check(cleanSummary({ ...good, mode: 'full', scope: null }) === null, 'full without scope: refused');
   check(cleanSummary({ ...good, mode: 'daily', eligible: true })!.eligible === false, 'only a full Netero can be eligible');

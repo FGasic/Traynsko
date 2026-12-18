@@ -20,6 +20,7 @@ import { lineKey } from '../../shared/picks';
 import { NETERO, neteroScore, scopeFingerprint, scopeLines, type NeteroDevice, type NeteroMode, type NeteroScope, type NeteroSummary, type Score } from '../../shared/netero';
 import { START_FEN } from './pgn';
 import type { OrderAlt, OrderAltFn } from '../../shared/order';
+import { FORJA } from '../../shared/forja';
 
 /** Chessground's move animation (Board.tsx): the position is not ready to read before it ends. */
 export const ANIM_MS = 180;
@@ -122,6 +123,13 @@ export function planFromKeys(reps: Repertoire[], keys: string[], mode: NeteroMod
 /** «Repasar» from the Atlas: the lines given (one card, or the ones to review), active or not. Practice. */
 export function planReview(reps: Repertoire[], keys: string[], rng: Rng = Math.random): Plan {
   return { ...planErrors(reps, keys, rng), mode: 'review' };
+}
+
+/** La Forja: the hot lines given (already the hottest first), active and playable, at most `max`. Practice. */
+export function planForja(reps: Repertoire[], off: Set<string>, hot: string[], max: number = FORJA.session): Plan {
+  const byKey = new Map(scopeItems(reps, null).filter((x) => !off.has(x.key) && playable(x)).map((x) => [x.key, x]));
+  const lines = hot.map((k) => byKey.get(k)).filter((x): x is PlanLine => !!x).slice(0, max);
+  return { mode: 'forja', scope: null, fp: null, eligible: false, lines, inScope: lines.length, activeInScope: lines.length };
 }
 
 /** Repetir errores: the lines given (those with fails in the session just finished). */
