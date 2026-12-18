@@ -1,6 +1,6 @@
 # «Cristalizar PGN» in the browser: a working PGN uploaded to a new repertoire, offered for cristalising; the games
-# and colour, the player's moves, Lichess (simulated) and its proposals, sealing into chapters, the lines saved;
-# decisions kept on the device; phones.
+# and colour, the player's moves, the selection (masters and Lichess simulated: the trunk, the interesting lines with
+# their reasons, the target, by hand), the lines saved as chapters; decisions kept on the device; phones.
 # Run `DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev` first. Optional 2nd argument: another PGN to cristalise
 # (default: tests/fixtures/crystal-study.pgn).
 import os, random, re, string, sys
@@ -71,20 +71,41 @@ with sync_playwright() as p:
         first.locator('.chip', has_text='Ne1').click(); page.wait_for_timeout(300)
     page.screenshot(path=f'{SHOTS}/c02-own.png')
 
-    # 3. Lichess (simulated)
-    step(page, 'Frecuencia')
-    page.get_by_role('button', name='Consultar Lichess').click()
+    # 3. the selection: the file's main lines first, then masters and Lichess (simulated)
+    step(page, 'Selección')
+    chosen = lambda: int(page.locator('.crystal-count b').inner_text())
+    c0 = chosen()
+    check(0 < c0 <= 25 and page.locator('.crystal-body > .crystal-section[data-kind="trunk"]').count() == 1, f'selection: before asking, a proposal from the file\'s main lines ({c0})')
+    page.get_by_role('button', name='Consultar Maestros y Lichess').click()
     page.wait_for_function("() => [...document.querySelectorAll('.crystal-body button')].some((b) => /Consultado|Seguir consultando/.test(b.textContent))", timeout=300000)
-    props = page.locator('.crystal-prop').count()
-    check(props > 0, f'Lichess: proposals ({props})')
-    free = page.locator('.crystal-prop:not(.wait)').count()
-    check(free == 0 or page.locator('.crystal-prop.on').count() > 0, 'Lichess: the unguarded ones are accepted by default')
-    page.screenshot(path=f'{SHOTS}/c03-freq.png', full_page=False)
-    waiting = page.locator('.crystal-prop.wait').count()
-    if waiting:
-        page.locator('.crystal-prop.wait').first.get_by_role('button').click(); page.wait_for_timeout(400)
-        check(page.locator('.crystal-prop.wait').count() < waiting, 'Lichess: a guarded proposal decided by hand')
-    n2 = int(page.locator('.crystal-count b').inner_text())
+    page.wait_for_timeout(500)
+    c1 = chosen()
+    check(0 < c1 <= 25, f'selection: about the target (25), never all the lines ({c1})')
+    check(page.locator('.crystal-body > .crystal-section[data-kind="trunk"]').count() == 1, 'selection: the trunk')
+    reasons = page.locator('.crystal-reason').count()
+    check(reasons > 0, f'selection: lines with their reasons ({reasons})')
+    if big:
+        kinds = page.locator('.crystal-section h3').all_inner_texts()
+        check(len(kinds) >= 3, f'selection: several kinds of interesting lines ({[k.split(chr(10))[0] for k in kinds]})')
+    page.screenshot(path=f'{SHOTS}/c03-select.png')
+    # the target
+    page.get_by_role('button', name='Más líneas').click(); page.wait_for_timeout(400)
+    check(page.locator('.crystal-stepper b').inner_text() == '30' and chosen() >= c1, f'selection: a bigger target, more lines if there are ({chosen()})')
+    page.get_by_role('button', name='Menos líneas').click(); page.wait_for_timeout(400)
+    check(chosen() == c1, 'selection: back to 25')
+    # by hand: a line out, a candidate in
+    page.locator('.crystal-line.on input').first.click(); page.wait_for_timeout(300)
+    check(chosen() == c1 - 1, 'selection: a proposed line taken out')
+    more = page.locator('.crystal-more')
+    if more.count():
+        more.locator('summary').click(); page.wait_for_timeout(300)
+        more.locator('.crystal-line input').first.click(); page.wait_for_timeout(300)
+        check(chosen() == c1, 'selection: a candidate put in')
+    # «Descartar»: the variation out of the tree
+    step(page, 'Material'); n_before = chosen(); step(page, 'Selección')
+    page.locator('.crystal-line.on').last.get_by_role('button', name='Descartar').click(); page.wait_for_timeout(600)
+    step(page, 'Material'); n_mat = chosen()
+    check(n_mat < n_before, f'«Descartar» takes the variation out of the tree ({n_before} → {n_mat})')
 
     # decisions kept on the device: reload, upload again, resume
     page.reload(); page.wait_for_selector('.lm-toolbar, .own-bar', timeout=15000)
@@ -94,25 +115,19 @@ with sync_playwright() as p:
     page.wait_for_selector('.crystal-offer', timeout=30000)
     page.locator('.crystal-offer').get_by_role('button', name='Cristalizar').click()
     page.wait_for_selector('.crystal-game', timeout=60000)
-    check(page.locator('.notice', has_text='Sigues donde lo dejaste').count() == 1 and int(page.locator('.crystal-count b').inner_text()) == n2, 'the same file again: where it was left')
+    check(page.locator('.notice', has_text='Sigues donde lo dejaste').count() == 1 and chosen() == n_mat, 'the same file again: where it was left')
 
-    # 4. seal
-    step(page, 'Sellar')
+    # 4. save
+    step(page, 'Selección')
+    page.get_by_role('button', name='Consultar Maestros y Lichess').click()
+    page.wait_for_function("() => [...document.querySelectorAll('.crystal-body button')].some((b) => /Consultado|Seguir consultando/.test(b.textContent))", timeout=300000)
+    page.wait_for_timeout(500)
     save_btn = page.locator('.crystal .sheet-foot .btn.primary')
-    n_save = lambda: int(re.search(r'Guardar (\d+)', save_btn.inner_text()).group(1))
-    total = int(page.locator('.crystal-count b').inner_text())
-    on = n_save()
-    check(total > 0 and 0 < on <= min(70, total), f'seal: the lines that fit are chosen ({on} of {total})')
+    on = int(re.search(r'Guardar (\d+)', save_btn.inner_text()).group(1))
+    check(0 < on <= 26, f'save: the lines chosen ({on})')
     chapters = page.locator('.crystal-chapters li').count()
-    check(1 <= chapters <= 10, f'seal: chapters ({chapters})')
-    if total > 1:
-        page.locator('.crystal-line.on input').first.click(); page.wait_for_timeout(300)
-        check(n_save() == on - 1, 'seal: a line left out by hand')
-        page.locator('.crystal-line input').first.click(); page.wait_for_timeout(300)
-        page.locator('.crystal-line').last.get_by_role('button', name='Descartar').click(); page.wait_for_timeout(600)
-        check(int(page.locator('.crystal-count b').inner_text()) < total, 'seal: «Descartar» takes the variation out of the tree')
-    on = n_save()
-    page.screenshot(path=f'{SHOTS}/c04-seal.png')
+    check(1 <= chapters <= 10, f'save: chapters ({chapters}: {page.locator(".crystal-chapters li b").all_inner_texts()[:4]})')
+    page.screenshot(path=f'{SHOTS}/c04-save.png')
     label = save_btn.inner_text()
     save_btn.click()
     page.wait_for_selector('.crystal', state='detached', timeout=20000); page.wait_for_timeout(1200)
@@ -128,7 +143,7 @@ with sync_playwright() as p:
         pg.on('pageerror', lambda e: errors.append(str(e)))
         sign_in(pg, f'Cm{w}{TAG}')
         open_crystal(pg, f'Cristal {w}')
-        for lab in ['Material', 'Tus jugadas', 'Frecuencia', 'Sellar']:
+        for lab in ['Material', 'Tus jugadas', 'Selección']:
             if lab != 'Material':
                 pg.locator('.crystal-step', has_text=lab).click() if pg.locator('.crystal-step', has_text=lab).count() else pg.locator('.crystal .sheet-foot .btn.primary').click()
                 pg.wait_for_timeout(400)
