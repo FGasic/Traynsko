@@ -7,7 +7,8 @@ import { lichessProfile } from '../lib/lichess';
 import type { PublicWorld } from '../../shared/types';
 import { Emblem } from './Emblem';
 import type { Reward } from '../../shared/campaign';
-import { tr, tl, LANGS, getLang, setLang } from '../lib/i18n';
+import { tr, tl } from '../lib/i18n';
+import { LangList } from './LangPicker';
 
 const THEMES: { id: Settings['boardTheme']; label: string; reward?: Reward }[] = [
   { id: 'imperio', label: tl('Imperio') },
@@ -56,6 +57,12 @@ export function SettingsScreen(props: Props) {
         </div>
         <button type="button" class="master-star inline" aria-label={tr('Acceso del maestro')} title={tr('Acceso del maestro')} onClick={onMaster}>★</button>
       </header>
+
+      <section class="panel settings">
+        <h2 class="section-title">{tr('Idioma')}</h2>
+        <LangList />
+        <p class="help">{tr('Se guarda en este dispositivo. La sala del maestro sigue en español.')}</p>
+      </section>
 
       <section class="panel settings world-panel" style={{ '--h': world.hue } as any}>
         <Emblem emblem={world.emblem} hue={world.hue} size={52} />
@@ -126,12 +133,6 @@ export function SettingsScreen(props: Props) {
           {s.colorMode === 'rep' ? tr('Juegas el lado de tu repertorio; el rival responde con la línea.') :
             tr('Juegas el otro lado: repites las respuestas de la línea mientras tu repertorio juega solo. Así practicas contra tus propias jugadas. Con este color no se ganan emblemas.')}
         </p>
-      </section>
-
-      <section class="panel settings">
-        <h2 class="section-title">{tr('Idioma')}</h2>
-        <Segmented id="language" value={getLang()} options={LANGS.map((l) => ({ value: l.id, label: l.name }))} onChange={(v) => setLang(v)} />
-        <p class="help">{tr('Se guarda en este dispositivo. La sala del maestro sigue en español.')}</p>
       </section>
 
       <section class="panel settings">
