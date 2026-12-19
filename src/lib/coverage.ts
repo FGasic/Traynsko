@@ -11,6 +11,7 @@ import { posKey } from '../../shared/repertoire';
 import { Chess } from 'chess.js';
 import type { Repertoire } from '../../shared/types';
 import { api, ApiError } from './api';
+import { tr } from '../../shared/tr';
 
 export { planCoverage, analyseCoverage, coverageSignature };
 
@@ -56,7 +57,7 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
     const batch = q.next.slice(0, Math.min(BATCH, room));
     const r = await api.explorerBatch(batch.map((n) => n.fen), token, false, session);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-    if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
+    if (r.quota) throw new ApiError(429, 'lichess_quota', tr('Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.'));
     let got = 0;
     r.answers.forEach((a, i) => {
       if (!a) return;
@@ -71,7 +72,7 @@ export async function fetchAnswers(plan: CoveragePlan, token: string | null, onP
       await sleep(4_000, signal);
       continue;
     }
-    if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
+    if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', tr('El explorador de Lichess no respondió.'));
     onProgress({ done, total, waiting: r.busy });
     await sleep(r.busy ? 60_000 : 3_000, signal);
   }
@@ -93,7 +94,7 @@ async function askPositions(positions: { key: string; fen: string }[], mastersOn
     const batch = todo.slice(0, BATCH);
     const r = await api.explorerBatch(batch.map((p) => p.fen), token, mastersOnly, session);
     if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-    if (r.quota) throw new ApiError(429, 'lichess_quota', 'Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.');
+    if (r.quota) throw new ApiError(429, 'lichess_quota', tr('Llegaste al límite diario de posiciones nuevas consultadas a Lichess. Mañana la depuración sigue desde aquí: lo ya consultado queda guardado.'));
     let got = 0;
     r.answers.forEach((a, i) => {
       if (!a) return;
@@ -104,7 +105,7 @@ async function askPositions(positions: { key: string; fen: string }[], mastersOn
     });
     if (got) { empty = 0; continue; }
     if (r.queued) { onProgress({ done: positions.length - todo.length, total: positions.length, waiting: false, queued: true }); await sleep(4_000, signal); continue; }
-    if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', 'El explorador de Lichess no respondió.');
+    if (!r.busy && ++empty >= 5) throw new ApiError(502, 'explorer_failed', tr('El explorador de Lichess no respondió.'));
     onProgress({ done: positions.length - todo.length, total: positions.length, waiting: r.busy });
     await sleep(r.busy ? 60_000 : 3_000, signal);
   }

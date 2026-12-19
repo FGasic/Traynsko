@@ -11,6 +11,7 @@
 import { Chess } from 'chess.js';
 import { COVERAGE, type CovAnswer, type CovDb, type CovDbAnswer } from './coverage';
 import { posKey, reorder, swapped, traceLine } from './repertoire';
+import { tr } from './tr';
 export { swapped };
 
 export const ORDER = {
@@ -291,7 +292,7 @@ export function orderRules(lines: { color: 'w' | 'b'; line: { fen?: string; uci:
     if (!cand) return null;
     const r = reorder(start, moves, p, uci, ORDER.window);
     if (!r) return null;
-    return { ...r, cand, text: `En tu repertorio: ${cand.eLabel} y después ${cand.mLabel}.` };
+    return { ...r, cand, text: tr('En tu repertorio: {0} y después {1}.', cand.eLabel, cand.mLabel) };
   };
 }
 

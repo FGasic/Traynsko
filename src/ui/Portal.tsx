@@ -5,6 +5,7 @@ import { SharedRepertoires, isKeysRetired } from './Sharing';
 import { api, ApiError } from '../lib/api';
 import type { UserSession } from '../lib/prefs';
 import { Icon } from './parts';
+import { tr, tx, locale } from '../lib/i18n';
 
 interface Props {
   currentId: string | null;
@@ -31,7 +32,7 @@ interface Props {
   onCreateOwn(name: string, color: 'w' | 'b'): Promise<boolean>;
 }
 
-const fmtUntil = (iso: string) => new Date(iso).toLocaleDateString('es-ES', { day: 'numeric', month: 'long' });
+const fmtUntil = (iso: string) => new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'long' });
 
 /**
  * The cover. Traynsko is used with a Lichess account the master approved: then «Mis repertorios» and
@@ -55,18 +56,18 @@ export function Portal({ currentId, notice, onBack, onEntered, onKeysRetired, on
   return (
     <div class="portal">
       <header class="portal-top">
-        {onBack && <button type="button" class="btn ghost small portal-back" onClick={onBack} aria-label="Volver" title="Volver"><Icon name="back" size={16} /><span class="pb-label">Volver</span></button>}
-        <div class="wordmark" aria-label="Traynsko">
-          <span class="wm-main">TRAYNSKO</span>
-          <span class="wm-sub">Entrenador de repertorio</span>
+        {onBack && <button type="button" class="btn ghost small portal-back" onClick={onBack} aria-label={tr('Volver')} title={tr('Volver')}><Icon name="back" size={16} /><span class="pb-label">{tr('Volver')}</span></button>}
+        <div class="wordmark" aria-label={tr('Traynsko')}>
+          <span class="wm-main">{tr('TRAYNSKO')}</span>
+          <span class="wm-sub">{tr('Entrenador de repertorio')}</span>
         </div>
-        <button type="button" class="master-star" aria-label="Acceso del maestro" title="Acceso del maestro" onClick={onMaster}>★</button>
+        <button type="button" class="master-star" aria-label={tr('Acceso del maestro')} title={tr('Acceso del maestro')} onClick={onMaster}>★</button>
       </header>
 
       <section class="portal-hero">
         <span class="rule" aria-hidden="true" />
-        <h1>{waiting ? 'Bienvenido' : approved ? 'Tus repertorios' : 'Entra con Lichess'}</h1>
-        <p>{waiting ? 'Traynsko es privado: cada cuenta la aprueba el maestro.' : approved ? 'Los tuyos y los que te compartieron.' : 'Traynsko se usa con tu cuenta de Lichess. Tu entrenador te comparte sus repertorios y tú creas los tuyos.'}</p>
+        <h1>{waiting ? tr('Bienvenido') : approved ? tr('Tus repertorios') : tr('Entra con Lichess')}</h1>
+        <p>{waiting ? tr('Traynsko es privado: cada cuenta la aprueba el maestro.') : approved ? tr('Los tuyos y los que te compartieron.') : tr('Traynsko se usa con tu cuenta de Lichess. Tu entrenador te comparte sus repertorios y tú creas los tuyos.')}</p>
       </section>
 
       <AccountBar user={user} signingIn={signingIn} onLogin={() => onLogin()} onLogout={onLogout} />
@@ -74,7 +75,7 @@ export function Portal({ currentId, notice, onBack, onEntered, onKeysRetired, on
       {notice && <p class="notice gold portal-notice">{notice}</p>}
       {setup && (
         <div class="notice bad portal-notice">
-          Configuración pendiente en el servidor: {!setup.db && 'falta conectar la base de datos'}{!setup.db && !setup.master && ' y '}{!setup.master && 'falta la clave maestra'}.
+          {tr('Configuración pendiente en el servidor: {0}.', [!setup.db && tr('falta conectar la base de datos'), !setup.master && tr('falta la clave maestra')].filter(Boolean).join(' ' + tr('y') + ' '))}
         </div>
       )}
 
@@ -85,9 +86,9 @@ export function Portal({ currentId, notice, onBack, onEntered, onKeysRetired, on
       {approved && mine && <SharedRepertoires worlds={mine.shared} currentId={currentId} onOpen={onOpenOwn} />}
       {approved && mine?.keysUntil && <KeyForm until={mine.keysUntil} user={user!} onEntered={onEntered} onRetired={onKeysRetired} />}
 
-      {hasMaster && !approved && <p class="help portal-help">Como maestro, entra a cualquier repertorio desde la <button type="button" class="link" onClick={onMaster}>Sala del maestro</button>.</p>}
+      {hasMaster && !approved && <p class="help portal-help">{tr('Como maestro, entra a cualquier repertorio desde la')} <button type="button" class="link" onClick={onMaster}>{tr('Sala del maestro')}</button>.</p>}
 
-      <footer class="portal-foot">Stockfish 19 se ejecuta en tu dispositivo · Traynsko beta</footer>
+      <footer class="portal-foot">{tr('Stockfish 19 se ejecuta en tu dispositivo · Traynsko beta')}</footer>
 
       {creating && <NewRepertoireSheet onClose={() => setCreating(false)} onCreate={async (n, c) => { const ok = await onCreateOwn(n, c); if (ok) setCreating(false); return ok; }} />}
     </div>
@@ -105,7 +106,7 @@ function KeyForm({ until, user, onEntered, onRetired }: { until: string; user: U
 
   async function submit(e: Event) {
     e.preventDefault();
-    if (!password.trim()) { setErr('Escribe la clave del repertorio.'); pwRef.current?.focus(); return; }
+    if (!password.trim()) { setErr(tr('Escribe la clave del repertorio.')); pwRef.current?.focus(); return; }
     setBusy(true); setErr(null);
     try {
       const entries = await api.enterWithKey(password);
@@ -113,7 +114,7 @@ function KeyForm({ until, user, onEntered, onRetired }: { until: string; user: U
       setBusy(false);
       onEntered(entries, user.name);
     } catch (e: any) {
-      setErr(e instanceof ApiError && e.code === 'wrong_password' ? 'Esa clave no abre ningún repertorio. Revísala y vuelve a probar.' : e.message);
+      setErr(e instanceof ApiError && e.code === 'wrong_password' ? tr('Esa clave no abre ningún repertorio. Revísala y vuelve a probar.') : e.message);
       setBusy(false);
       if (isKeysRetired(e)) onRetired();
       pwRef.current?.select();
@@ -123,23 +124,23 @@ function KeyForm({ until, user, onEntered, onRetired }: { until: string; user: U
   if (!open) {
     return (
       <p class="help portal-help key-hint">
-        ¿Tienes una clave de las de antes? Sirve hasta el {fmtUntil(until)}. <button type="button" class="link" onClick={() => { setOpen(true); setTimeout(() => pwRef.current?.focus(), 0); }}>Usar una clave</button>
+        {tr('¿Tienes una clave de las de antes? Sirve hasta el {0}.', fmtUntil(until))} <button type="button" class="link" onClick={() => { setOpen(true); setTimeout(() => pwRef.current?.focus(), 0); }}>{tr('Usar una clave')}</button>
       </p>
     );
   }
   return (
-    <form class="panel key-form compact" onSubmit={submit} aria-label="Entrar con una clave">
-      <h2 class="section-title">Clave de las de antes</h2>
-      <label class="field-label" for="key-pass">Clave del repertorio</label>
+    <form class="panel key-form compact" onSubmit={submit} aria-label={tr('Entrar con una clave')}>
+      <h2 class="section-title">{tr('Clave de las de antes')}</h2>
+      <label class="field-label" for="key-pass">{tr('Clave del repertorio')}</label>
       <div class="pass-row">
         <input id="key-pass" ref={pwRef} class="input" type={show ? 'text' : 'password'} value={password} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellcheck={false} onInput={(e) => setPassword((e.target as HTMLInputElement).value)} />
-        <button type="button" class="btn ghost small" onClick={() => setShow(!show)}>{show ? 'Ocultar' : 'Ver'}</button>
+        <button type="button" class="btn ghost small" onClick={() => setShow(!show)}>{show ? tr('Ocultar') : tr('Ver')}</button>
       </div>
-      <p class="help">Las claves dejan de funcionar el {fmtUntil(until)}. El repertorio queda en «Compartidos conmigo» y desde entonces entras sin clave.</p>
+      <p class="help">{tr('Las claves dejan de funcionar el {0}. El repertorio queda en «Compartidos conmigo» y desde entonces entras sin clave.', fmtUntil(until))}</p>
       {err && <p class="form-error" role="alert">{err}</p>}
       <div class="row-actions">
-        <button type="submit" class="btn primary" disabled={busy}>{busy ? 'Comprobando…' : 'Entrar'}</button>
-        <button type="button" class="btn ghost" onClick={() => { setOpen(false); setErr(null); }}>Cancelar</button>
+        <button type="submit" class="btn primary" disabled={busy}>{busy ? tr('Comprobando…') : tr('Entrar')}</button>
+        <button type="button" class="btn ghost" onClick={() => { setOpen(false); setErr(null); }}>{tr('Cancelar')}</button>
       </div>
     </form>
   );
@@ -147,20 +148,20 @@ function KeyForm({ until, user, onEntered, onRetired }: { until: string; user: U
 
 /** Who is playing: a Lichess account, or nobody yet. */
 function AccountBar({ user, signingIn, onLogin, onLogout }: { user: UserSession | null; signingIn: boolean; onLogin(): void; onLogout(): void }) {
-  if (signingIn && !user) return <div class="account-bar"><span class="spinner small" /><span class="ab-text">Conectando con Lichess…</span></div>;
+  if (signingIn && !user) return <div class="account-bar"><span class="spinner small" /><span class="ab-text">{tr('Conectando con Lichess…')}</span></div>;
   if (user) {
     return (
       <div class="account-bar signed">
         <span class="ab-dot" aria-hidden="true" />
-        <span class="ab-text">Jugando como <strong>{user.name}</strong></span>
-        <button type="button" class="btn ghost small" onClick={onLogout}><Icon name="logout" size={16} />Salir</button>
+        <span class="ab-text">{tx('Jugando como {0}', <strong>{user.name}</strong>)}</span>
+        <button type="button" class="btn ghost small" onClick={onLogout}><Icon name="logout" size={16} />{tr('Salir')}</button>
       </div>
     );
   }
   return (
     <div class="account-bar">
-      <span class="ab-text">Tus repertorios, partidas y emblemas te siguen a cualquier dispositivo.</span>
-      <button type="button" class="btn primary small" onClick={onLogin}><Icon name="login" size={16} />Entrar con Lichess</button>
+      <span class="ab-text">{tr('Tus repertorios, partidas y emblemas te siguen a cualquier dispositivo.')}</span>
+      <button type="button" class="btn primary small" onClick={onLogin}><Icon name="login" size={16} />{tr('Entrar con Lichess')}</button>
     </div>
   );
 }
@@ -180,22 +181,22 @@ export function MasterGate({ onClose, onOk }: { onClose(): void; onOk(token: str
   }
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <form class="sheet gate master" onSubmit={submit} aria-label="Clave maestra">
+      <form class="sheet gate master" onSubmit={submit} aria-label={tr('Clave maestra')}>
         <div class="gate-head">
           <span class="big-star" aria-hidden="true">★</span>
           <div>
-            <span class="eyebrow">Acceso del maestro</span>
-            <h2>Clave maestra</h2>
+            <span class="eyebrow">{tr('Acceso del maestro')}</span>
+            <h2>{tr('Clave maestra')}</h2>
           </div>
         </div>
         <div class="gate-body">
-          <label class="field-label" for="master-pass">Clave</label>
+          <label class="field-label" for="master-pass">{tr('Clave')}</label>
           <input id="master-pass" ref={ref} class="input" type="password" value={pw} autoComplete="current-password" onInput={(e) => setPw((e.target as HTMLInputElement).value)} />
           {err && <p class="form-error" role="alert">{err}</p>}
         </div>
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={onClose}>Cancelar</button>
-          <button type="submit" class="btn primary" disabled={busy || !pw}>{busy ? 'Comprobando…' : 'Entrar a la Sala'}</button>
+          <button type="button" class="btn ghost" onClick={onClose}>{tr('Cancelar')}</button>
+          <button type="submit" class="btn primary" disabled={busy || !pw}>{busy ? tr('Comprobando…') : tr('Entrar a la Sala')}</button>
         </div>
       </form>
     </div>

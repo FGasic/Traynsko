@@ -1,6 +1,7 @@
 // "Entrar con Lichess" in the browser: OAuth2 Authorization Code + PKCE (no app registration needed).
 // The verifier stays on this device until the server exchanges the code; Traynsko asks for no scopes.
 import { LICHESS_CLIENT_ID } from '../../shared/atlas';
+import { tr } from '../../shared/tr';
 
 const AUTHORIZE = 'https://lichess.org/oauth';
 const KEY = 'traynsko:oauth';
@@ -16,11 +17,11 @@ export const redirectUri = () => location.origin + '/';
 
 /** Leaves the page for lichess.org. `returnWorld` reopens that repertoire's door afterwards. */
 export async function startLichessLogin(returnWorld?: string): Promise<void> {
-  if (!crypto?.subtle) throw new Error('Este navegador no permite iniciar sesión de forma segura.');
+  if (!crypto?.subtle) throw new Error(tr('Este navegador no permite iniciar sesión de forma segura.'));
   const verifier = random(48);
   const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const p: Pending = { state: random(16), verifier, redirectUri: redirectUri(), returnWorld, at: Date.now() };
-  try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { throw new Error('Activa el almacenamiento del navegador para iniciar sesión.'); }
+  try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { throw new Error(tr('Activa el almacenamiento del navegador para iniciar sesión.')); }
   const q = new URLSearchParams({
     response_type: 'code',
     client_id: LICHESS_CLIENT_ID,

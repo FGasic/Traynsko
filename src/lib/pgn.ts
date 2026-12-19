@@ -1,6 +1,7 @@
 import { Chess } from 'chess.js';
 
 import type { Line } from '../../shared/types';
+import { tr } from '../../shared/tr';
 export type { Line };
 
 export interface ParseReport {
@@ -90,11 +91,11 @@ export function parseRepertoire(text: string): ParseReport {
         const mv = chess.move(san, { strict: false });
         uci.push(mv.from + mv.to + (mv.promotion ?? ''));
       } catch {
-        report.errors.push({ index, name, reason: `Jugada no válida: ${san} (tras ${uci.length} medias jugadas)` });
+        report.errors.push({ index, name, reason: tr('Jugada no válida: {0} (tras {1} medias jugadas)', san, uci.length) });
         return;
       }
     }
-    if (uci.length === 0) { report.errors.push({ index, name, reason: 'La partida no tiene jugadas' }); return; }
+    if (uci.length === 0) { report.errors.push({ index, name, reason: tr('La partida no tiene jugadas') }); return; }
     const key = (fen ?? '') + uci.join(' ');
     if (seen.has(key)) return; // exact duplicate line
     seen.add(key);
@@ -168,7 +169,7 @@ export function parseLines(text: string, maxLines = 3000): TreeReport {
     let chess: Chess;
     try { chess = new Chess(fen ?? START_FEN); } catch { report.errors.push({ index, name, reason: 'FEN inicial no válido' }); return; }
     const root = moveTree(treeTokens(movetext));
-    if (!root.kids.length) { report.errors.push({ index, name, reason: 'La partida no tiene jugadas' }); return; }
+    if (!root.kids.length) { report.errors.push({ index, name, reason: tr('La partida no tiene jugadas') }); return; }
     const uci: string[] = [];
     const devs: string[] = [];
     const visit = (node: MoveNode) => {
@@ -193,7 +194,7 @@ export function parseLines(text: string, maxLines = 3000): TreeReport {
         const no = chess.moveNumber(), turn = chess.turn();
         let mv;
         try { mv = chess.move(kid.san, { strict: false }); } catch {
-          report.errors.push({ index, name, reason: `Jugada no válida: ${kid.san} (tras ${uci.length} medias jugadas)` });
+          report.errors.push({ index, name, reason: tr('Jugada no válida: {0} (tras {1} medias jugadas)', kid.san, uci.length) });
           return;
         }
         uci.push(mv.from + mv.to + (mv.promotion ?? ''));

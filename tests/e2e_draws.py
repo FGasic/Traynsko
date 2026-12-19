@@ -28,7 +28,7 @@ def play_line(page):
 
 with sync_playwright() as p:
     b = p.chromium.launch()
-    page = b.new_page(viewport={'width': 1366, 'height': 820})
+    page = b.new_page(viewport={'width': 1366, 'height': 820}, locale='es-ES')
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.goto(BASE); page.wait_for_timeout(800)
     page.evaluate("localStorage.setItem('traynsko:settings', JSON.stringify({v: 2, botMoveSec: 1, baseMin: 10, incSec: 5}))")

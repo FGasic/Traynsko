@@ -14,14 +14,18 @@ import { Icon, PieceDot } from './parts';
 import { LevelChart, ProgresoPanel } from './Progreso';
 import { FORJA, heatOf } from '../../shared/forja';
 import type { Attempt } from '../../shared/netero';
-import { agoText, fmtDate, fmtDay, pct, scoreText, shareText } from './format';
+import { agoText, spanText, fmtDate, fmtDay, pct, scoreText, shareText } from './format';
+import { tr, tx, tl, locale, getLang, plural } from '../lib/i18n';
+
+// German nouns keep their capital letter.
+const lower = (s: string) => (getLang() === 'de' ? s : s.toLowerCase());
 
 
 /** One Netero record, in a line: precision, pace, time, fails, date and device. */
 export function RecordFacts({ rec }: { rec: NeteroRecord }) {
   return (
     <span class="nt-rec-facts">
-      {pct(rec.precision)} · {fmtSec(rec.thinkMs / Math.max(1, rec.nodes))}/jug · {fmtDuration(rec.totalMs)} · {rec.fails} {rec.fails === 1 ? 'fail' : 'fails'} · {fmtDate(rec.date)} · {rec.device === 'movil' ? 'móvil' : 'PC'}
+      {tr('{0} · {1}/jug · {2} · {3}', pct(rec.precision), fmtSec(rec.thinkMs / Math.max(1, rec.nodes)), fmtDuration(rec.totalMs), rec.fails)} {rec.fails === 1 ? tr('fail') : tr('fails')} · {fmtDate(rec.date)} · {rec.device === 'movil' ? tr('móvil') : tr('PC')}
     </span>
   );
 }
@@ -30,13 +34,13 @@ export function RecordFacts({ rec }: { rec: NeteroRecord }) {
 export function TopThree({ entry, me }: { entry: { top: TopEntry[]; n: number } | undefined; me?: string }) {
   if (!entry || entry.n < 2) return null;
   return (
-    <ol class="nt-top" aria-label="Top 3">
+    <ol class="nt-top" aria-label={tr('Top 3')}>
       {entry.top.map((t, i) => (
         <li class={t.id === me ? 'me' : ''}>
           <span class="nt-top-pos">{i + 1}</span>
           <span class="nt-top-name">{t.name}</span>
           <b>{notaText(t.nota)}</b>
-          <small>{t.device === 'movil' ? 'móvil' : 'PC'}</small>
+          <small>{t.device === 'movil' ? tr('móvil') : tr('PC')}</small>
         </li>
       ))}
     </ol>
@@ -49,8 +53,8 @@ function NeteroRecordRow({ label, scope, fp, netero, me }: { label: string; scop
   return (
     <div class={`nt-atlas-row ${current ? '' : 'is-empty'}`}>
       <span class="nt-atlas-label">{label}</span>
-      {current ? <><span class="nt-rec-nota">{notaText(current.nota)}</span><RecordFacts rec={current} /></> : <span class="nt-rec-none">Sin récord</span>}
-      {!current && previous && <span class="nt-rec-prev">Versión anterior: {notaText(previous.nota)} ({fmtDate(previous.date)})</span>}
+      {current ? <><span class="nt-rec-nota">{notaText(current.nota)}</span><RecordFacts rec={current} /></> : <span class="nt-rec-none">{tr('Sin récord')}</span>}
+      {!current && previous && <span class="nt-rec-prev">{tr('Versión anterior: {0} ({1})', notaText(previous.nota), fmtDate(previous.date))}</span>}
       <TopThree entry={fp ? netero.tops[topKey(scope.kind, fp)] : undefined} me={me} />
     </div>
   );
@@ -64,32 +68,32 @@ function CampaignPanel({ view, onOpen }: { view: CampaignView; onOpen(): void })
   const c = view.campaign;
   const last = c?.history.slice(-10) ?? [];
   return (
-    <section class="panel nt-atlas camp-atlas" aria-label="Campaña">
+    <section class="panel nt-atlas camp-atlas" aria-label={tr('Campaña')}>
       <div class="panel-head">
-        <h2 class="section-title">Campaña</h2>
-        <span class="nt-streak">{st.doneToday ? 'Hoy: hecha' : 'Hoy: pendiente'}</span>
+        <h2 class="section-title">{tr('Campaña')}</h2>
+        <span class="nt-streak">{st.doneToday ? tr('Hoy: hecha') : tr('Hoy: pendiente')}</span>
       </div>
       <div class="camp-stats">
-        <div><b>{st.cur}</b><span>{st.cur === 1 ? 'día de racha' : 'días de racha'}</span></div>
-        <div><b>{st.best}</b><span>mejor racha</span></div>
-        <div><b>{st.truces}<small> / {CAMPAIGN.truceMax}</small></b><span>{st.truces === 1 ? 'tregua' : 'treguas'}</span></div>
-        <div><b>{c ? c.level : '—'}</b><span>nivel del rival</span></div>
-        <div><b>{c ? c.max : '—'}</b><span>nivel máximo</span></div>
+        <div><b>{st.cur}</b><span>{st.cur === 1 ? tr('día de racha') : tr('días de racha')}</span></div>
+        <div><b>{st.best}</b><span>{tr('mejor racha')}</span></div>
+        <div><b>{st.truces}<small> / {CAMPAIGN.truceMax}</small></b><span>{st.truces === 1 ? tr('tregua') : tr('treguas')}</span></div>
+        <div><b>{c ? c.level : '—'}</b><span>{tr('nivel del rival')}</span></div>
+        <div><b>{c ? c.max : '—'}</b><span>{tr('nivel máximo')}</span></div>
       </div>
       {c && <LevelChart campaign={c} />}
       {last.length > 0 && (
-        <div class="camp-history" aria-label="Últimas partidas de Campaña">
-          {last.map((h) => <span class={`camp-dot ${h.result}`} title={`${h.day} · ${h.rival} (${h.level}) · ${h.result === 'win' ? 'victoria' : h.result === 'draw' ? 'tablas' : 'derrota'}`}>{RESULT_MARK[h.result]}</span>)}
-          {c && <span class="camp-start-note">empezó en {c.start}</span>}
+        <div class="camp-history" aria-label={tr('Últimas partidas de Campaña')}>
+          {last.map((h) => <span class={`camp-dot ${h.result}`} title={`${h.day} · ${h.rival} (${h.level}) · ${h.result === 'win' ? tr('victoria') : h.result === 'draw' ? tr('tablas') : tr('derrota')}`}>{RESULT_MARK[h.result]}</span>)}
+          {c && <span class="camp-start-note">{tr('empezó en {0}', c.start)}</span>}
         </div>
       )}
       <div class="camp-rivals">
-        <span class="eyebrow">Colección de rivales · {view.rivals.length}</span>
+        <span class="eyebrow">{tr('Colección de rivales · {0}', view.rivals.length)}</span>
         {view.rivals.length === 0
-          ? <p class="help">Cada GM al que ganes o hagas tablas en la Campaña se queda aquí.</p>
-          : <ul>{view.rivals.map((r) => <li class={r.result}><b>{r.name}</b><small>{r.result === 'win' ? 'victoria' : 'tablas'} · {r.level}{r.count > 1 ? ` · ×${r.count}` : ''}</small></li>)}</ul>}
+          ? <p class="help">{tr('Cada GM al que ganes o hagas tablas en la Campaña se queda aquí.')}</p>
+          : <ul>{view.rivals.map((r) => <li class={r.result}><b>{r.name}</b><small>{r.result === 'win' ? tr('victoria') : tr('tablas')} · {r.level}{r.count > 1 ? ` · ×${r.count}` : ''}</small></li>)}</ul>}
       </div>
-      {!c && <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpen}><Icon name="netero" size={16} />Empezar la Campaña</button></div>}
+      {!c && <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpen}><Icon name="netero" size={16} />{tr('Empezar la Campaña')}</button></div>}
     </section>
   );
 }
@@ -189,18 +193,18 @@ function forjaFacts(c: Card): [string, any][] {
   const steps = traceLine(c.line)?.steps;
   const at = h.burnsAt !== null ? steps?.[h.burnsAt]?.label : undefined;
   const out: [string, any][] = [];
-  if (h.heat) out.push(['Forja', `Al rojo: ${h.heat} de ${FORJA.maxHeat} brasas · ${h.cleanDays} de ${FORJA.cleanDays} días limpios${at ? ` · se quema en ${at}` : ''}`]);
-  else if (h.forged) out.push(['Forja', 'Forjada: tras fallar, salió limpia tres días distintos']);
-  out.push(['Últimos intentos', (
-    <span class="acard-tries" role="img" aria-label={a.map((x) => (x.ok ? 'limpio' : 'fallo')).join(', ')}>
-      {a.map((x) => <i class={x.ok ? 'ok' : 'ko'} title={`${fmtDay(x.d)} · ${x.ok ? 'limpio' : `fallo${typeof x.p === 'number' && steps?.[x.p] ? ` en ${steps[x.p].label}` : ''}`}`}>{x.ok ? '✓' : '✗'}</i>)}
+  if (h.heat) out.push([tr('Forja'), tr('Al rojo: {0} de {1} brasas · {2} de {3} días limpios{4}', h.heat, FORJA.maxHeat, h.cleanDays, FORJA.cleanDays, at ? tr(' · se quema en {0}', at) : '')]);
+  else if (h.forged) out.push([tr('Forja'), tr('Forjada: tras fallar, salió limpia tres días distintos')]);
+  out.push([tr('Últimos intentos'), (
+    <span class="acard-tries" role="img" aria-label={a.map((x) => (x.ok ? tr('limpio') : tr('fallo'))).join(', ')}>
+      {a.map((x) => <i class={x.ok ? 'ok' : 'ko'} title={`${fmtDay(x.d)} · ${x.ok ? tr('limpio') : typeof x.p === 'number' && steps?.[x.p] ? tr('fallo en {0}', steps[x.p].label) : tr('fallo')}`}>{x.ok ? '✓' : '✗'}</i>)}
     </span>
   )]);
   return out;
 }
 
 /** A line's state by its clock, as the file says it. */
-const LAPSE_NAME: Record<LineState, string> = { dominated: 'dominada', cold: 'fría', review: 'por repasar' };
+const LAPSE_NAME: Record<LineState, string> = { dominated: tl('dominada'), cold: tl('fría'), review: tl('por repasar') };
 
 /**
  * The Dominio: what is still dominated of the repertoire, by the weight of its lines (the share of the games that
@@ -209,14 +213,14 @@ const LAPSE_NAME: Record<LineState, string> = { dominated: 'dominada', cold: 'fr
 function DominioBlock({ dom }: { dom: Dominio }) {
   const n = (x: number) => Math.floor(x * 100 + 1e-9);
   const { counts } = dom;
-  const what = dom.weighted ? `lo que cubre el ${n(dom.value)} % de tus partidas reales` : `${counts.dominated} de ${counts.total} líneas`;
+  const what = dom.weighted ? tr('dominas lo que cubre el {0} % de tus partidas reales', n(dom.value)) : tr('dominas {0} de {1} líneas', counts.dominated, counts.total);
   return (
     <div class="atlas-dom">
-      <span class="atlas-dom-head"><b>Dominio {n(dom.value)} %</b>dominas {what}</span>
-      <span class="atlas-dombar" role="img" aria-label={`Dominio ${n(dom.value)} %${dom.cold > 0 ? `, y ${n(dom.cold)} % frío` : ''}`}>
+      <span class="atlas-dom-head"><b>{tr('Dominio {0} %', n(dom.value))}</b>{what}</span>
+      <span class="atlas-dombar" role="img" aria-label={dom.cold > 0 ? tr('Dominio {0} %, y {1} % frío', n(dom.value), n(dom.cold)) : tr('Dominio {0} %', n(dom.value))}>
         <i class="d" style={{ width: `${dom.value * 100}%` }} /><i class="c" style={{ width: `${dom.cold * 100}%` }} />
       </span>
-      {counts.cold > 0 && <span class="atlas-small">{counts.cold === 1 ? 'Una línea se enfrió' : `${counts.cold} líneas se enfriaron`}: más de {PROGRESS.coldDays} días sin repasarse.</span>}
+      {counts.cold > 0 && <span class="atlas-small">{counts.cold === 1 ? tr('Una línea se enfrió: más de {0} días sin repasarse.', PROGRESS.coldDays) : tr('{0} líneas se enfriaron: más de {1} días sin repasarse.', counts.cold, PROGRESS.coldDays)}</span>}
     </div>
   );
 }
@@ -228,14 +232,18 @@ function places(vals: (number | null)[]): (number | null)[] {
 /** Why a card is legendary, with its place in the repertoire: «la 2.ª línea que más te juegan del repertorio (pesa el 13 %)». */
 function legendWhy(c: Card): string {
   const k = c.metal === 'plata' ? c.ranks.p : c.metal === 'oro' ? c.ranks.e : c.ranks.n;
-  const nth = k && k > 1 ? `${k}.ª ` : '';
-  const where = nth ? 'del repertorio' : 'de todo el repertorio';
-  if (c.metal === 'plata') return `la ${nth}línea que más te juegan ${where}${c.share !== null ? ` (pesa el ${shareText(c.share)})` : ''}`;
+  const nth = !!k && k > 1;
+  if (c.metal === 'plata') {
+    const sh = c.share !== null ? shareText(c.share) : null;
+    if (nth) return sh ? tr('la {0}.ª línea que más te juegan del repertorio (pesa el {1})', k!, sh) : tr('la {0}.ª línea que más te juegan del repertorio', k!);
+    return sh ? tr('la línea que más te juegan de todo el repertorio (pesa el {0})', sh) : tr('la línea que más te juegan de todo el repertorio');
+  }
   if (c.metal === 'oro') {
     const e = typeof c.stat?.e === 'number' ? scoreText(c.stat.e) : null;
-    return nth ? `la ${nth}línea más fuerte del rival ${where}${e ? ` (${e} para ti, Stockfish)` : ''}` : `la línea más fuerte del rival ${where}: la peor evaluación para ti${e ? ` (${e}, Stockfish)` : ''}`;
+    if (nth) return e ? tr('la {0}.ª línea más fuerte del rival del repertorio ({1} para ti, Stockfish)', k!, e) : tr('la {0}.ª línea más fuerte del rival del repertorio', k!);
+    return e ? tr('la línea más fuerte del rival de todo el repertorio: la peor evaluación para ti ({0}, Stockfish)', e) : tr('la línea más fuerte del rival de todo el repertorio: la peor evaluación para ti');
   }
-  return `la ${nth}línea más larga ${where} (${c.moves} jugadas)`;
+  return nth ? tr('la {0}.ª línea más larga del repertorio ({1} jugadas)', k!, c.moves) : tr('la línea más larga de todo el repertorio ({0} jugadas)', c.moves);
 }
 /** The three borders, as a legend. */
 function LegendSwatch({ metal }: { metal: Metal }) {
@@ -245,7 +253,7 @@ function LegendSwatch({ metal }: { metal: Metal }) {
 type Filter = 'all' | 'earned' | 'missing' | 'review';
 /** The Atlas's order: its own numbers (the tree, like a Pokédex), the likeliest, the strongest or the longest first. */
 type Sort = 'dex' | 'prob' | 'eval' | 'len';
-const SORTS: [Sort, string][] = [['dex', 'Nº'], ['prob', 'Más probable'], ['eval', 'Más fuerte'], ['len', 'Más larga']];
+const SORTS: [Sort, string][] = [['dex', 'Nº'], ['prob', tl('Más probable')], ['eval', tl('Más fuerte')], ['len', tl('Más larga')]];
 // «Más fuerte»: the opponent's strongest first (the worst score for the player), like the gold legendaries
 const sortVal = (sort: Sort, c: Card) => (sort === 'prob' ? c.p : sort === 'eval' ? (typeof c.stat?.e === 'number' ? -c.stat.e : null) : c.plies);
 const byKey = (sort: Sort) => (a: Card, b: Card) => {
@@ -267,7 +275,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
       return lines.length ? scopeFingerprint(lines) : null;
     };
     return { world: fp({ kind: 'world', id: worldId }), reps: new Map(reps.map((r) => [r.id, fp({ kind: 'rep', id: r.id })])) };
-  }, [reps, worldId]);
+  }, [reps, worldId, getLang()]);
   const chapters = useMemo(() => {
     if (!medals) return [];
     const byFp = new Map(medals.map((m) => [m.fp, m]));
@@ -311,7 +319,7 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
       });
       return { rep, cards: cards.sort((a, b) => a.no - b.no), earned: cards.filter((c) => c.state === 'earned').length };
     });
-  }, [reps, medals, dep, progress, today]);
+  }, [reps, medals, dep, progress, today, getLang()]);
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('dex');
   const [open, setOpen] = useState<Card | null>(null);
@@ -335,48 +343,48 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
     <div class="page-inner atlas">
       <header class="page-head">
         <div>
-          <span class="eyebrow">{user ? `Colección de ${user.name}` : 'Tu colección'}</span>
-          <h1>Atlas</h1>
-          <p class="lede">Cada línea que completas sin errores desde la jugada 1 se convierte en una carta: con Netero, en grises; en una partida, a todo color. Las de borde de plata, oro y bronce son las legendarias.</p>
+          <span class="eyebrow">{user ? tr('Colección de {0}', user.name) : tr('Tu colección')}</span>
+          <h1>{tr('Atlas')}</h1>
+          <p class="lede">{tr('Cada línea que completas sin errores desde la jugada 1 se convierte en una carta: con Netero, en grises; en una partida, a todo color. Las de borde de plata, oro y bronce son las legendarias.')}</p>
         </div>
       </header>
 
       {!user && (
         <div class="empty atlas-gate">
           <MedalBadge state="hidden" color="w" size={48} />
-          <h2>Las cartas necesitan una cuenta</h2>
-          <p>Entra con tu cuenta de Lichess para guardar tu colección y verla en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta.</p>
-          <button type="button" class="btn primary" onClick={onLogin} disabled={signingIn}><Icon name="login" size={18} />{signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button>
+          <h2>{tr('Las cartas necesitan una cuenta')}</h2>
+          <p>{tr('Entra con tu cuenta de Lichess para guardar tu colección y verla en cualquier dispositivo. Traynsko no tiene acceso a nada privado de tu cuenta.')}</p>
+          <button type="button" class="btn primary" onClick={onLogin} disabled={signingIn}><Icon name="login" size={18} />{signingIn ? tr('Conectando…') : tr('Entrar con Lichess')}</button>
         </div>
       )}
 
-      {user && error && <p class="notice bad">{error} <button type="button" class="btn ghost small" onClick={onRetry}>Reintentar</button></p>}
-      {user && !medals && !error && <div class="loading"><div class="spinner" />Abriendo el Atlas…</div>}
+      {user && error && <p class="notice bad">{error} <button type="button" class="btn ghost small" onClick={onRetry}>{tr('Reintentar')}</button></p>}
+      {user && !medals && !error && <div class="loading"><div class="spinner" />{tr('Abriendo el Atlas…')}</div>}
 
       {user && medals && (
         <>
           {total > 0 && (
-            <section class="atlas-top" aria-label="Progreso">
+            <section class="atlas-top" aria-label={tr('Progreso')}>
               <div class="atlas-card atlas-main">
                 <Ring value={total ? earned / total : 0} size={128} stroke={12} color="var(--gold)">
-                  <b>{total ? Math.floor((earned / total) * 100) : 0}%</b><span>{earned} de {total}</span>
+                  <b>{total ? Math.floor((earned / total) * 100) : 0}%</b><span>{tr('{0} de {1}', earned, total)}</span>
                 </Ring>
                 <div class="atlas-main-text">
                   <h2>{worldName}</h2>
                   <p>
-                    {earned === total ? 'Colección completa: todas las líneas, sin errores desde la jugada 1.'
-                      : <>Te faltan {total - earned}.{legends.length > legendsWon && <> Entre ellas, <b>{legends.length - legendsWon === 1 ? 'una legendaria' : `${legends.length - legendsWon} legendarias`}</b>.</>}</>}
-                    {greys > 0 && <> {greys === 1 ? 'Una carta ganada con Netero espera' : `${greys} cartas ganadas con Netero esperan`} una partida para tomar color.</>}
-                    {stale > 0 && <> {stale === 1 ? 'Una carta cambió y espera' : `${stale} cartas cambiaron y esperan`} a que la vuelvas a completar.</>}
-                    {lapsed > 0 && <> {lapsed === 1 ? 'Una carta lleva' : `${lapsed} cartas llevan`} más de 3 meses sin repasarse.</>}
+                    {earned === total ? tr('Colección completa: todas las líneas, sin errores desde la jugada 1.')
+                      : <>{tr('Te faltan {0}.', total - earned)}{legends.length > legendsWon && <> {tx('Entre ellas, {0}.', <b>{legends.length - legendsWon === 1 ? tr('una legendaria') : tr('{0} legendarias', legends.length - legendsWon)}</b>)}</>}</>}
+                    {greys > 0 && <> {greys === 1 ? tr('Una carta ganada con Netero espera') : tr('{0} cartas ganadas con Netero esperan', greys)} {tr('una partida para tomar color.')}</>}
+                    {stale > 0 && <> {stale === 1 ? tr('Una carta cambió y espera') : tr('{0} cartas cambiaron y esperan', stale)} {tr('a que la vuelvas a completar.')}</>}
+                    {lapsed > 0 && <> {lapsed === 1 ? tr('Una carta lleva') : tr('{0} cartas llevan', lapsed)} {tr('más de 3 meses sin repasarse.')}</>}
                   </p>
                   {rated
                     ? (
                       <div class="atlas-metals">
-                        <span class="atlas-mpill">{METALS.map((m) => <LegendSwatch metal={m} />)}Legendarias {legendsWon}/{legends.length}</span>
+                        <span class="atlas-mpill">{METALS.map((m) => <LegendSwatch metal={m} />)}{tr('Legendarias {0}/{1}', legendsWon, legends.length)}</span>
                       </div>
                     )
-                    : <p class="hint-text">Las legendarias aparecen al depurar el repertorio (Biblioteca › Depuración del repertorio).</p>}
+                    : <p class="hint-text">{tr('Las legendarias aparecen al depurar el repertorio (Biblioteca › Depuración del repertorio).')}</p>}
                   {earned > 0 && <DominioBlock dom={dom} />}
                 </div>
               </div>
@@ -387,34 +395,34 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
 
           {total > 0 && (
             <div class="atlas-tools">
-              <div class="atlas-filters" role="group" aria-label="Filtrar cartas">
+              <div class="atlas-filters" role="group" aria-label={tr('Filtrar cartas')}>
                 {flt === 'review' && lapsed > 0 && (
                   <button type="button" class="btn primary small atlas-review" onClick={() => onReview(all.filter((c) => c.lapse === 'review').map((c) => lineKey(c.line)))}>
-                    <Icon name="netero" size={16} />{lapsed === 1 ? 'Repasarla en Netero' : `Repasar las ${lapsed} en Netero`}
+                    <Icon name="netero" size={16} />{lapsed === 1 ? tr('Repasarla en Netero') : tr('Repasar las {0} en Netero', lapsed)}
                   </button>
                 )}
-                {([['all', 'Todas'], ['earned', `Ganadas · ${earned}`], ['missing', `Por descubrir · ${total - earned}`], ...(lapsed > 0 ? [['review', `Por repasar · ${lapsed}`]] : [])] as [Filter, string][]).map(([id, label]) => (
+                {([['all', tr('Todas')], ['earned', tr('Ganadas · {0}', earned)], ['missing', tr('Por descubrir · {0}', total - earned)], ...(lapsed > 0 ? [['review', tr('Por repasar · {0}', lapsed)]] : [])] as [Filter, string][]).map(([id, label]) => (
                   <button type="button" class={`atlas-chip ${flt === id ? 'on' : ''}`} aria-pressed={flt === id} onClick={() => setFilter(id)}
-                    title={id === 'review' ? `Más de ${PROGRESS.reviewDays / 30} meses sin repasarlas${rated ? ': ordénalas por «Más probable» para empezar por las que más te juegan' : ''}` : undefined}>{label}</button>
+                    title={id === 'review' ? tr('Más de {0} meses sin repasarlas{1}', PROGRESS.reviewDays / 30, rated ? tr(': ordénalas por «Más probable» para empezar por las que más te juegan') : '') : undefined}>{label}</button>
                 ))}
               </div>
               {rated && (
                 <div class="atlas-legends">
-                  <p class="atlas-legend"><span>Legendarias:</span>{METALS.map((m) => <span class="atlas-legend-item"><LegendSwatch metal={m} />{METAL[m].what}</span>)}</p>
-                  <p class="atlas-legend"><span>Tus elecciones:</span><span class="amv t-n">Novedad</span><span>ningún maestro la jugó</span><span class="amv t-a">Curaduría</span><span>no es la principal de los maestros</span></p>
+                  <p class="atlas-legend"><span>{tr('Legendarias:')}</span>{METALS.map((m) => <span class="atlas-legend-item"><LegendSwatch metal={m} />{tr(METAL[m].what)}</span>)}</p>
+                  <p class="atlas-legend"><span>{tr('Tus elecciones:')}</span><span class="amv t-n">{tr('Novedad')}</span><span>{tr('ningún maestro la jugó')}</span><span class="amv t-a">{tr('Curaduría')}</span><span>{tr('no es la principal de los maestros')}</span></p>
                 </div>
               )}
-              <div class="atlas-sort" role="group" aria-label="Ordenar cartas">
-                <span>Orden</span>
+              <div class="atlas-sort" role="group" aria-label={tr('Ordenar cartas')}>
+                <span>{tr('Orden')}</span>
                 {SORTS.map(([id, label]) => (
                   <button type="button" class={`atlas-chip small ${sort === id ? 'on' : ''}`} aria-pressed={sort === id} onClick={() => setSort(id)} disabled={(id === 'prob' || id === 'eval') && !rated}
-                    title={id === 'dex' ? 'El número de cada carta: el árbol de jugadas, primero las ramas más jugadas' : (id === 'prob' || id === 'eval') && !rated ? 'Aparece al depurar el repertorio' : id === 'eval' ? 'Primero las más fuertes del rival: la peor evaluación para ti' : undefined}>{label}</button>
+                    title={id === 'dex' ? tr('El número de cada carta: el árbol de jugadas, primero las ramas más jugadas') : (id === 'prob' || id === 'eval') && !rated ? tr('Aparece al depurar el repertorio') : id === 'eval' ? tr('Primero las más fuertes del rival: la peor evaluación para ti') : undefined}>{tr(label)}</button>
                 ))}
               </div>
             </div>
           )}
 
-          {total === 0 && <div class="empty"><h2>Aún no hay capítulos</h2><p>Cuando haya líneas en este repertorio, aparecerán aquí como cartas por descubrir.</p></div>}
+          {total === 0 && <div class="empty"><h2>{tr('Aún no hay capítulos')}</h2><p>{tr('Cuando haya líneas en este repertorio, aparecerán aquí como cartas por descubrir.')}</p></div>}
 
           {chapters.map(({ rep, cards, earned: got }) => {
             const shown = cards.filter((c) => flt === 'all' || (flt === 'earned' ? c.state === 'earned' : flt === 'review' ? c.lapse === 'review' : c.state !== 'earned')).sort(byKey(sort));
@@ -429,10 +437,10 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
                   <h2>{rep.name}</h2>
                   <span class="atlas-count">{got} / {cards.length}</span>
                   <span class="atlas-bar" role="progressbar" aria-valuemin={0} aria-valuemax={cards.length} aria-valuenow={got}
-                    aria-label={`${rep.name}: ${got} de ${cards.length}${nc + nr > 0 ? ` (${nd} al día, ${nc} frías, ${nr} por repasar)` : ''}`}>
+                    aria-label={tr('{0}: {1} de {2}{3}', rep.name, got, cards.length, nc + nr > 0 ? tr(' ({0} al día, {1} frías, {2} por repasar)', nd, nc, nr) : '')}>
                     <i class="d" style={{ width: w(nd) }} /><i class="c" style={{ width: w(nc) }} /><i class="r" style={{ width: w(nr) }} />
                   </span>
-                  {got === cards.length && <span class="atlas-set">Set completo</span>}
+                  {got === cards.length && <span class="atlas-set">{tr('Set completo')}</span>}
                 </header>
                 <ul class="acard-grid">
                   {shown.map((c) => <li class={c.metal ? `leg m-${c.metal} ${c.grey ? 'grey' : ''}` : ''}><AtlasCard card={c} onOpen={() => setOpen(c)} /></li>)}
@@ -443,20 +451,20 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
 
           {reps.length > 0 && campaign && <CampaignPanel view={campaign} onOpen={onOpenNetero} />}
           {reps.length > 0 && (
-            <section class="panel nt-atlas" aria-label="Récords Netero">
+            <section class="panel nt-atlas" aria-label={tr('Récords Netero')}>
               <div class="panel-head">
-                <h2 class="section-title">Récords Netero</h2>
+                <h2 class="section-title">{tr('Récords Netero')}</h2>
               </div>
-              {!netero && <div class="loading"><div class="spinner small" />Cargando récords…</div>}
+              {!netero && <div class="loading"><div class="spinner small" />{tr('Cargando récords…')}</div>}
               {netero && (
                 <>
-                  <NeteroRecordRow label="Repertorio completo" scope={{ kind: 'world', id: worldId, name: worldName }} fp={neteroFps.world} netero={netero} me={user?.id} />
+                  <NeteroRecordRow label={tr('Repertorio completo')} scope={{ kind: 'world', id: worldId, name: worldName }} fp={neteroFps.world} netero={netero} me={user?.id} />
                   {reps.length > 1 && reps.map((rep) => (
                     <NeteroRecordRow label={rep.name} scope={{ kind: 'rep', id: rep.id, name: rep.name }} fp={neteroFps.reps.get(rep.id) ?? null} netero={netero} me={user?.id} />
                   ))}
                 </>
               )}
-              <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpenNetero}><Icon name="netero" size={16} />Ir a Modo Netero</button></div>
+              <div class="row-actions"><button type="button" class="btn ghost small" onClick={onOpenNetero}><Icon name="netero" size={16} />{tr('Ir a Modo Netero')}</button></div>
             </section>
           )}
           {reps.length > 0 && <ProgresoPanel log={progress} campaign={campaign} reps={reps} />}
@@ -490,16 +498,16 @@ function NeteroCard({ netero, worldId, worldName, fp, me, onOpen }: { netero: Ne
   const place = top && top.n >= 2 && me ? top.top.findIndex((t) => t.id === me) : -1;
   return (
     <div class="atlas-card atlas-mini">
-      <span class="eyebrow">Récord Netero</span>
+      <span class="eyebrow">{tr('Récord Netero')}</span>
       {rec
         ? (
           <div class="atlas-mini-row">
             <Ring value={rec.precision} size={64} stroke={8} color="var(--good)"><b class="small">{notaText(rec.nota)}</b></Ring>
-            <div><b class="atlas-big">{pct(rec.precision)}</b><span class="atlas-small">{place >= 0 ? `precisión · ${place + 1}.º del top 3` : 'de precisión'}</span></div>
+            <div><b class="atlas-big">{pct(rec.precision)}</b><span class="atlas-small">{place >= 0 ? tr('precisión · {0}.º del top 3', place + 1) : tr('de precisión')}</span></div>
           </div>
         )
-        : <p class="atlas-small">{netero ? 'Aún sin récord en el repertorio completo.' : 'Cargando…'}</p>}
-      <button type="button" class="btn ghost small" onClick={onOpen}><Icon name="netero" size={16} />Modo Netero</button>
+        : <p class="atlas-small">{netero ? tr('Aún sin récord en el repertorio completo.') : tr('Cargando…')}</p>}
+      <button type="button" class="btn ghost small" onClick={onOpen}><Icon name="netero" size={16} />{tr('Modo Netero')}</button>
     </div>
   );
 }
@@ -509,24 +517,24 @@ function StreakCard({ campaign }: { campaign: CampaignView | null }) {
   const st = campaign ? streakToday(campaign.streak, localDay()) : null;
   return (
     <div class="atlas-card atlas-mini">
-      <span class="eyebrow">Racha</span>
+      <span class="eyebrow">{tr('Racha')}</span>
       {st
         ? (
           <>
             <div class="atlas-mini-row">
               <Ring value={st.best ? st.cur / st.best : 0} size={64} stroke={8} color="var(--gold)"><b class="small">{st.cur}</b></Ring>
-              <div><b class="atlas-big">{st.cur} {st.cur === 1 ? 'día' : 'días'}</b><span class="atlas-small">mejor racha: {st.best}</span></div>
+              <div><b class="atlas-big">{st.cur} {st.cur === 1 ? tr('día') : tr('días')}</b><span class="atlas-small">{tr('mejor racha: {0}', st.best)}</span></div>
             </div>
-            <span class={`atlas-small ${st.doneToday ? 'good' : ''}`}>{st.doneToday ? 'Hoy: hecha' : 'Hoy: pendiente'}</span>
+            <span class={`atlas-small ${st.doneToday ? 'good' : ''}`}>{st.doneToday ? tr('Hoy: hecha') : tr('Hoy: pendiente')}</span>
           </>
         )
-        : <p class="atlas-small">Cargando…</p>}
+        : <p class="atlas-small">{tr('Cargando…')}</p>}
     </div>
   );
 }
 
 function cardTitle(c: Card) {
-  return c.line.white.trim() || c.line.event || `Línea ${c.index + 1}`;
+  return c.line.white.trim() || c.line.event || tr('Línea {0}', c.index + 1);
 }
 
 /** What makes a line special, from its own moves against the masters' games. */
@@ -543,14 +551,14 @@ function marksOf(c: Card): { label: string; mark: 'a' | 'n' }[] {
   return out;
 }
 
-const MARK_NAME = { a: 'Curaduría', n: 'Novedad' } as const;
+const MARK_NAME = { a: tl('Curaduría'), n: tl('Novedad') } as const;
 
 /** The moves that make the line the player's own, on the card's face: novelties first, then curated ones, at most three. */
 function FaceMarks({ marks }: { marks: { label: string; mark: 'a' | 'n' }[] }) {
   const face = [...marks.filter((x) => x.mark === 'n'), ...marks.filter((x) => x.mark === 'a')].slice(0, 3).sort((x, y) => marks.indexOf(x) - marks.indexOf(y));
   return (
     <span class="acard-marks">
-      {face.map((x) => <span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>)}
+      {face.map((x) => <span class={`amv t-${x.mark}`} title={tr(MARK_TEXT[x.mark])}>{x.label}</span>)}
       {marks.length > face.length && <span class="acard-more">+{marks.length - face.length}</span>}
     </span>
   );
@@ -564,10 +572,10 @@ function FaceMarks({ marks }: { marks: { label: string; mark: 'a' | 'n' }[] }) {
 function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
   const hidden = c.state === 'hidden';
   const title = hidden ? '???' : cardTitle(c);
-  const sub = hidden ? 'Por descubrir' : c.line.black.trim() && c.line.black !== '?' ? c.line.black : `${c.moves} jugadas`;
+  const sub = hidden ? tr('Por descubrir') : c.line.black.trim() && c.line.black !== '?' ? c.line.black : plural(c.moves, 'jugada', 'jugadas');
   const marks = hidden ? [] : marksOf(c);
   // when it was won does not help to remember the line: that is in the file, not on the face
-  const meta = c.state === 'stale' ? 'A revalidar' : hidden ? `${c.moves} jugadas` : null;
+  const meta = c.state === 'stale' ? tr('A revalidar') : hidden ? plural(c.moves, 'jugada', 'jugadas') : null;
   const inner = (
     <>
       <span class="acard-band">
@@ -592,13 +600,13 @@ function AtlasCard({ card: c, onOpen }: { card: Card; onOpen(): void }) {
   );
   // more than 3 months without a clean attempt: it keeps its colour but loses its hologram (no text on its face)
   const cls = `acard ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''} ${c.lapse === 'review' ? 'lapsed' : ''}`;
-  const label = `${dexNo(c.no)} ${hidden ? 'por descubrir' : title}${c.metal ? `, legendaria de ${METAL[c.metal].label.toLowerCase()} (${METAL[c.metal].what})` : ''}${c.grey ? ', ganada con Netero' : ''}${c.lapse === 'review' ? ', por repasar' : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
+  const label = `${dexNo(c.no)} ${hidden ? tr('por descubrir') : title}${c.metal ? tr(', legendaria de {0} ({1})', lower(tr(METAL[c.metal].label)), tr(METAL[c.metal].what)) : ''}${c.grey ? tr(', ganada con Netero') : ''}${c.lapse === 'review' ? tr(', por repasar') : ''}${marks.length ? `, ${marks.map((x) => `${MARK_NAME[x.mark]} ${x.label}`).join(', ')}` : ''}`;
   return hidden
     ? <div class={cls} aria-label={label}>{inner}</div>
-    : <button type="button" class={cls} aria-label={`${label}. Ver su ficha`} onClick={onOpen}>{inner}</button>;
+    : <button type="button" class={cls} aria-label={tr('{0}. Ver su ficha', label)} onClick={onOpen}>{inner}</button>;
 }
 
-const MARK_TEXT: Record<string, string> = { a: 'Curaduría: los maestros juegan sobre todo otra', n: 'Novedad: ningún maestro la jugó aquí', m: 'La principal de los maestros', '-': 'Pocas partidas de maestros en esta posición' };
+const MARK_TEXT: Record<string, string> = { a: tl('Curaduría: los maestros juegan sobre todo otra'), n: tl('Novedad: ningún maestro la jugó aquí'), m: tl('La principal de los maestros'), '-': tl('Pocas partidas de maestros en esta posición') };
 
 /**
  * A card up close: it tilts after the pointer (or the phone's tilt) and its foil follows the light. Beside it, the
@@ -639,20 +647,20 @@ function CardSheet({ card: c, onClose, onReview }: { card: Card; onClose(): void
   });
   const facts: [string, any][] = [
     ['Nº', dexNo(c.no)],
-    ...(c.metal ? [['Legendaria', <span class="acard-metal"><LegendSwatch metal={c.metal} /><b class={`m-${c.metal}`}>{METAL[c.metal].label}</b>: {legendWhy(c)}</span>] as [string, any]] : []),
-    ['Peso en el repertorio', c.share !== null ? `${shareText(c.share)} (entre todas tus líneas suman el 100 %)` : '—'],
-    ['Partidas de maestros', typeof c.stat?.g === 'number' ? `${c.stat.g.toLocaleString('es-ES')} llegan a su última posición conocida` : '—'],
-    ['Evaluación final', typeof c.stat?.e === 'number' ? `${scoreText(c.stat.e)} (Stockfish, desde tu lado)` : '—'],
-    ['Se separa en', c.labels[c.diverge] ?? '—'],
-    ['Longitud', `${c.moves} jugadas`],
+    ...(c.metal ? [[tr('Legendaria'), <span class="acard-metal"><LegendSwatch metal={c.metal} /><b class={`m-${c.metal}`}>{tr(METAL[c.metal].label)}</b>: {legendWhy(c)}</span>] as [string, any]] : []),
+    [tr('Peso en el repertorio'), c.share !== null ? tr('{0} (entre todas tus líneas suman el 100 %)', shareText(c.share)) : '—'],
+    [tr('Partidas de maestros'), typeof c.stat?.g === 'number' ? tr('{0} llegan a su última posición conocida', c.stat.g.toLocaleString(locale())) : '—'],
+    [tr('Evaluación final'), typeof c.stat?.e === 'number' ? tr('{0} (Stockfish, desde tu lado)', scoreText(c.stat.e)) : '—'],
+    [tr('Se separa en'), c.labels[c.diverge] ?? '—'],
+    [tr('Longitud'), plural(c.moves, 'jugada', 'jugadas')],
     ...forjaFacts(c),
-    ...(c.state === 'earned' && c.clock && c.lapse ? [['Último acierto limpio', `${agoText(daysSince(c.clock, localDay()))} · ${LAPSE_NAME[c.lapse]}`] as [string, any]] : []),
-    ...(c.state === 'earned' && c.medal ? [['Ganada', `${c.grey ? 'con Netero' : 'en una partida'}, el ${fmtDate(c.grey ? c.medal.first : c.medal.firstGame ?? c.medal.first)}${c.medal.count > 1 ? ` · ${c.medal.count} veces sin errores${!c.grey && c.medal.games! < c.medal.count ? ` (${c.medal.games} en partida)` : ''}` : ''}`] as [string, any]] : []),
-    ['Tus elecciones', !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={MARK_TEXT[x.mark]}>{x.label}</span>{' '}</>)}</> : 'Todas son la principal de los maestros'],
+    ...(c.state === 'earned' && c.clock && c.lapse ? [[tr('Último acierto limpio'), `${agoText(daysSince(c.clock, localDay()))} · ${tr(LAPSE_NAME[c.lapse])}`] as [string, any]] : []),
+    ...(c.state === 'earned' && c.medal ? [[tr('Ganada'), tr('{0}, el {1}{2}', c.grey ? tr('con Netero') : tr('en una partida'), fmtDate(c.grey ? c.medal.first : c.medal.firstGame ?? c.medal.first), c.medal.count > 1 ? tr(' · {0} veces sin errores{1}', c.medal.count, !c.grey && c.medal.games! < c.medal.count ? tr(' ({0} en partida)', c.medal.games ?? 0) : '') : '')] as [string, any]] : []),
+    [tr('Tus elecciones'), !t ? '—' : marks.length ? <>{marks.map((x) => <><span class={`amv t-${x.mark}`} title={tr(MARK_TEXT[x.mark])}>{x.label}</span>{' '}</>)}</> : tr('Todas son la principal de los maestros')],
   ];
   return (
     <div class="sheet-backdrop acard-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="acard-sheet" role="dialog" aria-label={`Ficha: ${title}`}>
+      <div class="acard-sheet" role="dialog" aria-label={tr('Ficha: {0}', title)}>
         <div
           class={`acard big ${c.state} ${c.metal ? `m-${c.metal}` : ''} ${c.grey ? 'grey' : ''} ${c.lapse === 'review' ? 'lapsed' : ''}`}
           style={{ transform: `perspective(1100px) rotateX(${rx.toFixed(1)}deg) rotateY(${ry.toFixed(1)}deg)`, transition: `transform ${tilt.on ? '.08s' : '.5s'} ease-out`, '--fx': `${(tilt.x * 100).toFixed(0)}%`, '--fy': `${(tilt.y * 100).toFixed(0)}%` } as any}
@@ -670,27 +678,27 @@ function CardSheet({ card: c, onClose, onReview }: { card: Card; onClose(): void
             {marks.length
               ? <span class="acard-subrow"><FaceMarks marks={marks} /></span>
               : <span class="acard-sub">{c.line.black.trim() && c.line.black !== '?' ? `${c.line.black} · ` : ''}{c.rep.name}</span>}
-            {c.state === 'stale' && <span class="acard-foot"><span class="acard-meta">A revalidar</span></span>}
+            {c.state === 'stale' && <span class="acard-foot"><span class="acard-meta">{tr('A revalidar')}</span></span>}
           </span>
         </div>
         <div class="acard-info">
-          <span class="eyebrow">Ficha</span>
+          <span class="eyebrow">{tr('Ficha')}</span>
           <dl class="acard-facts">
             {facts.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
-          {c.state === 'earned' && c.grey && <p>En grises: la ganaste con Netero. Juégala sin errores en una partida (Entrenar) para darle su color.</p>}
-          {c.state === 'stale' && <p>La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.</p>}
-          {c.lapse === 'review' && c.clock && <p>{agoText(daysSince(c.clock, localDay())).replace(/^./, (x) => x.toUpperCase())} que no la repasas. Complétala sin errores en Netero o en una partida{c.grey ? '' : ' y vuelve su holograma'}.</p>}
-          <p class="acard-moves" aria-label="La línea">
-            {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? 'Aquí se separa de las demás líneas' : undefined}>{k.text}</span>{' '}</>)}
+          {c.state === 'earned' && c.grey && <p>{tr('En grises: la ganaste con Netero. Juégala sin errores en una partida (Entrenar) para darle su color.')}</p>}
+          {c.state === 'stale' && <p>{tr('La línea cambió desde que la ganaste: complétala de nuevo sin errores para recuperarla.')}</p>}
+          {c.lapse === 'review' && c.clock && <p>{c.grey ? tr('Hace {0} que no la repasas. Complétala sin errores en Netero o en una partida.', spanText(daysSince(c.clock, localDay()))) : tr('Hace {0} que no la repasas. Complétala sin errores en Netero o en una partida y vuelve su holograma.', spanText(daysSince(c.clock, localDay())))}</p>}
+          <p class="acard-moves" aria-label={tr('La línea')}>
+            {tokens.map((k) => <><span class={`amv ${k.mark ? `t-${k.mark}` : ''} ${k.branch ? 'branch' : ''}`} title={k.mark ? MARK_TEXT[k.mark] : k.branch ? tr('Aquí se separa de las demás líneas') : undefined}>{k.text}</span>{' '}</>)}
           </p>
           {t
-            ? <p class="acard-legend"><span class="amv t-a">Curaduría</span> no es la principal de los maestros · <span class="amv t-n">Novedad</span> ningún maestro la jugó · <span class="amv branch">subrayada</span> donde se separa</p>
-            : <p class="hint-text">Depura el repertorio para completar la ficha: medalla, peso, partidas, evaluación y qué jugadas tuyas son de curaduría o novedad.</p>}
+            ? <p class="acard-legend">{tx('{0} no es la principal de los maestros · {1} ningún maestro la jugó · {2} donde se separa', <span class="amv t-a">{tr('Curaduría')}</span>, <span class="amv t-n">{tr('Novedad')}</span>, <span class="amv branch">{tr('subrayada')}</span>)}</p>
+            : <p class="hint-text">{tr('Depura el repertorio para completar la ficha: medalla, peso, partidas, evaluación y qué jugadas tuyas son de curaduría o novedad.')}</p>}
           <div class="row-actions">
             <button type="button" class={`btn ${c.lapse === 'review' || c.state === 'stale' ? 'primary' : 'ghost'}`} onClick={onReview}
-              title="Esta línea sola en Netero. Si sale limpia a la primera, cuenta como repaso."><Icon name="netero" size={18} />Repasar en Netero</button>
-            <button ref={ref} type="button" class="btn ghost" onClick={onClose}>Cerrar</button>
+              title={tr('Esta línea sola en Netero. Si sale limpia a la primera, cuenta como repaso.')}><Icon name="netero" size={18} />{tr('Repasar en Netero')}</button>
+            <button ref={ref} type="button" class="btn ghost" onClick={onClose}>{tr('Cerrar')}</button>
           </div>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { PIECE_SVG } from '../generated/pieces';
 import type { Emblem as EmblemName } from '../../shared/types';
+import { tl } from '../lib/i18n';
 
 let seq = 0;
 
@@ -43,12 +44,12 @@ export function Emblem({ emblem, hue, size = 64 }: { emblem: EmblemName; hue: nu
 }
 
 export const EMBLEMS: { id: EmblemName; label: string }[] = [
-  { id: 'knight', label: 'Caballo' },
-  { id: 'rook', label: 'Torre' },
-  { id: 'bishop', label: 'Alfil' },
-  { id: 'queen', label: 'Dama' },
-  { id: 'king', label: 'Rey' },
-  { id: 'pawn', label: 'Peón' },
+  { id: 'knight', label: tl('Caballo') },
+  { id: 'rook', label: tl('Torre') },
+  { id: 'bishop', label: tl('Alfil') },
+  { id: 'queen', label: tl('Dama') },
+  { id: 'king', label: tl('Rey') },
+  { id: 'pawn', label: tl('Peón') },
 ];
 
 export const HUES = [212, 0, 150, 270, 30, 190, 330, 95];

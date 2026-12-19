@@ -7,6 +7,7 @@ import { traynerMove } from './trayner';
 import { START_FEN, type Line } from './pgn';
 import { botAcceptsDraw, botOffersDraw, EQUAL_CP } from './draws';
 import type { OrderAlt, OrderAltFn } from '../../shared/order';
+import { tl } from '../../shared/tr';
 
 export type Phase = 'line' | 'bot' | 'over';
 export type Outcome = 'win' | 'loss' | 'draw';
@@ -286,7 +287,7 @@ export class Session {
     const freePlies = this.played.length - this.lineMoves.length;
     const ctx = { fen, botEval, freePlies };
     if (this.drawOffer === 'user') {
-      if (botAcceptsDraw(ctx)) { this.finish('1/2-1/2', 'Tablas por acuerdo'); return; }
+      if (botAcceptsDraw(ctx)) { this.finish('1/2-1/2', tl('Tablas por acuerdo')); return; }
       this.drawOffer = 'none';
       this.lastDeclined = this.played.length;
       this.ev.draw('declined');
@@ -339,7 +340,7 @@ export class Session {
     if (!this.canOfferDraw) return;
     if (this.chess.turn() === this.cfg.userColor && !this.thinking && this.lastEval !== null) {
       const ctx = { fen: this.chess.fen(), botEval: this.lastEval, freePlies: this.played.length - this.lineMoves.length };
-      if (botAcceptsDraw(ctx)) { this.finish('1/2-1/2', 'Tablas por acuerdo'); return; }
+      if (botAcceptsDraw(ctx)) { this.finish('1/2-1/2', tl('Tablas por acuerdo')); return; }
       this.lastDeclined = this.played.length;
       this.ev.draw('declined');
       this.ev.change();
@@ -352,7 +353,7 @@ export class Session {
   /** Accept the bot's offer. */
   acceptDraw() {
     if (this.phase !== 'bot' || this.drawOffer !== 'bot') return;
-    this.finish('1/2-1/2', 'Tablas por acuerdo');
+    this.finish('1/2-1/2', tl('Tablas por acuerdo'));
   }
 
   declineDraw() {
@@ -378,11 +379,11 @@ export class Session {
 
   private checkEnd(): boolean {
     const c = this.chess;
-    if (c.isCheckmate()) { this.finish(c.turn() === 'w' ? '0-1' : '1-0', 'Jaque mate'); return true; }
-    if (c.isStalemate()) { this.finish('1/2-1/2', 'Ahogado'); return true; }
-    if (c.isInsufficientMaterial()) { this.finish('1/2-1/2', 'Material insuficiente'); return true; }
-    if (c.isThreefoldRepetition()) { this.finish('1/2-1/2', 'Triple repetición'); return true; }
-    if (c.isDrawByFiftyMoves()) { this.finish('1/2-1/2', 'Regla de las 50 jugadas'); return true; }
+    if (c.isCheckmate()) { this.finish(c.turn() === 'w' ? '0-1' : '1-0', tl('Jaque mate')); return true; }
+    if (c.isStalemate()) { this.finish('1/2-1/2', tl('Ahogado')); return true; }
+    if (c.isInsufficientMaterial()) { this.finish('1/2-1/2', tl('Material insuficiente')); return true; }
+    if (c.isThreefoldRepetition()) { this.finish('1/2-1/2', tl('Triple repetición')); return true; }
+    if (c.isDrawByFiftyMoves()) { this.finish('1/2-1/2', tl('Regla de las 50 jugadas')); return true; }
     return false;
   }
 
@@ -392,12 +393,12 @@ export class Session {
     const flagged = this.clock.flagged();
     if (!flagged) return;
     const other: Side = flagged === 'w' ? 'b' : 'w';
-    if (insufficient(this.chess, other)) this.finish('1/2-1/2', 'Tiempo agotado sin material para ganar');
-    else this.finish(flagged === 'w' ? '0-1' : '1-0', 'Tiempo agotado');
+    if (insufficient(this.chess, other)) this.finish('1/2-1/2', tl('Tiempo agotado sin material para ganar'));
+    else this.finish(flagged === 'w' ? '0-1' : '1-0', tl('Tiempo agotado'));
   }
 
   resign() {
-    this.finish(this.cfg.userColor === 'w' ? '0-1' : '1-0', 'Abandono');
+    this.finish(this.cfg.userColor === 'w' ? '0-1' : '1-0', tl('Abandono'));
   }
 
   destroy() {
