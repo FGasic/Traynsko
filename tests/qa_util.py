@@ -42,6 +42,7 @@ def make_world(name, key, chapters, hue=210, emblem='pawn', subtitle='', listed=
 
 def new_context(browser, width, height, touch=None, **kw):
     touch = (width < 1000) if touch is None else touch
+    kw.setdefault('locale', 'es-ES')   # the app follows the browser's language; these checks read the Spanish texts
     ctx = browser.new_context(viewport={'width': width, 'height': height}, device_scale_factor=2 if touch else 1,
                               is_mobile=touch and width < 1000, has_touch=touch, **kw)
     ctx.set_extra_http_headers({'x-test-ip': rand_ip()})   # the dev server rate-limits per IP

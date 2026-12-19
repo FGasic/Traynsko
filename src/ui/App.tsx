@@ -33,15 +33,16 @@ import { covLinesOf } from '../lib/coverage';
 import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depuration';
 import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
+import { tr, tl, getLang, plural } from '../lib/i18n';
 
 type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'settings';
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
-  { id: 'train', label: 'Entrenar', icon: 'train' },
-  { id: 'netero', label: 'Netero', icon: 'netero' },
-  { id: 'games', label: 'Partidas', icon: 'archive' },
-  { id: 'library', label: 'Biblioteca', icon: 'library' },
-  { id: 'atlas', label: 'Atlas', icon: 'medal' },
-  { id: 'settings', label: 'Ajustes', icon: 'sliders' },
+  { id: 'train', label: tl('Entrenar'), icon: 'train' },
+  { id: 'netero', label: tl('Netero'), icon: 'netero' },
+  { id: 'games', label: tl('Partidas'), icon: 'archive' },
+  { id: 'library', label: tl('Biblioteca'), icon: 'library' },
+  { id: 'atlas', label: tl('Atlas'), icon: 'medal' },
+  { id: 'settings', label: tl('Ajustes'), icon: 'sliders' },
 ];
 // Bots became Ajustes › Rival
 const OLD_TABS: Record<string, Tab> = { reps: 'library', bots: 'settings' };
@@ -150,7 +151,7 @@ export function App() {
     catch (e: any) { setSigningIn(false); toast(e.message, 'bad'); }
   }
 
-  function logout(message = 'Sesión de Lichess cerrada en este dispositivo.') {
+  function logout(message = tr('Sesión de Lichess cerrada en este dispositivo.')) {
     const lt = user?.lichess?.token;
     if (lt) api.revokeLichess(lt).catch(() => {});
     setUser(null);
@@ -161,15 +162,15 @@ export function App() {
   useEffect(() => {
     const r = lichessReturn;
     if (!r) return;
-    if (r.kind === 'invalid') { toast('No se pudo completar el acceso con Lichess. Vuelve a intentarlo.', 'bad'); return; }
-    if (r.kind === 'cancelled') { toast('Acceso con Lichess cancelado.'); return; }
+    if (r.kind === 'invalid') { toast(tr('No se pudo completar el acceso con Lichess. Vuelve a intentarlo.'), 'bad'); return; }
+    if (r.kind === 'cancelled') { toast(tr('Acceso con Lichess cancelado.')); return; }
     api.lichessLogin(r.code, r.verifier, r.redirectUri).then(({ token, user: u, status, lichess }) => {
       setAccount({ status, request: null, repLimit: OWN.repertoires });
       const prevLichess = prefs.user()?.lichess?.token;
       if (prevLichess && prevLichess !== lichess?.token) api.revokeLichess(prevLichess).catch(() => {});
       setUser({ token, id: u.id, name: u.name, lichess });
       setGamesKey((k) => k + 1);
-      toast(status === 'approved' ? `Has entrado como ${u.name}.` : `Hola, ${u.name}.`, 'good');
+      toast(status === 'approved' ? tr('Has entrado como {0}.', u.name) : tr('Hola, {0}.', u.name), 'good');
     }).catch((e) => toast(e.message, 'bad')).finally(() => setSigningIn(false));
   }, []);
 
@@ -190,13 +191,13 @@ export function App() {
   }, [user?.token, account?.status]);
   async function sendRequest(message: string) {
     setAccBusy(true);
-    try { const r = await api.requestAccess(message); setAccount((a) => ({ status: r.status, request: { message }, repLimit: a?.repLimit ?? OWN.repertoires })); toast('Solicitud enviada.', 'good'); }
+    try { const r = await api.requestAccess(message); setAccount((a) => ({ status: r.status, request: { message }, repLimit: a?.repLimit ?? OWN.repertoires })); toast(tr('Solicitud enviada.'), 'good'); }
     catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
     setAccBusy(false);
   }
   async function checkStatus() {
     setAccBusy(true);
-    try { const r = await api.me(); setAccount({ status: r.status, request: r.request, repLimit: r.repLimit }); if (r.status === 'pending') toast('Todavía pendiente.'); }
+    try { const r = await api.me(); setAccount({ status: r.status, request: r.request, repLimit: r.repLimit }); if (r.status === 'pending') toast(tr('Todavía pendiente.')); }
     catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
     setAccBusy(false);
   }
@@ -215,7 +216,7 @@ export function App() {
   const medalFps = new Set((medals ?? []).map((m) => m.fp));
 
   async function awardMedal(rep: RepMeta, line: Line, via: 'game' | 'netero'): Promise<AwardResult> {
-    if (!session) throw new Error('Entra a un repertorio.');
+    if (!session) throw new Error(tr('Entra a un repertorio.'));
     try {
       const r = await api.awardMedal(session.token, { repId: rep.id, lineId: line.id, startPly: 0, errors: 0, hints: 0, via });
       setMedals((prev) => [...(prev ?? []).filter((m) => m.fp !== r.medal.fp), r.medal]);
@@ -244,7 +245,7 @@ export function App() {
   const campaignView = session && campaign?.world === session.world.id ? campaign.view : null;
 
   async function finishCampaign(f: CampaignFinish): Promise<CampaignOutcome> {
-    if (!session) throw new Error('Entra a un repertorio.');
+    if (!session) throw new Error(tr('Entra a un repertorio.'));
     const wid = session.world.id;
     try {
       const r = await api.finishCampaign(session.token, f);
@@ -267,7 +268,7 @@ export function App() {
   const progressLog = session && progress?.world === session.world.id ? progress.log : null;
 
   async function saveNetero(s: NeteroSummary): Promise<NeteroResult> {
-    if (!session) throw new Error('Entra a un repertorio.');
+    if (!session) throw new Error(tr('Entra a un repertorio.'));
     const wid = session.world.id;
     try {
       const r = await api.saveNetero(session.token, s);
@@ -336,11 +337,11 @@ export function App() {
     if (wid && e.code === 'password_changed' && user && !session?.asMaster) {
       // its old key changed: a repertoire is opened by the account now, so open it again without one
       const name = session!.world.name;
-      api.mine.enter(wid).then((r) => enterWorld(r.token, r.world, user.name, false, [], tab)).catch((err) => { setKnown(prefs.known().filter((k) => k.world.id !== wid)); leaveWorld(err.message ?? `«${name}» ya no está disponible.`); loadMine(); });
+      api.mine.enter(wid).then((r) => enterWorld(r.token, r.world, user.name, false, [], tab)).catch((err) => { setKnown(prefs.known().filter((k) => k.world.id !== wid)); leaveWorld(err.message ?? tr('«{0}» ya no está disponible.', name)); loadMine(); });
       return true;
     }
     if (wid) setKnown(prefs.known().filter((k) => k.world.id !== wid));
-    leaveWorld(e.code === 'password_changed' ? `La clave de «${session?.world.name ?? 'este repertorio'}» cambió: entra de nuevo desde la Sala.` : e.message);
+    leaveWorld(e.code === 'password_changed' ? tr('La clave de «{0}» cambió: entra de nuevo desde la Sala.', session?.world.name ?? tr('este repertorio')) : e.message);
     loadMine();
     return true;
   }
@@ -390,8 +391,8 @@ export function App() {
     const [first, ...rest] = entries;
     guard(() => {
       enterWorld(first.token, first.world, name, false, rest.map((e) => ({ token: e.token, world: e.world, name })));
-      if (rest.length) toast(`Esa clave abre ${entries.length} repertorios: todos quedan en «Compartidos conmigo».`, 'good');
-    }, `Abrir «${first.world.name}»`);
+      if (rest.length) toast(tr('Esa clave abre {0} repertorios: todos quedan en «Compartidos conmigo».', entries.length), 'good');
+    }, tr('Abrir «{0}»', first.world.name));
     loadMine();
   }
 
@@ -423,11 +424,11 @@ export function App() {
       const last = dep?.world === session.world.id ? dep.dep : undefined;
       if (r && r.coverage?.canEdit && last === null && !depJob.running()) {
         // a repertoire never depurated: its first save depurates it, in the background
-        if (depurateWith(r.reps.filter((x) => x.lines.length > 0), r.coverage, r.order ?? DEFAULT_ORDER, null)) toast('Depurando el repertorio en segundo plano: puedes seguir usando Traynsko.');
+        if (depurateWith(r.reps.filter((x) => x.lines.length > 0), r.coverage, r.order ?? DEFAULT_ORDER, null)) toast(tr('Depurando el repertorio en segundo plano: puedes seguir usando Traynsko.'));
       } else if (!depHinted.current.has(session.world.id) && !depJob.running()) {
         // once per repertoire and visit: later changes wait for the button
         depHinted.current.add(session.world.id);
-        toast('¿Terminaste de subir líneas? Depura el repertorio desde la Biblioteca.');
+        toast(tr('¿Terminaste de subir líneas? Depura el repertorio desde la Biblioteca.'));
       }
       return true;
     } catch (e: any) {
@@ -443,7 +444,7 @@ export function App() {
       const w = await api.mine.create(name, color);
       loadMine();
       const r = await api.mine.enter(w.id);
-      guard(() => { enterWorld(r.token, r.world, user.name); setTab('library'); setAutoImport(true); }, `Abrir «${w.name}»`);
+      guard(() => { enterWorld(r.token, r.world, user.name); setTab('library'); setAutoImport(true); }, tr('Abrir «{0}»', w.name));
       return true;
     } catch (e: any) {
       if (!handleAuth(e)) toast(e.message, 'bad');
@@ -459,11 +460,11 @@ export function App() {
         enterWorld(r.token, r.world, user.name);
         if ('isNew' in w && w.isNew) loadMine();   // no longer new
       }).catch((e) => { if (!handleAuth(e)) toast(e.message, 'bad'); });
-    }, `Abrir «${w.name}»`);
+    }, tr('Abrir «{0}»', w.name));
   }
   async function setCopyable(v: boolean): Promise<boolean> {
     if (!session) return false;
-    try { await api.mine.setCopyable(session.world.id, v); await refreshContent(); toast(v ? 'Quien lo tenga podrá copiarlo.' : 'Ya no se puede copiar.', 'good'); return true; }
+    try { await api.mine.setCopyable(session.world.id, v); await refreshContent(); toast(v ? tr('Quien lo tenga podrá copiarlo.') : tr('Ya no se puede copiar.'), 'good'); return true; }
     catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); return false; }
   }
   /** Lines of the open (shared) repertoire into a new one of the player's own, which then opens. */
@@ -473,7 +474,7 @@ export function App() {
       const w = await api.mine.copy(session.world.id, name, pick);
       loadMine();
       const r = await api.mine.enter(w.id);
-      guard(() => { enterWorld(r.token, r.world, user.name, false, [], 'library'); toast(`«${w.name}» está en tus repertorios.`, 'good'); }, `Abrir «${w.name}»`);
+      guard(() => { enterWorld(r.token, r.world, user.name, false, [], 'library'); toast(tr('«{0}» está en tus repertorios.', w.name), 'good'); }, tr('Abrir «{0}»', w.name));
       return true;
     } catch (e: any) {
       if (!handleAuth(e)) toast(e.message, 'bad');
@@ -487,7 +488,7 @@ export function App() {
       await api.leave(id);
       forget(id);
       loadMine();
-      toast(`Saliste de «${name}».`);
+      toast(tr('Saliste de «{0}».', name));
     } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
   /** «Variantes no consideradas»: the door, ignoring a reply, or the count after an analysis (that one quietly). */
@@ -515,12 +516,12 @@ export function App() {
     if (j.state === 'done' && j.result) {
       const c = j.result.coverage;
       const n = c ? c.gaps.filter((g) => g.level === 'brecha').length : 0, m = c ? c.gaps.filter((g) => g.level === 'grieta').length : 0;
-      end.toast(`«${j.worldName}» depurado: ${n === 1 ? '1 brecha' : `${n} brechas`} · ${m === 1 ? '1 grieta' : `${m} grietas`}.`, 'good');
+      end.toast(tr('«{0}» depurado: {1} · {2}.', j.worldName, plural(n, 'brecha', 'brechas'), plural(m, 'grieta', 'grietas')), 'good');
       if (end.world === j.worldId) { setDep({ world: j.worldId, dep: j.result }); end.refresh(); }
       end.loadMine();
     } else if (j.state === 'error') {
       if (j.code === 'lichess_token') end.drop();
-      end.toast(`No se pudo depurar «${j.worldName}»: ${j.error}`, 'bad');
+      end.toast(tr('No se pudo depurar «{0}»: {1}', j.worldName, j.error ?? ''), 'bad');
     }
   }), []);
   function depurateWith(reps: Repertoire[], cov: CoverageSettings, ord: OrderSettings, prev: Depuration | null): boolean {
@@ -533,8 +534,8 @@ export function App() {
   function depurate() {
     if (!session || !coverage || !order) return;
     const prev = dep?.world === session.world.id ? dep.dep : null;
-    if (!needsDepuration(prev, covLinesOf(reps0), coverage.doors)) { toast('Ya está depurado: no hay cambios desde la última depuración.'); return; }
-    if (!depurateWith(reps0, coverage, order, prev)) toast('Ya hay una depuración en marcha: espera a que termine.');
+    if (!needsDepuration(prev, covLinesOf(reps0), coverage.doors)) { toast(tr('Ya está depurado: no hay cambios desde la última depuración.')); return; }
+    if (!depurateWith(reps0, coverage, order, prev)) toast(tr('Ya hay una depuración en marcha: espera a que termine.'));
   }
 
   /** «Orden indistinto»: accept or not, switch one off or on, or Stockfish's checks (those quietly). */
@@ -553,7 +554,7 @@ export function App() {
   }
   async function renameOwn(name: string): Promise<boolean> {
     if (!session) return false;
-    try { await api.mine.rename(session.world.id, name); await refreshContent(); loadMine(); toast('Repertorio renombrado.', 'good'); return true; }
+    try { await api.mine.rename(session.world.id, name); await refreshContent(); loadMine(); toast(tr('Repertorio renombrado.'), 'good'); return true; }
     catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); return false; }
   }
   async function deleteOwn() {
@@ -563,7 +564,7 @@ export function App() {
       await api.mine.remove(id);
       forget(id);
       loadMine();
-      toast(`«${name}» borrado. Si fue un error, tu entrenador puede recuperarlo durante ${OWN.keepDeletedDays} días.`);
+      toast(tr('«{0}» borrado. Si fue un error, tu entrenador puede recuperarlo durante {1} días.', name, OWN.keepDeletedDays));
     } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
 
@@ -585,8 +586,8 @@ export function App() {
   // Whose selection this is: the Lichess account, or the name typed on this device.
   const who = user ? 'lichess:' + user.id : session ? (session.asMaster ? 'master' : 'guest:' + playerKey(session.name)) : '';
   const picks = session && picksState?.world === session.world.id ? picksState.picks : null;
-  const offKeys = useMemo(() => new Set(picks?.off ?? []), [picks?.off]);
-  const lineOrder = useMemo(() => trainingOrder(reps, picks), [reps, picks?.sets]);
+  const offKeys = useMemo(() => new Set(picks?.off ?? []), [picks?.off, getLang()]);
+  const lineOrder = useMemo(() => trainingOrder(reps, picks), [reps, picks?.sets, getLang()]);
 
   useEffect(() => {
     if (!session || !loaded) return;
@@ -651,11 +652,11 @@ export function App() {
   const playerName = user?.name ?? session?.name ?? '';
 
   async function saveGame(g: NewGame): Promise<SaveResult> {
-    if (!session) return { ok: false, message: 'Entra a un repertorio para guardar.' };
+    if (!session) return { ok: false, message: tr('Entra a un repertorio para guardar.') };
     try {
       await api.saveGame(session.token, session.name, g);
       setGamesKey((k) => k + 1);
-      return { ok: true, message: `Guardada en el registro de ${playerName}.` };
+      return { ok: true, message: tr('Guardada en el registro de {0}.', playerName) };
     } catch (e: any) {
       if (handleAuth(e)) return { ok: false, message: e.message };
       return { ok: false, message: e.message };
@@ -664,14 +665,14 @@ export function App() {
 
   /* ---------- master ---------- */
   function openMaster() {
-    if (adminToken) guard(() => setView('room'), 'Abrir la Sala del maestro'); else setMasterGate(true);
+    if (adminToken) guard(() => setView('room'), tr('Abrir la Sala del maestro')); else setMasterGate(true);
   }
 
   // empty chapters (being built) stay out of training; the Biblioteca shows them all
-  const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps]);
+  const reps0 = useMemo(() => reps.filter((r) => r.lines.length > 0), [reps, getLang()]);
   // Progreso: the won lines gone cold or to review, the oldest first (the Campaign makes room for them)
   // Forja: the hot lines, the hottest first
-  const hot = useMemo(() => hotKeys(progressLog?.lines), [progressLog]);
+  const hot = useMemo(() => hotKeys(progressLog?.lines), [progressLog, getLang()]);
   const due = useMemo(() => {
     if (!medals) return [];
     const byFp = new Map(medals.map((m) => [m.fp, m]));
@@ -683,7 +684,7 @@ export function App() {
       items.push({ key: k, clock: lineClock(m.last, progressLog?.lines[k]) });
     }
     return dueKeys(items, localDay());
-  }, [medals, reps0, progressLog]);
+  }, [medals, reps0, progressLog, getLang()]);
   // «Orden indistinto»: the early moves training accepts in this repertoire
   // worked out when the app is idle (or when training first needs it), never while it opens: on a long repertoire it
   // takes a moment, and the Biblioteca reuses it (the results are cached by lines)
@@ -696,7 +697,7 @@ export function App() {
     const fn: OrderAltFn & { warm?: () => void } = (start, moves, p, uci) => get()(start, moves, p, uci);
     fn.warm = () => { get(); };
     return fn;
-  }, [reps0, order, coverage?.doors.w, coverage?.doors.b]);
+  }, [reps0, order, coverage?.doors.w, coverage?.doors.b, getLang()]);
   useEffect(() => {
     if (!reps0.length) return;
     // line by line in idle time (each step is short), then the rules themselves, which by then are quick
@@ -743,9 +744,9 @@ export function App() {
           boardTheme={settings.boardTheme}
           toast={toast}
           onExit={() => setView(session ? 'world' : 'portal')}
-          onLogout={() => { prefs.saveAdminToken(null); setAdminToken(null); setView(session ? 'world' : 'portal'); toast('Sesión de maestro cerrada.'); }}
+          onLogout={() => { prefs.saveAdminToken(null); setAdminToken(null); setView(session ? 'world' : 'portal'); toast(tr('Sesión de maestro cerrada.')); }}
           onAuthFail={handleAuth}
-          onPlay={(t, w) => enterWorld(t, w, user?.name || session?.name || prefs.lastName() || 'Maestro', true)}
+          onPlay={(t, w) => enterWorld(t, w, user?.name || session?.name || prefs.lastName() || tr('Maestro'), true)}
           lichessToken={user?.lichess?.token ?? null}
         />
       )}
@@ -753,26 +754,26 @@ export function App() {
       {inWorld && session && (
         <>
           <header class="topbar" aria-hidden={view === 'portal'}>
-            <button type="button" class="brand" onClick={() => setView('portal')} aria-label="Portada de Traynsko" title="Portada">
-              <span class="wm-main small">TRAYNSKO</span>
+            <button type="button" class="brand" onClick={() => setView('portal')} aria-label={tr('Portada de Traynsko')} title={tr('Portada')}>
+              <span class="wm-main small">{tr('TRAYNSKO')}</span>
             </button>
             <div class="topbar-world">
-              <button type="button" class="world-badge" style={{ '--h': session.world.hue } as any} onClick={() => setTab('library')} title="Biblioteca">
+              <button type="button" class="world-badge" style={{ '--h': session.world.hue } as any} onClick={() => setTab('library')} title={tr('Biblioteca')}>
                 <Emblem emblem={session.world.emblem} hue={session.world.hue} size={22} />
                 <span>{session.world.name}</span>
               </button>
               {depRunning && job && (
-                <button type="button" class="dep-chip" title={`Depurando «${job.worldName}» en segundo plano`} onClick={() => setTab('library')}>
+                <button type="button" class="dep-chip" title={tr('Depurando «{0}» en segundo plano', job.worldName)} onClick={() => setTab('library')}>
                   <span class="spinner small" aria-hidden="true" />
-                  <span class="dep-chip-text">Depurando</span> {Math.round(depProgress(job) * 100)} %
+                  <span class="dep-chip-text">{tr('Depurando')}</span> {Math.round(depProgress(job) * 100)} %
                 </button>
               )}
             </div>
-            <nav class="tabs" aria-label="Secciones">
+            <nav class="tabs" aria-label={tr('Secciones')}>
               {TABS.map((t) => (
-                <button type="button" class={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id ? 'page' : undefined} aria-label={t.label} title={t.label} onClick={() => setTab(t.id)}>
+                <button type="button" class={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id ? 'page' : undefined} aria-label={tr(t.label)} title={tr(t.label)} onClick={() => setTab(t.id)}>
                   <Icon name={t.icon} size={20} />
-                  <span>{t.label}</span>
+                  <span>{tr(t.label)}</span>
                 </button>
               ))}
             </nav>
@@ -900,18 +901,18 @@ export function App() {
                     signingIn={signingIn}
                     onLogin={() => login()}
                     onLogout={() => logout()}
-                    onLogoutAll={async () => { try { await api.logoutAll(); logout('Sesión cerrada en todos tus dispositivos.'); } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); } }}
+                    onLogoutAll={async () => { try { await api.logoutAll(); logout(tr('Sesión cerrada en todos tus dispositivos.')); } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); } }}
                     onDeleteAccount={async () => {
-                      try { const r = await api.deleteAccount(); logout(`Cuenta borrada, con ${r.games} ${r.games === 1 ? 'partida' : 'partidas'} y tus emblemas.`); }
+                      try { const r = await api.deleteAccount(); logout(tr('Cuenta borrada, con {0} {1} y tus emblemas.', r.games, r.games === 1 ? tr('partida') : tr('partidas'))); }
                       catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
                     }}
-                    onClaimed={(n) => { setGamesKey((k) => k + 1); toast(`${n} ${n === 1 ? 'partida pasó' : 'partidas pasaron'} a tu cuenta.`, 'good'); }}
+                    onClaimed={(n) => { setGamesKey((k) => k + 1); toast(tr('{0} {1} a tu cuenta.', n, n === 1 ? tr('partida pasó') : tr('partidas pasaron')), 'good'); }}
                     onAuthError={handleAuth}
                     onRename={(n) => {
                       const s = { ...session, name: n };
                       prefs.saveSession(s); prefs.saveLastName(n); setSession(s);
                       setKnown(prefs.known().map((k) => (k.world.id === s.world.id ? { ...k, name: n } : k)));
-                      toast('Nombre guardado.', 'good');
+                      toast(tr('Nombre guardado.'), 'good');
                     }}
                     onLeave={() => setView('portal')}
                     onMaster={openMaster}
@@ -926,20 +927,20 @@ export function App() {
       {masterGate && (
         <MasterGate
           onClose={() => setMasterGate(false)}
-          onOk={(t) => { prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false); guard(() => setView('room'), 'Abrir la Sala del maestro'); }}
+          onOk={(t) => { prefs.saveAdminToken(t); setAdminToken(t); setMasterGate(false); guard(() => setView('room'), tr('Abrir la Sala del maestro')); }}
         />
       )}
 
       {pending && (
         <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && setPending(null)}>
-          <div class="sheet confirm-sheet" role="alertdialog" aria-label="Partida en curso">
+          <div class="sheet confirm-sheet" role="alertdialog" aria-label={tr('Partida en curso')}>
             <div class="gate-body">
-              <span class="eyebrow">Partida en curso</span>
-              <h2>¿Dejar la partida?</h2>
-              <p class="help">La partida que estás jugando, o la que aún no guardaste, se perderá.</p>
+              <span class="eyebrow">{tr('Partida en curso')}</span>
+              <h2>{tr('¿Dejar la partida?')}</h2>
+              <p class="help">{tr('La partida que estás jugando, o la que aún no guardaste, se perderá.')}</p>
             </div>
             <div class="sheet-foot">
-              <button type="button" class="btn ghost" onClick={() => { setPending(null); setView('world'); setTab('train'); }}>Volver a la partida</button>
+              <button type="button" class="btn ghost" onClick={() => { setPending(null); setView('world'); setTab('train'); }}>{tr('Volver a la partida')}</button>
               <button type="button" class="btn primary" onClick={() => { const r = pending.run; setPending(null); r(); }}>{pending.label}</button>
             </div>
           </div>

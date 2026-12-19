@@ -8,6 +8,7 @@
  */
 import { Chess } from 'chess.js';
 import { START_FEN, posKey } from './repertoire';
+import { tr } from './tr';
 
 /** The move symbols as NAGs: 1 !, 2 ?, 3 !!, 4 ??, 5 !?, 6 ?! */
 export const NAG = { good: 1, mistake: 2, brilliant: 3, blunder: 4, interesting: 5, dubious: 6 } as const;
@@ -227,7 +228,7 @@ export function* studyReader(text: string, maxNodes = 200_000): Generator<{ done
     let chess: Chess;
     try { chess = new Chess(fen); } catch { study.errors.push({ index, name, reason: 'FEN inicial no válido' }); continue; }
     const tree = gameTree(tokens(movetext));
-    if (!tree.kids.length) { study.errors.push({ index, name, reason: 'La partida no tiene jugadas' }); continue; }
+    if (!tree.kids.length) { study.errors.push({ index, name, reason: tr('La partida no tiene jugadas') }); continue; }
     const key0 = posKey(chess);
     let root = study.roots.find((r) => r.key === key0);
     if (!root) { root = { fen, key: key0, kids: [] }; study.roots.push(root); }
@@ -251,7 +252,7 @@ export function* studyReader(text: string, maxNodes = 200_000): Generator<{ done
           const no = chess.moveNumber(), side = chess.turn();
           let mv;
           try { mv = chess.move(k.san, { strict: false }); } catch {
-            study.errors.push({ index, name, reason: `Jugada no válida: ${no}${side === 'w' ? '.' : '...'}${k.san}` });
+            study.errors.push({ index, name, reason: tr('Jugada no válida: {0}{1}{2}', no, side === 'w' ? '.' : '...', k.san) });
             continue;
           }
           const uci = mv.from + mv.to + (mv.promotion ?? '');

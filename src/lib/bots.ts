@@ -1,4 +1,5 @@
 import { Chess, type Move } from 'chess.js';
+import { tl } from '../../shared/tr';
 
 export type BotStyle = 'human' | 'solid' | 'aggressive' | 'positional' | 'simplifier' | 'fighter' | 'wild' | 'precise';
 
@@ -17,22 +18,22 @@ export interface Bot {
 }
 
 export const BOTS: Bot[] = [
-  { id: 'trayner', name: 'Trayner', style: 'human', styleLabel: 'Humano', hue: 40, glyph: 'pawn', tolMul: 1.3, tempMul: 1.4, human: true,
-    blurb: 'Juega como una persona del nivel elegido: jugadas naturales, errores humanos y más o menos tiempo según la posición. Aprende de partidas reales (Maia-3).' },
-  { id: 'muralla', name: 'Muralla', style: 'solid', styleLabel: 'Sólido', hue: 205, glyph: 'tower', tolMul: 0.8, tempMul: 0.8,
-    blurb: 'Prioriza la seguridad del rey y las estructuras sanas. Rara vez se desordena.' },
-  { id: 'tormenta', name: 'Tormenta', style: 'aggressive', styleLabel: 'Agresivo', hue: 12, glyph: 'bolt', tolMul: 1.1, tempMul: 1.1,
-    blurb: 'Busca jaques, capturas y avances de peones contra tu rey.' },
-  { id: 'arquitecto', name: 'Arquitecto', style: 'positional', styleLabel: 'Posicional', hue: 160, glyph: 'grid', tolMul: 1.0, tempMul: 0.9,
-    blurb: 'Maniobra con piezas menores y torres; evita sacar la dama pronto.' },
-  { id: 'notario', name: 'Notario', style: 'simplifier', styleLabel: 'Simplificador', hue: 45, glyph: 'scale', tolMul: 0.9, tempMul: 0.9,
-    blurb: 'Cambia piezas siempre que puede y te lleva a finales.' },
-  { id: 'gladiador', name: 'Gladiador', style: 'fighter', styleLabel: 'Combativo', hue: 340, glyph: 'blade', tolMul: 1.15, tempMul: 1.1,
-    blurb: 'Evita los cambios y mantiene la tensión para jugar a ganar.' },
-  { id: 'comodin', name: 'Comodín', style: 'wild', styleLabel: 'Impredecible', hue: 275, glyph: 'dice', tolMul: 1.5, tempMul: 1.7,
-    blurb: 'Elige entre más alternativas razonables. La partida cambia mucho de una vez a otra.' },
-  { id: 'maquina', name: 'Máquina', style: 'precise', styleLabel: 'Preciso', hue: 225, glyph: 'gear', tolMul: 0.4, tempMul: 0.4,
-    blurb: 'Casi siempre juega la mejor jugada del motor. El más exigente.' },
+  { id: 'trayner', name: 'Trayner', style: 'human', styleLabel: tl('Humano'), hue: 40, glyph: 'pawn', tolMul: 1.3, tempMul: 1.4, human: true,
+    blurb: tl('Juega como una persona del nivel elegido: jugadas naturales, errores humanos y más o menos tiempo según la posición. Aprende de partidas reales (Maia-3).') },
+  { id: 'muralla', name: 'Muralla', style: 'solid', styleLabel: tl('Sólido'), hue: 205, glyph: 'tower', tolMul: 0.8, tempMul: 0.8,
+    blurb: tl('Prioriza la seguridad del rey y las estructuras sanas. Rara vez se desordena.') },
+  { id: 'tormenta', name: 'Tormenta', style: 'aggressive', styleLabel: tl('Agresivo'), hue: 12, glyph: 'bolt', tolMul: 1.1, tempMul: 1.1,
+    blurb: tl('Busca jaques, capturas y avances de peones contra tu rey.') },
+  { id: 'arquitecto', name: 'Arquitecto', style: 'positional', styleLabel: tl('Posicional'), hue: 160, glyph: 'grid', tolMul: 1.0, tempMul: 0.9,
+    blurb: tl('Maniobra con piezas menores y torres; evita sacar la dama pronto.') },
+  { id: 'notario', name: 'Notario', style: 'simplifier', styleLabel: tl('Simplificador'), hue: 45, glyph: 'scale', tolMul: 0.9, tempMul: 0.9,
+    blurb: tl('Cambia piezas siempre que puede y te lleva a finales.') },
+  { id: 'gladiador', name: 'Gladiador', style: 'fighter', styleLabel: tl('Combativo'), hue: 340, glyph: 'blade', tolMul: 1.15, tempMul: 1.1,
+    blurb: tl('Evita los cambios y mantiene la tensión para jugar a ganar.') },
+  { id: 'comodin', name: 'Comodín', style: 'wild', styleLabel: tl('Impredecible'), hue: 275, glyph: 'dice', tolMul: 1.5, tempMul: 1.7,
+    blurb: tl('Elige entre más alternativas razonables. La partida cambia mucho de una vez a otra.') },
+  { id: 'maquina', name: 'Máquina', style: 'precise', styleLabel: tl('Preciso'), hue: 225, glyph: 'gear', tolMul: 0.4, tempMul: 0.4,
+    blurb: tl('Casi siempre juega la mejor jugada del motor. El más exigente.') },
 ];
 
 export const botById = (id: string) => BOTS.find((b) => b.id === id) ?? BOTS[0];

@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { Bot } from '../lib/bots';
+import { tr } from '../lib/i18n';
 
 export type IconName = 'train' | 'book' | 'bot' | 'archive' | 'sliders' | 'upload' | 'drive' | 'download' | 'copy' | 'trash' | 'next' | 'flag' | 'skip' | 'eye' | 'check' | 'x' | 'refresh' | 'chevron' | 'edit' | 'medal' | 'login' | 'logout' | 'external' | 'library' | 'clock' | 'play' | 'lock' | 'back' | 'search' | 'plus' | 'netero' | 'pause' | 'people' | 'flame';
 
@@ -83,7 +84,7 @@ const GLYPHS: Record<Bot['glyph'], ComponentChildren> = {
 export function BotAvatar({ bot, size = 40, hidden = false }: { bot?: Bot; size?: number; hidden?: boolean }) {
   if (!bot || hidden) {
     return (
-      <svg class="avatar" width={size} height={size} viewBox="0 0 28 28" aria-label="Rival oculto">
+      <svg class="avatar" width={size} height={size} viewBox="0 0 28 28" aria-label={tr('Rival oculto')}>
         <rect width="28" height="28" rx="8" fill="var(--avatar-hidden-bg)" />
         <text x="14" y="19" text-anchor="middle" font-size="14" font-weight="700" fill="var(--fg-mute)" font-family="var(--font-display)">?</text>
       </svg>
@@ -118,7 +119,7 @@ export function Segmented<T extends string>({ id, value, options, onChange }: { 
 }
 
 export function PieceDot({ color }: { color: 'w' | 'b' }) {
-  return <span class={`piece-dot ${color === 'w' ? 'white' : 'black'}`} aria-label={color === 'w' ? 'Blancas' : 'Negras'} />;
+  return <span class={`piece-dot ${color === 'w' ? 'white' : 'black'}`} aria-label={color === 'w' ? tr('Blancas') : tr('Negras')} />;
 }
 
 /** Tri-state checkbox: a chapter or a set can be partly in training. */

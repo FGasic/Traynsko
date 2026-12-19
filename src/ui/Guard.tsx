@@ -3,6 +3,7 @@
  * instead of the whole app going blank. The error goes to the console for whoever is looking into it.
  */
 import { Component, type ComponentChildren } from 'preact';
+import { tr } from '../lib/i18n';
 
 interface Props { name: string; children: ComponentChildren }
 interface State { error: Error | null }
@@ -23,12 +24,12 @@ export class Guard extends Component<Props, State> {
     if (!error) return this.props.children;
     return (
       <section class="panel guard" role="alert">
-        <span class="eyebrow">Algo falló</span>
-        <h2>No se pudo mostrar {this.props.name}</h2>
-        <p class="help">Reintentar suele bastar. Si vuelve a pasar, recarga la app; tus repertorios y tu progreso están en tu cuenta.</p>
+        <span class="eyebrow">{tr('Algo falló')}</span>
+        <h2>{tr('No se pudo mostrar {0}', this.props.name)}</h2>
+        <p class="help">{tr('Reintentar suele bastar. Si vuelve a pasar, recarga la app; tus repertorios y tu progreso están en tu cuenta.')}</p>
         <div class="row-actions">
-          <button type="button" class="btn primary" onClick={() => this.setState({ error: null })}>Reintentar</button>
-          <button type="button" class="btn ghost" onClick={() => location.reload()}>Recargar la app</button>
+          <button type="button" class="btn primary" onClick={() => this.setState({ error: null })}>{tr('Reintentar')}</button>
+          <button type="button" class="btn ghost" onClick={() => location.reload()}>{tr('Recargar la app')}</button>
         </div>
       </section>
     );

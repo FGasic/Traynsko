@@ -235,6 +235,16 @@ node --env-file=.env.local scripts/backup.mjs dump                 # todas las c
 node --env-file=.env.local scripts/backup.mjs restore archivo.json --yes
 ```
 
+## Idiomas
+
+La interfaz está en español, inglés, catalán, francés, alemán, italiano y rumano (la Sala del maestro, el PGN exportado y los mensajes del servidor con datos variables siguen en español). La primera vez se usa el idioma del navegador y luego el que se elija en Ajustes, que se guarda en el dispositivo.
+
+- El texto en español es la clave: `tr('Ajustes')` devuelve el texto tal cual en español y la traducción en otro idioma. Los huecos son posicionales (`tr('Hay {0} líneas', n)`); `tx` admite elementos como argumentos y `plural(n, 'línea', 'líneas')` pone el número y el sustantivo.
+- Las traducciones están en `src/lib/lang/{en,ca,fr,de,it,ro}.ts` (clave → texto). Si falta una clave, se ve el español. En rumano, `{0|variante}` pone «de» entre el número y el sustantivo desde 20.
+- Un texto fuera de una función (una tabla, una constante) se marca con `tl('…')` y se traduce al usarlo con `tr(x)`.
+- `npm run i18n:check` (también dentro de `npm test`) comprueba que todos los textos del código estén en los seis diccionarios, que no sobren y que los huecos coincidan.
+- Los nombres propios (Traynsko, Netero, Trayner, Lichess, Atlas, Stockfish, los bots) no se traducen.
+
 ## Estructura
 
 | Carpeta | Contenido |
@@ -244,7 +254,7 @@ node --env-file=.env.local scripts/backup.mjs restore archivo.json --yes
 | `shared/` | Tipos comunes |
 | `dev/` | Servidor local con datos en memoria |
 | `tests/` | Pruebas (`npm test`, también revisadas por `tsc`) y comprobaciones en el navegador (`qa_*.py`) |
-| `scripts/` | Herramientas: copia de seguridad (`backup.mjs`), rivales, red de Maia, piezas centradas y sonidos |
+| `scripts/` | Herramientas: comprobación de traducciones (`i18n_keys.mjs`), copia de seguridad (`backup.mjs`), rivales, red de Maia, piezas centradas y sonidos |
 | `.github/workflows/` | CI: `tsc`, compilación y pruebas en cada PR y en `main` |
 
 ## Licencias

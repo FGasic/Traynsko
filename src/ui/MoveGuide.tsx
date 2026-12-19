@@ -11,6 +11,7 @@ import { Engine } from '../lib/engine';
 import { evalMoves, explore, fmtEval, guideMoves, nameOf, openingNames, type ExplorerAnswer, type GuideMove } from '../lib/explorer';
 import { posKey } from '../../shared/repertoire';
 import { Chess } from 'chess.js';
+import { tr, tx, getLang } from '../lib/i18n';
 
 /** The device's Lichess link: its token (no permissions) and how to get one. Provided by the app. */
 export interface LichessLink { token: string | null; signingIn: boolean; connect(): void; drop(): void }
@@ -69,7 +70,7 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
   const ready = ans?.fen === fen;
   const { moves, source, gap } = useMemo(
     () => (names && ready ? guideMoves(fen, ans!.data, names, [...covered.keys()]) : { moves: [] as GuideMove[], source: null, gap: () => false }),
-    [names, ready, ans, fen, covered],
+    [names, ready, ans, fen, covered, getLang()],
   );
 
   // Stockfish's eval of those moves (or its own best moves when nobody plays this position)
@@ -91,43 +92,43 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
       const after = new Chess(fen); after.move(m.san);
       return [{ uci: u, san: m.san, label: `${c.moveNumber()}${c.turn() === 'w' ? '.' : '...'}${m.san}`, name: nameOf(names[posKey(after)]), share: null, games: 0, results: null }];
     });
-  }, [moves, ev, names, fen]);
+  }, [moves, ev, names, fen, getLang()]);
 
   const coveredShare = !mine && source ? rows.filter((m) => covered.has(m.uci)).reduce((s, m) => s + (m.share ?? 0), 0) : null;
-  const here = useMemo(() => { const c = new Chess(fen); return nameOf(names?.[posKey(c)]); }, [fen, names]);
+  const here = useMemo(() => { const c = new Chess(fen); return nameOf(names?.[posKey(c)]); }, [fen, names, getLang()]);
 
   return (
-    <section class="guide" aria-label="Jugadas que se juegan aquí">
+    <section class="guide" aria-label={tr('Jugadas que se juegan aquí')}>
       <div class="guide-head">
-        <span class="field-label">{mine ? 'Tu jugada' : 'Respuestas del rival'}{after && <> tras <span class="gh-move">{after}</span></>}</span>
+        <span class="field-label">{mine ? tr('Tu jugada') : tr('Respuestas del rival')}{after && <> {tx('tras {0}', <span class="gh-move">{after}</span>)}</>}</span>
         {here && <span class="guide-opening" title={here}>{here}</span>}
       </div>
       <div class="guide-table" role="table">
         <div class="guide-row guide-cols" role="row">
-          <span role="columnheader">Jugada</span>
-          <span role="columnheader" title={source === 'lichess' ? 'Partidas de Lichess (1800+, blitz, rápidas y clásicas)' : source ? 'Partidas de maestros' : 'Sin datos de partidas'}>
-            <span class="long">{source === 'lichess' ? 'Lichess' : source ? 'Maestros' : 'Partidas'}</span><span class="short">%</span>
+          <span role="columnheader">{tr('Jugada')}</span>
+          <span role="columnheader" title={source === 'lichess' ? tr('Partidas de Lichess (1800+, blitz, rápidas y clásicas)') : source ? tr('Partidas de maestros') : tr('Sin datos de partidas')}>
+            <span class="long">{source === 'lichess' ? tr('Lichess') : source ? tr('Maestros') : tr('Partidas')}</span><span class="short">%</span>
           </span>
-          <span role="columnheader" title="Evaluación de Stockfish, desde las blancas">Eval</span>
-          <span role="columnheader" title="Resultados: blancas ganan · tablas · negras ganan"><span class="long">Resultados</span><span class="short">Res.</span></span>
+          <span role="columnheader" title={tr('Evaluación de Stockfish, desde las blancas')}>{tr('Eval')}</span>
+          <span role="columnheader" title={tr('Resultados: blancas ganan · tablas · negras ganan')}><span class="long">{tr('Resultados')}</span><span class="short">{tr('Res.')}</span></span>
         </div>
         {!names || (!ready && link.token) ? (
-          <div class="guide-wait"><div class="spinner" />Consultando qué se juega…</div>
+          <div class="guide-wait"><div class="spinner" />{tr('Consultando qué se juega…')}</div>
         ) : rows.length === 0 ? (
-          <div class="guide-wait">{ev || !engine ? 'Nadie ha jugado esta posición.' : <><div class="spinner" />Analizando…</>}</div>
+          <div class="guide-wait">{ev || !engine ? tr('Nadie ha jugado esta posición.') : <><div class="spinner" />{tr('Analizando…')}</>}</div>
         ) : rows.map((m) => {
           const inRep = covered.has(m.uci);
           const open = !mine && !inRep && gap(m);
           return (
             <button type="button" role="row" class={`guide-row guide-move ${inRep ? 'in-rep' : ''} ${open ? 'gap' : ''}`} onClick={() => onPlay(m.uci)}
-              title={inRep ? (mine ? 'Tu repertorio juega esta jugada' : 'Ya cubierta en tu repertorio') : m.name ?? m.label}>
+              title={inRep ? (mine ? tr('Tu repertorio juega esta jugada') : tr('Ya cubierta en tu repertorio')) : m.name ?? m.label}>
               <span class="gm-move">
-                <b>{m.label}{open && <em class="gm-gap">sin cubrir</em>}</b>
+                <b>{m.label}{open && <em class="gm-gap">{tr('sin cubrir')}</em>}</b>
                 {m.name && <small>{m.name}</small>}
               </span>
-              <span class="gm-share">{pct(m.share)}{inRep && <i class="gm-mark" aria-label={mine ? 'En tu repertorio' : 'Cubierta'}>✓</i>}</span>
+              <span class="gm-share">{pct(m.share)}{inRep && <i class="gm-mark" aria-label={mine ? tr('En tu repertorio') : tr('Cubierta')}>✓</i>}</span>
               <span class="gm-eval">{ev ? fmtEval(ev.get(m.uci)) || '·' : '…'}</span>
-              <span class="gm-results" title={m.results ? `Blancas ${pct(m.results.w)} · tablas ${pct(m.results.d)} · negras ${pct(m.results.b)} (${m.results.games} partidas)` : ''}>
+              <span class="gm-results" title={m.results ? tr('Blancas {0} · tablas {1} · negras {2} ({3} partidas)', pct(m.results.w), pct(m.results.d), pct(m.results.b), m.results.games) : ''}>
                 {m.results && (
                   <span class="res-bar"><i class="rw" style={{ width: `${m.results.w * 100}%` }} /><i class="rd" style={{ width: `${m.results.d * 100}%` }} /><i class="rb" style={{ width: `${m.results.b * 100}%` }} /></span>
                 )}
@@ -137,12 +138,12 @@ export function MoveGuide({ fen, after, color, covered, onPlay }: {
         })}
       </div>
       {coveredShare !== null && rows.length > 0 && (
-        <p class="guide-foot">{coveredShare < 0.005 ? 'Aún no cubres ninguna de estas respuestas.' : `Cubres ${pct(coveredShare)} de las partidas que llegan aquí${rows.some((m) => !covered.has(m.uci) && gap(m)) ? ': las marcadas «sin cubrir» aún no las tienes' : ''}.`}</p>
+        <p class="guide-foot">{coveredShare < 0.005 ? tr('Aún no cubres ninguna de estas respuestas.') : (rows.some((m) => !covered.has(m.uci) && gap(m)) ? tr('Cubres {0} de las partidas que llegan aquí: las marcadas «sin cubrir» aún no las tienes.', pct(coveredShare)) : tr('Cubres {0} de las partidas que llegan aquí.', pct(coveredShare)))}</p>
       )}
       {ans?.err && <p class="guide-foot bad-text">{ans.err}</p>}
       {!link.token && (
         <p class="guide-foot">
-          <button type="button" class="link" disabled={link.signingIn} onClick={link.connect}>Conectar con Lichess</button> para ver qué juegan maestros y jugadores. No da acceso a nada privado.
+          <button type="button" class="link" disabled={link.signingIn} onClick={link.connect}>{tr('Conectar con Lichess')}</button> {tr('para ver qué juegan maestros y jugadores. No da acceso a nada privado.')}
         </p>
       )}
     </section>

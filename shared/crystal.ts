@@ -9,6 +9,7 @@
  *
  * Everything here is pure. The decisions (`Decisions`) are plain data, kept on the device while the player works.
  */
+import { tl, tr } from './tr';
 import { COVERAGE, dbGames, moveRecord, moveRecords, refOf, replyCounts, type CovAnswer, type CovDb, type MoveRecord } from './coverage';
 import type { Line } from './types';
 import { START_FEN } from './repertoire';
@@ -394,14 +395,14 @@ export interface Reason { kind: ReasonKind; text: string; score: number; at: num
 
 /** The groups the proposal shows, in order (the trunk first). */
 export const KINDS: { id: 'trunk' | ReasonKind | 'other'; label: string }[] = [
-  { id: 'trunk', label: 'Tronco: las respuestas que cuentan' },
-  { id: 'promised', label: 'Tierras Prometidas' },
-  { id: 'error', label: 'Errores del rival que se juegan' },
-  { id: 'fail', label: 'Donde tu bando suele fallar' },
-  { id: 'tactic', label: 'Tácticas' },
-  { id: 'human', label: 'Planes humanos del rival' },
-  { id: 'theory', label: 'Muy teóricas' },
-  { id: 'other', label: 'Otras' },
+  { id: 'trunk', label: tl('Tronco: las respuestas que cuentan') },
+  { id: 'promised', label: tl('Tierras Prometidas') },
+  { id: 'error', label: tl('Errores del rival que se juegan') },
+  { id: 'fail', label: tl('Donde tu bando suele fallar') },
+  { id: 'tactic', label: tl('Tácticas') },
+  { id: 'human', label: tl('Planes humanos del rival') },
+  { id: 'theory', label: tl('Muy teóricas') },
+  { id: 'other', label: tl('Otras') },
 ];
 const RANK: Record<ReasonKind, number> = { promised: 0, error: 1, fail: 2, tactic: 3, human: 4, theory: 5 };
 
@@ -465,7 +466,7 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
       // masters still know it, this deep
       if (a && dbGames(a.masters) >= COVERAGE.refNode && i >= CRYSTAL.theoryPly) deepTheory = m.no;
       if (m.side === color) {
-        if (praised(m.nags)) reasons.push({ kind: 'tactic', text: `Táctica: ${nodeLabel(m)}${m.nags.includes(3) ? '!!' : '!'}`, score: m.nags.includes(3) ? 2 : 1, at: i });
+        if (praised(m.nags)) reasons.push({ kind: 'tactic', text: tr('Táctica: {0}', `${nodeLabel(m)}${m.nags.includes(3) ? '!!' : '!'}`), score: m.nags.includes(3) ? 2 : 1, at: i });
         // the player's side's typical mistake here: a popular move that scores less than the file's
         const recs = moveRecords(m.fromFen, a?.lichess);
         const tot = dbGames(a?.lichess);
@@ -474,7 +475,7 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
         for (const e of recs) if (!top || e[1].games > top[1].games) top = e;
         if (top && mine && top[0] !== m.uci && tot && top[1].games >= CRYSTAL.failGames && top[1].games / tot >= CRYSTAL.failShare) {
           const gap = scoreOf(mine, color) - scoreOf(top[1], color);
-          if (gap >= CRYSTAL.failGap) reasons.push({ kind: 'fail', text: `Aquí el ${pctText(top[1].games / tot)} juega ${top[1].san} y puntúa ${Math.round(gap * 100)} puntos menos que ${nodeLabel(m)}`, score: gap * (top[1].games / tot) * 10, at: i });
+          if (gap >= CRYSTAL.failGap) reasons.push({ kind: 'fail', text: tr('Aquí el {0} juega {1} y puntúa {2} puntos menos que {3}', pctText(top[1].games / tot), top[1].san, Math.round(gap * 100), nodeLabel(m)), score: gap * (top[1].games / tot) * 10, at: i });
         }
         return;
       }
@@ -488,29 +489,29 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
       if (rec) {
         const sc = scoreOf(rec, color), base = a?.lichess ? scoreOf(a.lichess, color) : 0.5;
         if ((faulted(m.nags) && rec.games >= 10) || (rec.games >= CRYSTAL.errorGames && sc >= CRYSTAL.errorScore && sc - base >= CRYSTAL.errorGap)) {
-          reasons.push({ kind: 'error', text: `${nodeLabel(m)}${faulted(m.nags) ? '?' : ''} se juega: ${rec.games} partidas en Lichess y puntúas ${pctText(sc)}`, score: Math.log10(rec.games) * (sc - base + 0.5), at: i });
+          reasons.push({ kind: 'error', text: tr('{0} se juega: {1} partidas en Lichess y puntúas {2}', `${nodeLabel(m)}${faulted(m.nags) ? '?' : ''}`, rec.games, pctText(sc)), score: Math.log10(rec.games) * (sc - base + 0.5), at: i });
         }
         const lt = dbGames(a?.lichess);
         if (c && !c.counts && c.db === 'masters' && lt && rec.games >= CRYSTAL.humanGames && rec.games / lt >= CRYSTAL.humanShare) {
-          reasons.push({ kind: 'human', text: `Plan humano: ${nodeLabel(m)} (${pctText(rec.games / lt)} en Lichess, ${pctText(c.share)} en Maestros)`, score: rec.games / lt, at: i });
+          reasons.push({ kind: 'human', text: tr('Plan humano: {0} ({1} en Lichess, {2} en Maestros)', nodeLabel(m), pctText(rec.games / lt), pctText(c.share)), score: rec.games / lt, at: i });
         }
       } else if (faulted(m.nags)) {
-        reasons.push({ kind: 'error', text: `${nodeLabel(m)}? (error según el archivo)`, score: 0.5, at: i });
+        reasons.push({ kind: 'error', text: tr('{0}? (error según el archivo)', nodeLabel(m)), score: 0.5, at: i });
       }
     });
     // where it ends: a model game, the file's verdict, how it goes in practice, a comment
     const last = moves[moves.length - 1], end = moves.length - 1;
     const model = study.games.find((x) => last.games.includes(x.index) && x.model);
-    if (model && modelOnly(last)) reasons.push({ kind: 'promised', text: `Partida modelo: ${model.name}${model.sub ? ` – ${model.sub}` : ''}`, score: 3 , at: end });
+    if (model && modelOnly(last)) reasons.push({ kind: 'promised', text: tr('Partida modelo: {0}', `${model.name}${model.sub ? ` – ${model.sub}` : ''}`), score: 3, at: end });
     const verdict = moves.slice(-3).flatMap((m) => m.nags).find((n) => OUR_EVAL[color].includes(n));
-    if (verdict) reasons.push({ kind: 'promised', text: `El archivo la valora ${EVAL_TEXT[verdict]}`, score: 2 + (verdict >= 18 ? 0.5 : 0) , at: end });
+    if (verdict) reasons.push({ kind: 'promised', text: tr('El archivo la valora {0}', EVAL_TEXT[verdict]), score: 2 + (verdict >= 18 ? 0.5 : 0), at: end });
     const endA = answers.get(last.to);
     if (endA?.lichess && dbGames(endA.lichess) >= CRYSTAL.practiceGames) {
       const sc = scoreOf(endA.lichess, color);
-      if (sc >= CRYSTAL.practiceScore) reasons.push({ kind: 'promised', text: `En la práctica puntúas ${pctText(sc)} (${dbGames(endA.lichess)} partidas en Lichess)`, score: 1 + sc , at: end });
+      if (sc >= CRYSTAL.practiceScore) reasons.push({ kind: 'promised', text: tr('En la práctica puntúas {0} ({1} partidas en Lichess)', pctText(sc), dbGames(endA.lichess)), score: 1 + sc, at: end });
     }
-    if (last.note) reasons.push({ kind: 'promised', text: `Comentada en el archivo: «${last.note.length > 80 ? last.note.slice(0, 79) + '…' : last.note}»`, score: 1 , at: end });
-    if (deepTheory) reasons.push({ kind: 'theory', text: `Muy teórica: los maestros la juegan hasta la jugada ${deepTheory}`, score: deepTheory / 10 , at: end });
+    if (last.note) reasons.push({ kind: 'promised', text: tr('Comentada en el archivo: «{0}»', last.note.length > 80 ? last.note.slice(0, 79) + '…' : last.note), score: 1, at: end });
+    if (deepTheory) reasons.push({ kind: 'theory', text: tr('Muy teórica: los maestros la juegan hasta la jugada {0}', deepTheory), score: deepTheory / 10, at: end });
     reasons.sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.score - a.score);
     out.push({ line, key, chance, main, split, shares, reasons });
   }

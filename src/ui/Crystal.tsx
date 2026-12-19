@@ -21,12 +21,13 @@ import type { OwnEdit, Repertoire } from '../../shared/types';
 import type { CovAnswer } from '../../shared/coverage';
 import { fetchPositions, pathText } from '../lib/coverage';
 import { prefs } from '../lib/prefs';
+import { tr, tx, tl, fixed, getLang } from '../lib/i18n';
 
 type Step = 'material' | 'own' | 'select';
 const STEPS: { id: Step; label: string }[] = [
-  { id: 'material', label: 'Material' },
-  { id: 'own', label: 'Tus jugadas' },
-  { id: 'select', label: 'Selección' },
+  { id: 'material', label: tl('Material') },
+  { id: 'own', label: tl('Tus jugadas') },
+  { id: 'select', label: tl('Selección') },
 ];
 const PAGE = 40;
 
@@ -39,7 +40,7 @@ function textHash(s: string): string {
 
 const labels = (path: Move[]) => path.map(nodeLabel);
 /** a share of the games: «6%», «0,4%», «<0,1%» */
-const share = (x: number) => (x >= 0.095 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${(x * 100).toFixed(1).replace('.', ',')}%` : '<0,1%');
+const share = (x: number) => (x >= 0.095 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${fixed(x * 100, 1)}%` : `<${fixed(0.1, 1)}%`);
 const lineId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
 
 export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onSaveAll, toast }: {
@@ -66,19 +67,19 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
     const ctl = new AbortController();
     readStudyAsync(text, setReading, ctl.signal).then((s) => {
       setReading(null);
-      if (!studyLines(s)) { setReadErr(s.errors[0] ? `No se encontró ninguna línea válida. ${s.errors[0].reason}.` : 'El texto no contiene partidas PGN.'); return; }
+      if (!studyLines(s)) { setReadErr(s.errors[0] ? tr('No se encontró ninguna línea válida. {0}.', s.errors[0].reason) : tr('El texto no contiene partidas PGN.')); return; }
       setStudy(s);
       const saved = prefs.crystal();
       const back = saved && saved.hash === hash ? cleanDecisions(saved.dec) : null;
       if (back) { decRef.current = back; setDecState(back); setResumed(true); }
       else setDec(initDecisions(s));
-    }).catch((e) => { if (e?.name !== 'AbortError') { setReading(null); setReadErr('No se pudo leer el archivo.'); } });
+    }).catch((e) => { if (e?.name !== 'AbortError') { setReading(null); setReadErr(tr('No se pudo leer el archivo.')); } });
     return () => ctl.abort();
   }, [text]);
 
-  const choices = useMemo(() => (study && dec ? ownChoices(study, dec) : []), [study, dec?.color, dec?.skip.join()]);
+  const choices = useMemo(() => (study && dec ? ownChoices(study, dec) : []), [study, dec?.color, dec?.skip.join(), getLang()]);
   // every line as decided, with its reasons; the proposal for the target; what the player changed in it
-  const infos = useMemo(() => (study && dec ? analyseLines(study, dec, answers.current) : []), [study, dec?.color, dec?.skip.join(), dec?.own, dec?.drop, answersVer]);
+  const infos = useMemo(() => (study && dec ? analyseLines(study, dec, answers.current) : []), [study, dec?.color, dec?.skip.join(), dec?.own, dec?.drop, answersVer, getLang()]);
   const proposed = useMemo(() => propose(infos, dec?.target ?? CRYSTAL.target), [infos, dec?.target]);
   const chosen = useMemo(() => chosenOf(infos, proposed, dec?.pick ?? {}), [infos, proposed, dec?.pick]);
 
@@ -106,7 +107,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
         setAnswersVer((v) => v + 1);
       }
     } catch (e: any) {
-      if (e?.name !== 'AbortError') setAskErr(e?.message || 'No se pudo consultar Lichess.');
+      if (e?.name !== 'AbortError') setAskErr(e?.message || tr('No se pudo consultar Lichess.'));
     } finally {
       if (ctlRef.current === ctl) ctlRef.current = null;
       setAsking(null);
@@ -147,7 +148,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
     setBusy(false);
     if (ok) {
       prefs.saveCrystal(null);
-      toast(`${plural(n, 'línea guardada', 'líneas guardadas')} en ${plural(made.length, 'capítulo', 'capítulos')}.`, 'good');
+      toast(tr('{0} en {1}.', plural(n, 'línea guardada', 'líneas guardadas'), plural(made.length, 'capítulo', 'capítulos')), 'good');
       onClose();
     }
   }
@@ -159,19 +160,19 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
 
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="sheet gate xwide import-sheet crystal" role="dialog" aria-label="Cristalizar PGN">
+      <div class="sheet gate xwide import-sheet crystal" role="dialog" aria-label={tr('Cristalizar PGN')}>
         <div class="gate-head add-head">
           <Icon name="book" size={28} />
-          <div class="crystal-title"><span class="eyebrow">Cristalizar PGN</span><h2>{fileName || 'PGN de trabajo'}</h2></div>
-          <span class="crystal-count" title={step === 'select' ? 'Líneas elegidas' : 'Líneas del archivo con lo decidido'}>
-            <b>{step === 'select' ? chosen.length : infos.length}</b> {step === 'select' ? (chosen.length === 1 ? 'elegida' : 'elegidas') : (infos.length === 1 ? 'línea' : 'líneas')}
+          <div class="crystal-title"><span class="eyebrow">{tr('Cristalizar PGN')}</span><h2>{fileName || tr('PGN de trabajo')}</h2></div>
+          <span class="crystal-count" title={step === 'select' ? tr('Líneas elegidas') : tr('Líneas del archivo con lo decidido')}>
+            <b>{step === 'select' ? chosen.length : infos.length}</b> {step === 'select' ? (chosen.length === 1 ? tr('elegida') : tr('elegidas')) : (infos.length === 1 ? tr('línea') : tr('líneas'))}
           </span>
         </div>
         {study && dec && (
-          <nav class="crystal-steps" aria-label="Pasos">
+          <nav class="crystal-steps" aria-label={tr('Pasos')}>
             {STEPS.map((s, i) => (
               <button type="button" class={`crystal-step ${s.id === step ? 'on' : ''} ${i < stepIndex ? 'done' : ''}`} aria-current={s.id === step ? 'step' : undefined} onClick={() => setStep(s.id)}>
-                <span class="crystal-step-no">{i + 1}</span><span class="lbl-long">{s.label}</span>
+                <span class="crystal-step-no">{i + 1}</span><span class="lbl-long">{tr(s.label)}</span>
               </button>
             ))}
           </nav>
@@ -180,7 +181,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
           {reading && (
             <div class="gaps-progress" role="status">
               <div class="spinner" />
-              <span>Leyendo el PGN… {reading.total ? `${reading.done} de ${reading.total} partidas` : ''}</span>
+              <span>{tr('Leyendo el PGN…')} {reading.total ? tr('{0} de {1} partidas', reading.done, reading.total) : ''}</span>
               <span class="gaps-bar"><i style={{ width: `${reading.total ? (reading.done / reading.total) * 100 : 5}%` }} /></span>
             </div>
           )}
@@ -205,11 +206,11 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
           )}
         </div>
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={stepIndex > 0 ? () => setStep(STEPS[stepIndex - 1].id) : onClose}>{stepIndex > 0 ? 'Atrás' : 'Cancelar'}</button>
+          <button type="button" class="btn ghost" onClick={stepIndex > 0 ? () => setStep(STEPS[stepIndex - 1].id) : onClose}>{stepIndex > 0 ? tr('Atrás') : tr('Cancelar')}</button>
           {step !== 'select'
-            ? <button type="button" class="btn primary" disabled={!study || !dec} onClick={() => setStep(STEPS[stepIndex + 1].id)}>Siguiente: {STEPS[stepIndex + 1].label.toLowerCase()}</button>
+            ? <button type="button" class="btn primary" disabled={!study || !dec} onClick={() => setStep(STEPS[stepIndex + 1].id)}>{tr('Siguiente: {0}', tr(STEPS[stepIndex + 1].label).toLowerCase())}</button>
             : <button type="button" class="btn primary" disabled={busy || !keep.length || !chapterRoom || keep.length > room || !!asking} onClick={save}>
-              {busy ? 'Guardando…' : `Guardar ${plural(keep.length, 'línea', 'líneas')} en ${plural(chapters.length, 'capítulo', 'capítulos')}`}
+              {busy ? tr('Guardando…') : tr('Guardar {0} en {1}', plural(keep.length, 'línea', 'líneas'), plural(chapters.length, 'capítulo', 'capítulos'))}
             </button>}
         </div>
       </div>
@@ -233,15 +234,15 @@ function Material({ study, dec, rawLines, notes, lines, resumed, onColor, onSkip
   const skip = new Set(dec.skip);
   return (
     <>
-      {resumed && <p class="notice gold">Sigues donde lo dejaste con este archivo. <button type="button" class="btn ghost small" onClick={onRestart}>Empezar de cero</button></p>}
+      {resumed && <p class="notice gold">{tr('Sigues donde lo dejaste con este archivo.')} <button type="button" class="btn ghost small" onClick={onRestart}>{tr('Empezar de cero')}</button></p>}
       <p class="crystal-lede">
         <b>{plural(study.games.length, 'partida', 'partidas')}</b> · {plural(rawLines, 'línea en bruto', 'líneas en bruto')}{notes ? ` · ${plural(notes, 'comentario', 'comentarios')}` : ''}.
-        {' '}El archivo no se cambia: de todo lo que tiene se proponen unas pocas líneas representativas, y tú decides.
+        {' '}{tr('El archivo no se cambia: de todo lo que tiene se proponen unas pocas líneas representativas, y tú decides.')}
       </p>
-      {study.errors.length > 0 && <ul class="notes">{study.errors.slice(0, 3).map((e) => <li class="bad">«{e.name}»: {e.reason}. Se lee hasta ahí.</li>)}</ul>}
-      <span class="field-label">Juegas con</span>
-      <Segmented id="cry-color" value={dec.color} options={[{ value: 'w', label: 'Blancas' }, { value: 'b', label: 'Negras' }]} onChange={(v) => onColor(v as Decisions['color'])} />
-      <span class="field-label">Partidas del archivo <span class="hint-text">· {plural(study.games.length - skip.size, 'entra', 'entran')}</span></span>
+      {study.errors.length > 0 && <ul class="notes">{study.errors.slice(0, 3).map((e) => <li class="bad">{tr('«{0}»: {1}. Se lee hasta ahí.', e.name, e.reason)}</li>)}</ul>}
+      <span class="field-label">{tr('Juegas con')}</span>
+      <Segmented id="cry-color" value={dec.color} options={[{ value: 'w', label: tr('Blancas') }, { value: 'b', label: tr('Negras') }]} onChange={(v) => onColor(v as Decisions['color'])} />
+      <span class="field-label">{tx('Partidas del archivo {0}', <span class="hint-text">· {plural(study.games.length - skip.size, 'entra', 'entran')}</span>)}</span>
       <ul class="crystal-games">
         {study.games.map((g) => (
           <li>
@@ -252,13 +253,13 @@ function Material({ study, dec, rawLines, notes, lines, resumed, onColor, onSkip
                 onSkip([...next].sort((a, b) => a - b));
               }} />
               <span class="crystal-game-name"><b>{g.name}</b>{g.sub && <small>{g.sub}</small>}</span>
-              {g.model && <em class="tag">partida modelo</em>}
+              {g.model && <em class="tag">{tr('partida modelo')}</em>}
               <span class="hint-text">{plural(g.lines, 'línea', 'líneas')}</span>
             </label>
           </li>
         ))}
       </ul>
-      <p class="help">Con lo decidido el archivo da <b>{plural(lines, 'línea', 'líneas')}</b>: una jugada tuya por posición, cada línea hasta donde llega el análisis y terminada en tu jugada.</p>
+      <p class="help">{tx('Con lo decidido el archivo da {0}: una jugada tuya por posición, cada línea hasta donde llega el análisis y terminada en tu jugada.', <b>{plural(lines, 'línea', 'líneas')}</b>)}</p>
     </>
   );
 }
@@ -267,13 +268,13 @@ function Material({ study, dec, rawLines, notes, lines, resumed, onColor, onSkip
 
 function OwnStep({ choices, dec, onPick }: { choices: ReturnType<typeof ownChoices>; dec: Decisions; onPick(key: string, uci: string): void }) {
   const [shown, setShown] = useState(PAGE);
-  if (!choices.length) return <p class="crystal-lede">El archivo tiene una sola jugada tuya en cada posición: no hay nada que elegir.</p>;
+  if (!choices.length) return <p class="crystal-lede">{tr('El archivo tiene una sola jugada tuya en cada posición: no hay nada que elegir.')}</p>;
   const changed = choices.filter((c) => dec.own[c.key] && dec.own[c.key] !== c.pick).length;
   return (
     <>
       <p class="crystal-lede">
-        En <b>{plural(choices.length, 'posición', 'posiciones')}</b> el archivo tiene más de una jugada tuya. Queda la principal del archivo (nunca una que marque con ? o ?!); cambia la que quieras.
-        {changed > 0 && <> Cambiaste {changed}.</>}
+        {tx('En {0} el archivo tiene más de una jugada tuya. Queda la principal del archivo (nunca una que marque con ? o ?!); cambia la que quieras.', <b>{plural(choices.length, 'posición', 'posiciones')}</b>)}
+        {changed > 0 && <> {tr('Cambiaste {0}.', changed)}</>}
       </p>
       <ol class="crystal-list">
         {choices.slice(0, shown).map((c) => {
@@ -283,23 +284,23 @@ function OwnStep({ choices, dec, onPick }: { choices: ReturnType<typeof ownChoic
             <li class="crystal-choice">
               <MiniBoard fen={c.fen} color={dec.color} good={pick} />
               <div class="crystal-choice-main">
-                <span class="crystal-path">{c.path.length ? pathText(labels(c.path), 10) : 'Posición inicial'}</span>
-                <div class="crystal-options" role="radiogroup" aria-label={`Tu jugada tras ${c.path.length ? pathText(labels(c.path), 3) : 'el inicio'}`}>
+                <span class="crystal-path">{c.path.length ? pathText(labels(c.path), 10) : tr('Posición inicial')}</span>
+                <div class="crystal-options" role="radiogroup" aria-label={tr('Tu jugada tras {0}', c.path.length ? pathText(labels(c.path), 3) : tr('el inicio'))}>
                   {c.options.map((o) => (
                     <button type="button" role="radio" aria-checked={o.uci === pick} class={`chip ${o.uci === pick ? 'active' : ''}`} onClick={() => onPick(c.key, o.uci)}>
                       {o.label}{o.praised ? ' !' : ''}{o.faulted ? ' ?' : ''}
-                      {o.uci === c.pick && <small> · principal</small>}
-                      {o.note && <small> · comentada</small>}
+                      {o.uci === c.pick && <small> {tr('· principal')}</small>}
+                      {o.note && <small> {tr('· comentada')}</small>}
                     </button>
                   ))}
                 </div>
-                {move?.faulted && <span class="crystal-warn">El archivo la marca como dudosa.</span>}
+                {move?.faulted && <span class="crystal-warn">{tr('El archivo la marca como dudosa.')}</span>}
               </div>
             </li>
           );
         })}
       </ol>
-      {choices.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + PAGE)}>Mostrar {Math.min(PAGE, choices.length - shown)} más</button>}
+      {choices.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + PAGE)}>{tr('Mostrar {0} más', Math.min(PAGE, choices.length - shown))}</button>}
     </>
   );
 }
@@ -337,52 +338,52 @@ function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoo
   return (
     <>
       <p class="crystal-lede">
-        Se proponen <b>{plural(dec.target, 'línea', 'líneas')}</b> representativas. El <b>tronco</b> cubre las respuestas del rival que más se juegan (Maestros y Lichess); el resto son análisis del archivo con algo que vale la pena, cada uno con su motivo. Marca o desmarca: nada se guarda sin tu visto bueno.
+        {tx('Se proponen {0} representativas. El {1} cubre las respuestas del rival que más se juegan (Maestros y Lichess); el resto son análisis del archivo con algo que vale la pena, cada uno con su motivo. Marca o desmarca: nada se guarda sin tu visto bueno.', <b>{plural(dec.target, 'línea', 'líneas')}</b>, <b>{tr('tronco')}</b>)}
       </p>
-      {!hasToken && <p class="notice bad">Para consultar Maestros y Lichess hay que entrar con tu cuenta de Lichess. Sin consultar, la propuesta sigue solo las jugadas principales del archivo.</p>}
+      {!hasToken && <p class="notice bad">{tr('Para consultar Maestros y Lichess hay que entrar con tu cuenta de Lichess. Sin consultar, la propuesta sigue solo las jugadas principales del archivo.')}</p>}
       {asking ? (
         <div class="gaps-progress" role="status">
           <div class="spinner" />
-          <span>{asking.waiting ? 'Lichess pide esperar un momento; sigue en un minuto…' : asking.queued ? 'En cola: otra consulta está usando Lichess; sigue en unos segundos…' : `Consultando Maestros y Lichess… ${asking.asked} posiciones`}</span>
-          <button type="button" class="btn ghost small" onClick={onStop}>Detener</button>
+          <span>{asking.waiting ? tr('Lichess pide esperar un momento; sigue en un minuto…') : asking.queued ? tr('En cola: otra consulta está usando Lichess; sigue en unos segundos…') : tr('Consultando Maestros y Lichess… {0} posiciones', asking.asked)}</span>
+          <button type="button" class="btn ghost small" onClick={onStop}>{tr('Detener')}</button>
         </div>
       ) : (
         <div class="row-actions crystal-ask">
           <button type="button" class={`btn ${known ? 'ghost' : 'primary'} small`} disabled={!hasToken || (!pending && known > 0)} onClick={onAsk}>
-            <Icon name="search" size={16} />{known ? (pending ? 'Seguir consultando' : 'Consultado') : 'Consultar Maestros y Lichess'}
+            <Icon name="search" size={16} />{known ? (pending ? tr('Seguir consultando') : tr('Consultado')) : tr('Consultar Maestros y Lichess')}
           </button>
-          <span class="hint-text">{known ? `${plural(known, 'posición consultada', 'posiciones consultadas')}${pending ? ' · quedan por consultar' : ''}` : 'Sin consultar, la propuesta sigue las jugadas principales del archivo.'}</span>
+          <span class="hint-text">{known ? `${plural(known, 'posición consultada', 'posiciones consultadas')}${pending ? tr(' · quedan por consultar') : ''}` : tr('Sin consultar, la propuesta sigue las jugadas principales del archivo.')}</span>
         </div>
       )}
       {error && <p class="notice bad">{error}</p>}
       <div class="crystal-target">
-        <span class="field-label">Objetivo</span>
+        <span class="field-label">{tr('Objetivo')}</span>
         <div class="crystal-stepper">
-          <button type="button" class="btn ghost small" aria-label="Menos líneas" disabled={dec.target <= 5} onClick={() => onTarget(dec.target - 5)}>−</button>
+          <button type="button" class="btn ghost small" aria-label={tr('Menos líneas')} disabled={dec.target <= 5} onClick={() => onTarget(dec.target - 5)}>−</button>
           <b aria-live="polite">{dec.target}</b>
-          <button type="button" class="btn ghost small" aria-label="Más líneas" disabled={dec.target >= Math.min(limit, 60)} onClick={() => onTarget(dec.target + 5)}>+</button>
+          <button type="button" class="btn ghost small" aria-label={tr('Más líneas')} disabled={dec.target >= Math.min(limit, 60)} onClick={() => onTarget(dec.target + 5)}>+</button>
         </div>
-        <span class="hint-text">{plural(chosen.length, 'elegida', 'elegidas')}{skipped ? ` · se guardan ${saving}` : ''} · el repertorio tiene {existing} de {limit}{saving > room ? `; caben ${room}` : ''}</span>
+        <span class="hint-text">{plural(chosen.length, 'elegida', 'elegidas')}{skipped ? tr(' · se guardan {0}', saving) : ''}{tr(' · el repertorio tiene {0} de {1}', existing, limit)}{saving > room ? tr('; caben {0}', room) : ''}</span>
       </div>
-      {saving > room && <p class="notice bad">No caben: deja como mucho {room} (o borra líneas del repertorio).</p>}
-      {!chapterRoom && <p class="notice bad">El repertorio ya tiene {OWN.chapters} capítulos: borra o une alguno para guardar las líneas.</p>}
-      {skipped > 0 && <p class="notice gold">{skipped === 1 ? 'Una línea elegida ya está en el repertorio o lo contradice: no se guarda' : `${skipped} líneas elegidas ya están en el repertorio o lo contradicen: no se guardan`} (manda lo que ya tienes).</p>}
-      {dropped > 0 && <p class="help">{plural(dropped, 'variante descartada', 'variantes descartadas')}. <button type="button" class="btn ghost small" onClick={onRestore}>Recuperarlas</button></p>}
+      {saving > room && <p class="notice bad">{tr('No caben: deja como mucho {0} (o borra líneas del repertorio).', room)}</p>}
+      {!chapterRoom && <p class="notice bad">{tr('El repertorio ya tiene {0} capítulos: borra o une alguno para guardar las líneas.', OWN.chapters)}</p>}
+      {skipped > 0 && <p class="notice gold">{skipped === 1 ? tr('Una línea elegida ya está en el repertorio o lo contradice: no se guarda (manda lo que ya tienes).') : tr('{0} líneas elegidas ya están en el repertorio o lo contradicen: no se guardan (manda lo que ya tienes).', skipped)}</p>}
+      {dropped > 0 && <p class="help">{plural(dropped, 'variante descartada', 'variantes descartadas')}. <button type="button" class="btn ghost small" onClick={onRestore}>{tr('Recuperarlas')}</button></p>}
       {chapters.length > 0 && (
         <div class="crystal-chapters">
-          <span class="field-label">Capítulos</span>
+          <span class="field-label">{tr('Capítulos')}</span>
           <ul>{chapters.map((c) => <li><b>{c.name}</b> <span class="hint-text">{plural(c.lines.length, 'línea', 'líneas')}</span></li>)}</ul>
         </div>
       )}
       {groups.map((g) => (
         <section class="crystal-section" data-kind={g.id}>
-          <h3 class="section-title">{g.label} <span class="hint-text">{g.lines.length}</span></h3>
+          <h3 class="section-title">{tr(g.label)} <span class="hint-text">{g.lines.length}</span></h3>
           <ol class="crystal-list">{g.lines.map((x) => <LineRow x={x} on trunk={trunk.has(x.key)} inTrunk={inTrunk} known={known > 0} {...h} />)}</ol>
         </section>
       ))}
       {more.length > 0 && (
         <details class="crystal-more">
-          <summary>Más candidatas <span class="hint-text">{more.reduce((a, g) => a + g.lines.length, 0)}</span></summary>
+          <summary>{tr('Más candidatas')} <span class="hint-text">{more.reduce((a, g) => a + g.lines.length, 0)}</span></summary>
           {more.map((g) => <MoreGroup g={g} trunk={trunk} inTrunk={inTrunk} known={known > 0} {...h} />)}
         </details>
       )}
@@ -397,9 +398,9 @@ function MoreGroup({ g, trunk, inTrunk, known, ...h }: {
   const sorted = [...g.lines].sort((a, b) => (ownReasons(b, inTrunk)[0]?.score ?? 0) - (ownReasons(a, inTrunk)[0]?.score ?? 0) || b.chance - a.chance);
   return (
     <section class="crystal-section" data-kind={g.id}>
-      <h3 class="section-title">{g.id === 'trunk' ? 'Más del tronco' : g.label} <span class="hint-text">{g.lines.length}</span></h3>
+      <h3 class="section-title">{g.id === 'trunk' ? tr('Más del tronco') : tr(g.label)} <span class="hint-text">{g.lines.length}</span></h3>
       <ol class="crystal-list">{sorted.slice(0, shown).map((x) => <LineRow x={x} on={false} trunk={trunk.has(x.key)} inTrunk={inTrunk} known={known} {...h} />)}</ol>
-      {sorted.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>Mostrar {Math.min(20, sorted.length - shown)} más</button>}
+      {sorted.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>{tr('Mostrar {0} más', Math.min(20, sorted.length - shown))}</button>}
     </section>
   );
 }
@@ -414,13 +415,13 @@ function LineRow({ x, on, trunk, inTrunk, known, onPick, onDiscard, forks }: {
   for (let i = moves.length - 1; i >= 0; i--) if ((forks.get(moves[i].from) ?? 0) > 1) { cut = moves[i]; break; }
   return (
     <li class={`crystal-line ${on ? 'on' : ''}`}>
-      <input type="checkbox" checked={on} aria-label={`${on ? 'Quitar' : 'Elegir'} ${pathText(labels(moves), 4)}`} onChange={() => onPick(x.key, !on)} />
+      <input type="checkbox" checked={on} aria-label={on ? tr('Quitar {0}', pathText(labels(moves), 4)) : tr('Elegir {0}', pathText(labels(moves), 4))} onChange={() => onPick(x.key, !on)} />
       <span class="crystal-line-main">
         <span class="crystal-path">{pathText(labels(moves), 9)}</span>
-        <span class="hint-text">{plural(Math.ceil(moves.length / 2), 'jugada', 'jugadas')}{known ? ` · ${share(x.chance)} de las partidas` : ''}</span>
+        <span class="hint-text">{plural(Math.ceil(moves.length / 2), 'jugada', 'jugadas')}{known ? tr(' · {0} de las partidas', share(x.chance)) : ''}</span>
         {reasons.length > 0 && <span class="crystal-reasons">{reasons.map((r) => <em class={`crystal-reason r-${r.kind}`}>{r.text}</em>)}</span>}
       </span>
-      <button type="button" class="btn ghost small" title="Quitar esta variante del árbol, desde donde se separa de las demás" onClick={() => onDiscard(cut.mid)}><Icon name="trash" size={15} /><span class="lbl-long">Descartar</span></button>
+      <button type="button" class="btn ghost small" title={tr('Quitar esta variante del árbol, desde donde se separa de las demás')} onClick={() => onDiscard(cut.mid)}><Icon name="trash" size={15} /><span class="lbl-long">{tr('Descartar')}</span></button>
     </li>
   );
 }

@@ -17,6 +17,7 @@ import type { AttemptLog } from '../../shared/netero';
 import { traceLine } from '../../shared/repertoire';
 import { Check, Dots, Grip, Icon, PieceDot, Segmented } from './parts';
 import { plural, scoreText, shareText } from './format';
+import { tr, tx, getLang } from '../lib/i18n';
 
 type CheckState = 'on' | 'off' | 'mixed';
 const stateOf = (keys: string[], off: Set<string>): CheckState => {
@@ -60,7 +61,7 @@ type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move
 
 export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts, onOpenLine }: Props) {
   // Forja: each line's heat, from Progreso's attempts (nothing without an account)
-  const heats = useMemo(() => new Map(Object.entries(attempts ?? {}).map(([k, a]) => [k, heatOf(a)])), [attempts]);
+  const heats = useMemo(() => new Map(Object.entries(attempts ?? {}).map(([k, a]) => [k, heatOf(a)])), [attempts, getLang()]);
   const heatFor = (k: string) => heats.get(k);
   /** a line's row: the viewer opens on it (on the first move a search found), or without one its notation unfolds */
   const openLine = (v: LineView, hit?: Set<number>) => {
@@ -68,20 +69,20 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
     const id = v.rep.id + ':' + v.key;
     setFull(full === id ? null : id);
   };
-  const index = useMemo(() => buildIndex(reps), [reps]);
-  const repIds = useMemo(() => reps.map((r) => r.id), [reps]);
-  const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps]);
-  const allKeys = useMemo(() => new Set(allViews.map((v) => v.key)), [allViews]);
-  const off = useMemo(() => new Set(picks.off), [picks.off]);
+  const index = useMemo(() => buildIndex(reps), [reps, getLang()]);
+  const repIds = useMemo(() => reps.map((r) => r.id), [reps, getLang()]);
+  const allViews = useMemo(() => reps.flatMap((r) => index.get(r.id) ?? []), [index, reps, getLang()]);
+  const allKeys = useMemo(() => new Set(allViews.map((v) => v.key)), [allViews, getLang()]);
+  const off = useMemo(() => new Set(picks.off), [picks.off, getLang()]);
   const [query, setQuery] = useState('');
-  const q = useMemo(() => parseQuery(query), [query]);
+  const q = useMemo(() => parseQuery(query), [query, getLang()]);
   const hits = useMemo(() => {
     if (!q) return null;
     const m = new Map<string, Set<number>>();
     for (const v of allViews) { const r = matchLine(v, q); if (r.ok) m.set(v.rep.id + ':' + v.key, r.plies); }
     return m;
-  }, [q, allViews]);
-  const hitKeys = useMemo(() => (hits ? [...new Set([...hits.keys()].map((k) => k.slice(k.indexOf(':') + 1)))] : []), [hits]);
+  }, [q, allViews, getLang()]);
+  const hitKeys = useMemo(() => (hits ? [...new Set([...hits.keys()].map((k) => k.slice(k.indexOf(':') + 1)))] : []), [hits, getLang()]);
   // «Más probable» / «Más fuerte»: one list of every line (or the search's), ranked; lines without data go last
   const [sort, setSortState] = useState<Sort>(() => prefs.libSort(worldId) ?? 'mine');
   const setSort = (v: Sort) => { setSortState(v); prefs.saveLibSort(worldId, v); };
@@ -89,7 +90,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
     const m = new Map<LineView, LineStat | undefined>();
     for (const v of allViews) m.set(v, stats?.[lineFp(v.rep.color, v.line)]);
     return m;
-  }, [allViews, stats]);
+  }, [allViews, stats, getLang()]);
   // «Más probable»: each line's weight in the repertoire (its colour's lines add up to 100 %)
   const shareOf = useMemo(() => {
     const m = new Map<LineView, number | null>();
@@ -99,15 +100,15 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       vs.forEach((v, i) => m.set(v, sh[i]));
     }
     return m;
-  }, [allViews, statOf]);
+  }, [allViews, statOf, getLang()]);
   const ranked = useMemo(() => {
     if (sort === 'mine') return null;
     // «Más fuerte»: the opponent's strongest first, the worst score for the player (where attention is needed)
     const pick = (v: LineView) => { if (sort === 'prob') return shareOf.get(v) ?? null; const e = statOf.get(v)?.e; return typeof e === 'number' ? -e : null; };
     const shown = hits ? allViews.filter((v) => hits.has(v.rep.id + ':' + v.key)) : allViews;
     return shown.map((v, i) => ({ v, i, x: pick(v) })).sort((a, b) => (a.x === null ? (b.x === null ? a.i - b.i : 1) : b.x === null ? -1 : b.x - a.x || a.i - b.i));
-  }, [sort, statOf, shareOf, allViews, hits]);
-  const withData = useMemo(() => allViews.filter((v) => statOf.get(v)).length, [allViews, statOf]);
+  }, [sort, statOf, shareOf, allViews, hits, getLang()]);
+  const withData = useMemo(() => allViews.filter((v) => statOf.get(v)).length, [allViews, statOf, getLang()]);
   const [open, setOpenState] = useState<string[]>(() => prefs.libOpen(worldId) ?? (reps.length === 1 ? [reps[0].id] : []));
   const setOpen = (ids: string[]) => { setOpenState(ids); prefs.saveLibOpen(worldId, ids); };
   const [full, setFull] = useState<string | null>(null);
@@ -119,14 +120,14 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
     if (to === owner) return;
     onChange(moveLines(picks, [key], to));
     const name = to ? picks.sets.find((s) => s.id === to)?.name : null;
-    toast(name ? `Línea movida a «${name}».` : 'Línea fuera de su conjunto.');
+    toast(name ? tr('Línea movida a «{0}».', name) : tr('Línea fuera de su conjunto.'));
     void from;
   });
 
   // in order: the line that comes next (marked in the list)
   const next = useMemo(
     () => (lineOrder === 'ordered' ? nextInOrder(trainingOrder(reps, picks), off, orderAt) : null),
-    [lineOrder, reps, picks.sets, off, orderAt],
+    [lineOrder, reps, picks.sets, off, orderAt, getLang()],
   );
   const isNext = (v: LineView) => !!next && next.item.rep.id === v.rep.id && next.item.key === v.key;
   const total = allViews.length;
@@ -143,49 +144,49 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
     const r = createSet(picks, n, rep, keys);
     onChange(r.picks);
     setCreating(null);
-    toast(keys.length ? `Conjunto «${n}» creado con ${plural(keys.length, 'línea', 'líneas')}.` : `Conjunto «${n}» creado: arrastra líneas a él.`, 'good');
+    toast(keys.length ? tr('Conjunto «{0}» creado con {1}.', n, plural(keys.length, 'línea', 'líneas')) : tr('Conjunto «{0}» creado: arrastra líneas a él.', n), 'good');
   }
 
   return (
     <div class={`lm ${drag.state ? 'is-dragging' : ''}`}>
       <div class="lm-top">
         <p class="summary">
-          En juego: <strong>{active}</strong> de {plural(total, 'línea', 'líneas')}
+          {tx('En juego: {0} de {1}', <strong>{active}</strong>, plural(total, 'línea', 'líneas'))}
           {setsShown > 0 && <> · {plural(setsShown, 'conjunto', 'conjuntos')}</>}.
         </p>
-        {active < total && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, [...allKeys], true))}>Activar todas</button>}
+        {active < total && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, [...allKeys], true))}>{tr('Activar todas')}</button>}
       </div>
 
-      <div class="lm-order" role="group" aria-label="Orden de entrenamiento">
-        <Segmented id="lm-order" value={lineOrder} options={[{ value: 'random', label: 'Al azar' }, { value: 'ordered', label: 'En orden' }]} onChange={onLineOrder} />
+      <div class="lm-order" role="group" aria-label={tr('Orden de entrenamiento')}>
+        <Segmented id="lm-order" value={lineOrder} options={[{ value: 'random', label: tr('Al azar') }, { value: 'ordered', label: tr('En orden') }]} onChange={onLineOrder} />
         <p class="lm-order-text">
           {lineOrder === 'random'
-            ? 'Cada partida toma al azar una de las líneas en juego.'
+            ? tr('Cada partida toma al azar una de las líneas en juego.')
             : next
-              ? <>Una tras otra, en el orden de esta lista. Sigue la <strong>{next.pos}</strong> de {next.total}{reps.length > 1 && <>, en «{next.item.rep.name}»</>}.</>
-              : 'Una tras otra, en el orden de esta lista.'}
+              ? (reps.length > 1 ? tx('Una tras otra, en el orden de esta lista. Sigue la {0} de {1}, en «{2}».', <strong>{next.pos}</strong>, next.total, next.item.rep.name) : tx('Una tras otra, en el orden de esta lista. Sigue la {0} de {1}.', <strong>{next.pos}</strong>, next.total))
+              : tr('Una tras otra, en el orden de esta lista.')}
         </p>
-        {next && next.pos > 1 && <button type="button" class="btn ghost small" onClick={() => { onRestartOrder(); toast('El orden vuelve a empezar por la primera línea.'); }}>Volver a la primera</button>}
+        {next && next.pos > 1 && <button type="button" class="btn ghost small" onClick={() => { onRestartOrder(); toast(tr('El orden vuelve a empezar por la primera línea.')); }}>{tr('Volver a la primera')}</button>}
       </div>
 
       <div class="lm-search">
         <Icon name="search" size={18} />
         <input
           id="lm-query" class="input" type="search" value={query} autocomplete="off" spellcheck={false} enterkeyhint="search"
-          placeholder={narrow ? 'Nombre o jugada (12.Ae3)' : 'Busca por nombre o jugada: Alapin, 12.Ae3, Cf6…'} aria-label="Buscar líneas por nombre o jugada"
+          placeholder={narrow ? tr('Nombre o jugada (12.Ae3)') : tr('Busca por nombre o jugada: Alapin, 12.Ae3, Cf6…')} aria-label={tr('Buscar líneas por nombre o jugada')}
           onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
         />
-        {query && <button type="button" class="icon-btn lm-clear" aria-label="Borrar búsqueda" onClick={() => setQuery('')}><Icon name="x" size={18} /></button>}
+        {query && <button type="button" class="icon-btn lm-clear" aria-label={tr('Borrar búsqueda')} onClick={() => setQuery('')}><Icon name="x" size={18} /></button>}
       </div>
 
-      <div class="lm-sort" role="group" aria-label="Ordenar las líneas">
-        <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: 'Mi orden' }, { value: 'prob', label: 'Más probable' }, { value: 'eval', label: 'Más fuerte' }]} onChange={(v) => setSort(v as Sort)} />
+      <div class="lm-sort" role="group" aria-label={tr('Ordenar las líneas')}>
+        <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: tr('Mi orden') }, { value: 'prob', label: tr('Más probable') }, { value: 'eval', label: tr('Más fuerte') }]} onChange={(v) => setSort(v as Sort)} />
         {sort !== 'mine' && (
           <p class="lm-order-text">
-            {sort === 'prob' ? 'Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).' : 'Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.'}
-            {withData === 0 ? ' Aún no hay datos: pulsa «Depuración del repertorio».' : withData < total ? ` Sin datos (al final): ${total - withData}, nuevas o cambiadas desde la última depuración.` : ''}
-            {' '}Es solo una vista: no cambia tus conjuntos ni el orden de entrenamiento.
+            {sort === 'prob' ? tr('Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).') : tr('Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.')}
+            {withData === 0 ? tr(' Aún no hay datos: pulsa «Depuración del repertorio».') : withData < total ? tr(' Sin datos (al final): {0}, nuevas o cambiadas desde la última depuración.', total - withData) : ''}
+            {' '}{tr('Es solo una vista: no cambia tus conjuntos ni el orden de entrenamiento.')}
           </p>
         )}
       </div>
@@ -193,15 +194,15 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       {q && hits && (
         <div class="lm-results" role="status">
           {hitKeys.length === 0
-            ? <span class="lm-res-text">Ninguna línea coincide con «{q.raw}».</span>
+            ? <span class="lm-res-text">{tr('Ninguna línea coincide con «{0}».', q.raw)}</span>
             : (
               <>
-                <span class="lm-res-text"><strong>{plural(hitKeys.length, 'línea coincide', 'líneas coinciden')}</strong> · {hitKeys.filter((k) => !off.has(k)).length} en juego</span>
+                <span class="lm-res-text">{tx('{0} · {1} en juego', <strong>{plural(hitKeys.length, 'línea coincide', 'líneas coinciden')}</strong>, hitKeys.filter((k) => !off.has(k)).length)}</span>
                 <div class="lm-res-actions">
-                  <button type="button" class="btn primary small" onClick={() => { onChange(onlyLines(picks, hitKeys, [...allKeys])); toast(`Ahora entrenas solo ${hitKeys.length === 1 ? 'esta línea' : `estas ${hitKeys.length} líneas`}.`, 'good'); }}>{hitKeys.length === 1 ? 'Entrenar solo esta' : 'Entrenar solo estas'}</button>
-                  {hitKeys.some((k) => off.has(k)) && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, hitKeys, true))}>Activar</button>}
-                  {hitKeys.some((k) => !off.has(k)) && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, hitKeys, false))}>Desactivar</button>}
-                  <button type="button" class="btn ghost small" onClick={() => setMenu({ kind: 'group', keys: hitKeys, rep: allViews.find((v) => hits.has(v.rep.id + ':' + v.key))!.rep.id })}>Agrupar…</button>
+                  <button type="button" class="btn primary small" onClick={() => { onChange(onlyLines(picks, hitKeys, [...allKeys])); toast(hitKeys.length === 1 ? tr('Ahora entrenas solo esta línea.') : tr('Ahora entrenas solo estas {0} líneas.', hitKeys.length), 'good'); }}>{hitKeys.length === 1 ? tr('Entrenar solo esta') : tr('Entrenar solo estas')}</button>
+                  {hitKeys.some((k) => off.has(k)) && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, hitKeys, true))}>{tr('Activar')}</button>}
+                  {hitKeys.some((k) => !off.has(k)) && <button type="button" class="btn ghost small" onClick={() => onChange(setLinesOn(picks, hitKeys, false))}>{tr('Desactivar')}</button>}
+                  <button type="button" class="btn ghost small" onClick={() => setMenu({ kind: 'group', keys: hitKeys, rep: allViews.find((v) => hits.has(v.rep.id + ':' + v.key))!.rep.id })}>{tr('Agrupar…')}</button>
                 </div>
               </>
             )}
@@ -209,7 +210,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       )}
 
       {ranked && (
-        <ol class="lm-lines lm-ranked" aria-label={sort === 'prob' ? 'Líneas, de más a menos probable' : 'Líneas, de la más fuerte del rival a la más cómoda para ti'}>
+        <ol class="lm-lines lm-ranked" aria-label={sort === 'prob' ? tr('Líneas, de más a menos probable') : tr('Líneas, de la más fuerte del rival a la más cómoda para ti')}>
           {ranked.map(({ v, x }, i) => (
             <LineRow v={v} key={v.rep.id + ':' + v.key} heat={heatFor(v.key)} rank={i + 1} chapter={reps.length > 1 ? v.rep.name : undefined}
               stat={x === null ? '—' : sort === 'prob' ? shareText(x) : scoreText(-x)} statKind={x === null ? 'none' : sort === 'eval' ? (-x > 40 ? 'good' : -x < -80 ? 'bad' : 'even') : 'prob'}
@@ -237,14 +238,14 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
           return (
             <li class={`rep ${st === 'off' ? 'off' : ''}`} key={rep.id}>
               <div class="rep-main">
-                <Check id={`rep-${rep.id}`} state={st} label={`Entrenar ${rep.name}`} onToggle={() => toggle(keys, st)} />
+                <Check id={`rep-${rep.id}`} state={st} label={tr('Entrenar {0}', rep.name)} onToggle={() => toggle(keys, st)} />
                 <PieceDot color={rep.color} />
                 <button type="button" class="rep-id rep-open" aria-expanded={isOpen} onClick={() => !q && setOpen(isOpen ? open.filter((x) => x !== rep.id) : [...open, rep.id])}>
                   <span class="rep-name">{rep.name}</span>
-                  <span class="rep-meta">{rep.color === 'w' ? 'Blancas' : 'Negras'} · {on === keys.length ? plural(keys.length, 'línea', 'líneas') : `${on} de ${keys.length} líneas en juego`}{blocks.length > 0 && ` · ${plural(blocks.length, 'conjunto', 'conjuntos')}`}</span>
+                  <span class="rep-meta">{rep.color === 'w' ? tr('Blancas') : tr('Negras')} · {on === keys.length ? plural(keys.length, 'línea', 'líneas') : tr('{0} de {1} líneas en juego', on, keys.length)}{blocks.length > 0 && ` · ${plural(blocks.length, 'conjunto', 'conjuntos')}`}</span>
                 </button>
                 {!q && (
-                  <button type="button" class="icon-btn" aria-label={isOpen ? `Plegar ${rep.name}` : `Ver las líneas de ${rep.name}`} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? open.filter((x) => x !== rep.id) : [...open, rep.id])}>
+                  <button type="button" class="icon-btn" aria-label={isOpen ? tr('Plegar {0}', rep.name) : tr('Ver las líneas de {0}', rep.name)} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? open.filter((x) => x !== rep.id) : [...open, rep.id])}>
                     <span class={`chev ${isOpen ? 'open' : ''}`}><Icon name="chevron" size={18} /></span>
                   </button>
                 )}
@@ -260,21 +261,21 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                     const closed = !q && !!set.closed;
                     const onIn = sk.filter((k) => !off.has(k)).length;
                     return (
-                      <section class={`lm-set ${closed ? 'closed' : ''} ${drag.state?.over === 'set:' + set.id ? 'drop' : ''}`} data-drop={`set:${set.id}`} data-rep={rep.id} key={set.id} aria-label={`Conjunto ${set.name}`}>
+                      <section class={`lm-set ${closed ? 'closed' : ''} ${drag.state?.over === 'set:' + set.id ? 'drop' : ''}`} data-drop={`set:${set.id}`} data-rep={rep.id} key={set.id} aria-label={tr('Conjunto {0}', set.name)}>
                         <header class="lm-set-head">
                           {lines.length > 0
-                            ? <Check state={sst} label={`Entrenar el conjunto ${set.name}`} onToggle={() => toggle(sk, sst)} />
+                            ? <Check state={sst} label={tr('Entrenar el conjunto {0}', set.name)} onToggle={() => toggle(sk, sst)} />
                             : <span class="check-spacer" />}
                           <button type="button" class="lm-set-title" aria-expanded={!closed} onClick={() => !q && onChange(foldSet(picks, set.id, !set.closed))}>
                             <span class={`chev ${closed ? '' : 'open'}`}><Icon name="chevron" size={16} /></span>
                             <span class="lm-set-name">{set.name}</span>
-                            <span class="lm-count" title={`${onIn} de ${lines.length} en juego`}>{lines.length === onIn ? lines.length : `${onIn}/${lines.length}`}</span>
+                            <span class="lm-count" title={tr('{0} de {1} en juego', onIn, lines.length)}>{lines.length === onIn ? lines.length : `${onIn}/${lines.length}`}</span>
                           </button>
-                          <button type="button" class="icon-btn lm-more" aria-label={`Opciones del conjunto ${set.name}`} onClick={() => setMenu({ kind: 'set', set, rep: rep.id, siblings })}><Dots /></button>
+                          <button type="button" class="icon-btn lm-more" aria-label={tr('Opciones del conjunto {0}', set.name)} onClick={() => setMenu({ kind: 'set', set, rep: rep.id, siblings })}><Dots /></button>
                         </header>
                         {!closed && (vis.length
                           ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => openLine(v, hits?.get(rep.id + ':' + v.key))} opens={!!onOpenLine} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
-                          : <p class="lm-empty">Arrastra líneas aquí, o usa <Dots size={14} /> › Mover en cada línea.</p>)}
+                          : <p class="lm-empty">{tx('Arrastra líneas aquí, o usa {0} › Mover en cada línea.', <Dots size={14} />)}</p>)}
                       </section>
                     );
                   })}
@@ -284,18 +285,18 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
                     if (q && vis.length === 0) return null;
                     if (!vis.length && !blocks.length) return null;
                     return (
-                      <section class={`lm-set loose ${blocks.length ? '' : 'bare'} ${drag.state?.over === 'loose:' + rep.id ? 'drop' : ''}`} data-drop={`loose:${rep.id}`} data-rep={rep.id} aria-label="Líneas sin conjunto">
-                        {blocks.length > 0 && <header class="lm-loose-head"><span>Sin conjunto</span><span class="lm-count">{lay.loose.length}</span></header>}
+                      <section class={`lm-set loose ${blocks.length ? '' : 'bare'} ${drag.state?.over === 'loose:' + rep.id ? 'drop' : ''}`} data-drop={`loose:${rep.id}`} data-rep={rep.id} aria-label={tr('Líneas sin conjunto')}>
+                        {blocks.length > 0 && <header class="lm-loose-head"><span>{tr('Sin conjunto')}</span><span class="lm-count">{lay.loose.length}</span></header>}
                         {vis.length
                           ? <ol class="lm-lines">{vis.map((v) => <LineRow v={v} on={!off.has(v.key)} next={isNext(v)} hits={hits?.get(rep.id + ':' + v.key)} full={full === rep.id + ':' + v.key} onFull={() => openLine(v, hits?.get(rep.id + ':' + v.key))} opens={!!onOpenLine} onToggle={() => onChange(setLinesOn(picks, [v.key], off.has(v.key)))} onMenu={() => setMenu({ kind: 'line', view: v })} editable={!!onEditLine} onGrab={(e) => drag.start(e, v)} dragging={drag.state?.key === v.key && drag.state.rep === rep.id} heat={heatFor(v.key)} />)}</ol>
-                          : <p class="lm-empty">Todas las líneas están en algún conjunto. Arrastra una aquí para sacarla.</p>}
+                          : <p class="lm-empty">{tr('Todas las líneas están en algún conjunto. Arrastra una aquí para sacarla.')}</p>}
                       </section>
                     );
                   })()}
 
                   {!q && (creating === rep.id
-                    ? <NameForm label="Nombre del conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" focus="always" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
-                    : <button type="button" class="btn ghost small lm-new" onClick={() => setCreating(rep.id)}><Icon name="plus" size={16} />Nuevo conjunto</button>)}
+                    ? <NameForm label={tr('Nombre del conjunto')} placeholder={tr('Por ejemplo: Alapin')} submit={tr('Crear')} focus="always" onSubmit={(n) => newSet(rep.id, n)} onCancel={() => setCreating(null)} />
+                    : <button type="button" class="btn ghost small lm-new" onClick={() => setCreating(rep.id)}><Icon name="plus" size={16} />{tr('Nuevo conjunto')}</button>)}
                 </div>
               )}
             </li>
@@ -308,12 +309,12 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       {menu?.kind === 'line' && (
         <MoveSheet
           title={lineTitle(menu.view.line, menu.view.index)}
-          eyebrow={onEditLine ? 'Línea' : 'Mover línea'}
+          eyebrow={onEditLine ? tr('Línea') : tr('Mover línea')}
           edit={onEditLine ? (a) => { const v = menu.view; setMenu(null); onEditLine(a, v); } : undefined}
           canMove={canMove}
           current={picks.sets.find((s) => s.lines.includes(menu.view.key))?.id ?? null}
           sets={setsFor(menu.view.rep.id)}
-          onPick={(id) => { onChange(moveLines(picks, [menu.view.key], id)); setMenu(null); toast(id ? `Línea movida a «${picks.sets.find((s) => s.id === id)!.name}».` : 'Línea fuera de su conjunto.'); }}
+          onPick={(id) => { onChange(moveLines(picks, [menu.view.key], id)); setMenu(null); toast(id ? tr('Línea movida a «{0}».', picks.sets.find((s) => s.id === id)!.name) : tr('Línea fuera de su conjunto.')); }}
           onCreate={(n) => { newSet(menu.view.rep.id, n, [menu.view.key]); setMenu(null); }}
           onClose={() => setMenu(null)}
         />
@@ -321,11 +322,11 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       {menu?.kind === 'group' && (
         <MoveSheet
           title={plural(menu.keys.length, 'línea encontrada', 'líneas encontradas')}
-          eyebrow={`Agrupar «${q?.raw ?? ''}»`}
+          eyebrow={tr('Agrupar «{0}»', q?.raw ?? '')}
           current={undefined}
           sets={setsFor(null)}
           suggestion={q?.raw ?? ''}
-          onPick={(id) => { onChange(moveLines(picks, menu.keys, id)); setMenu(null); toast(id ? `${plural(menu.keys.length, 'línea movida', 'líneas movidas')} a «${picks.sets.find((s) => s.id === id)!.name}».` : 'Líneas fuera de sus conjuntos.'); }}
+          onPick={(id) => { onChange(moveLines(picks, menu.keys, id)); setMenu(null); toast(id ? tr('{0} a «{1}».', plural(menu.keys.length, 'línea movida', 'líneas movidas'), picks.sets.find((s) => s.id === id)!.name) : tr('Líneas fuera de sus conjuntos.')); }}
           onCreate={(n) => { newSet(menu.rep, n, menu.keys); setMenu(null); }}
           onClose={() => setMenu(null)}
         />
@@ -337,7 +338,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
           canDown={menu.siblings.indexOf(menu.set.id) < menu.siblings.length - 1}
           onRename={(n) => { onChange(renameSet(picks, menu.set.id, n)); setMenu(null); }}
           onShift={(d) => { onChange(shiftSet(picks, menu.set.id, d, menu.siblings)); setMenu(null); }}
-          onDelete={() => { onChange(deleteSet(picks, menu.set.id)); setMenu(null); toast(`Conjunto «${menu.set.name}» eliminado. Sus líneas siguen en el repertorio.`); }}
+          onDelete={() => { onChange(deleteSet(picks, menu.set.id)); setMenu(null); toast(tr('Conjunto «{0}» eliminado. Sus líneas siguen en el repertorio.', menu.set.name)); }}
           onClose={() => setMenu(null)}
         />
       )}
@@ -381,20 +382,20 @@ function LineRow({ v, on, next, hits, full, onFull, onToggle, onMenu, onGrab, dr
   return (
     <li class={`lm-line ${on ? '' : 'off'} ${dragging ? 'lifted' : ''} ${next ? 'is-next' : ''}`}>
       {onGrab
-        ? <span class="lm-grip" title="Arrastrar a otro conjunto" onPointerDown={(e) => onGrab(e as unknown as PointerEvent)}><Grip /></span>
-        : <span class="lm-rank" aria-label={rank ? `Puesto ${rank}` : undefined}>{rank}</span>}
-      <Check state={on ? 'on' : 'off'} label={`Entrenar ${title}`} onToggle={onToggle} />
+        ? <span class="lm-grip" title={tr('Arrastrar a otro conjunto')} onPointerDown={(e) => onGrab(e as unknown as PointerEvent)}><Grip /></span>
+        : <span class="lm-rank" aria-label={rank ? tr('Puesto {0}', rank) : undefined}>{rank}</span>}
+      <Check state={on ? 'on' : 'off'} label={tr('Entrenar {0}', title)} onToggle={onToggle} />
       <button type="button" class="lm-text" aria-expanded={opens ? undefined : full} aria-haspopup={opens ? 'dialog' : undefined} onClick={onFull}
-        title={opens ? 'Ver en el tablero' : full ? 'Ocultar las jugadas' : 'Ver todas las jugadas'}>
-        {next && <span class="lm-next">Siguiente en el orden</span>}
+        title={opens ? tr('Ver en el tablero') : full ? tr('Ocultar las jugadas') : tr('Ver todas las jugadas')}>
+        {next && <span class="lm-next">{tr('Siguiente en el orden')}</span>}
         {(tag || chapter) && <span class="lm-event">{[chapter, tag].filter(Boolean).join(' · ')}</span>}
         <span class="lm-title"><span class="lm-name">{title}</span>{sub && <span class="lm-sub">{sub}</span>}{heat && <Embers h={heat} line={v.line} />}</span>
         {!full && <span class="lm-moves">{ex.head && '… '}<Moves tokens={ex.tokens} />{ex.tail && ' …'}</span>}
       </button>
       {stat !== undefined
-        ? <span class={`lm-stat ${statKind ?? ''}`} title={`${moves} jugadas`}>{stat}</span>
-        : <span class="lm-len">{moves} jug.</span>}
-      <button type="button" class="icon-btn lm-more" aria-label={`${editable ? 'Opciones de' : 'Mover'} ${title}`} onClick={onMenu}><Dots /></button>
+        ? <span class={`lm-stat ${statKind ?? ''}`} title={tr('{0} jugadas', moves)}>{stat}</span>
+        : <span class="lm-len">{tr('{0} jug.', moves)}</span>}
+      <button type="button" class="icon-btn lm-more" aria-label={`${editable ? tr('Opciones de') : tr('Mover')} ${title}`} onClick={onMenu}><Dots /></button>
       {full && <p class="lm-full"><Moves tokens={moveTokens(v, 0, v.sans.length, hits)} /></p>}
     </li>
   );
@@ -405,8 +406,8 @@ export function Embers({ h, line }: { h: Heat; line: Line }) {
   if (!h.heat && !h.forged) return null;
   const at = h.burnsAt !== null ? traceLine(line)?.steps[h.burnsAt]?.label : undefined;
   const what = h.heat
-    ? `Al rojo: ${h.heat} de ${FORJA.maxHeat} brasas · ${h.cleanDays} de ${FORJA.cleanDays} días limpios para forjarla${at ? ` · se quema en ${at}` : ''}`
-    : 'Forjada: tras fallar, salió limpia tres días distintos';
+    ? tr('Al rojo: {0} de {1} brasas · {2} de {3} días limpios para forjarla{4}', h.heat, FORJA.maxHeat, h.cleanDays, FORJA.cleanDays, at ? tr(' · se quema en {0}', at) : '')
+    : tr('Forjada: tras fallar, salió limpia tres días distintos');
   return (
     <span class={`lm-forja ${h.heat ? `h${h.heat}` : 'forged'}`} title={what} aria-label={what} role="img">
       {h.heat
@@ -436,7 +437,7 @@ function NameForm({ label, placeholder, submit, initial = '', onSubmit, onCancel
     <form class="lm-form" onSubmit={(e) => { e.preventDefault(); if (v.trim()) onSubmit(v); }}>
       <input ref={ref} class="input small" value={v} maxLength={60} placeholder={placeholder} aria-label={label} onInput={(e) => setV((e.target as HTMLInputElement).value)} onKeyDown={(e) => { if (e.key === 'Escape' && onCancel) { e.stopPropagation(); onCancel(); } }} />
       <button type="submit" class="btn primary small" disabled={!v.trim()}>{submit}</button>
-      {onCancel && <button type="button" class="btn ghost small" onClick={onCancel}>Cancelar</button>}
+      {onCancel && <button type="button" class="btn ghost small" onClick={onCancel}>{tr('Cancelar')}</button>}
     </form>
   );
 }
@@ -466,31 +467,31 @@ function MoveSheet({ eyebrow, title, current, sets, suggestion = '', onPick, onC
         <h2 class="lm-sheet-title">{title}</h2>
         {edit && (
           <div class="row-actions lm-edit">
-            <button type="button" class="btn ghost small" onClick={() => edit('extend')}><Icon name="next" size={16} />Alargar</button>
-            <button type="button" class="btn ghost small" onClick={() => edit('branch')}><Icon name="plus" size={16} />Nueva línea desde aquí</button>
-            <button type="button" class="btn ghost small" onClick={() => edit('trim')}><Icon name="x" size={16} />Recortar</button>
-            <button type="button" class="btn ghost small" onClick={() => edit('rename')}><Icon name="edit" size={16} />Renombrar</button>
-            {canMove && <button type="button" class="btn ghost small" onClick={() => edit('move')}><Icon name="library" size={16} />Mover a otro capítulo</button>}
-            <button type="button" class="btn ghost small danger-text" onClick={() => edit('delete')}><Icon name="trash" size={16} />Borrar</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('extend')}><Icon name="next" size={16} />{tr('Alargar')}</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('branch')}><Icon name="plus" size={16} />{tr('Nueva línea desde aquí')}</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('trim')}><Icon name="x" size={16} />{tr('Recortar')}</button>
+            <button type="button" class="btn ghost small" onClick={() => edit('rename')}><Icon name="edit" size={16} />{tr('Renombrar')}</button>
+            {canMove && <button type="button" class="btn ghost small" onClick={() => edit('move')}><Icon name="library" size={16} />{tr('Mover a otro capítulo')}</button>}
+            <button type="button" class="btn ghost small danger-text" onClick={() => edit('delete')}><Icon name="trash" size={16} />{tr('Borrar')}</button>
           </div>
         )}
-        {edit && <span class="field-label">Mover a un conjunto</span>}
+        {edit && <span class="field-label">{tr('Mover a un conjunto')}</span>}
       </div>
       <div class="lm-targets" role="list">
         {sets.map((s) => (
           <button type="button" role="listitem" class={`lm-target ${current === s.id ? 'current' : ''}`} disabled={current === s.id} onClick={() => onPick(s.id)}>
-            <span>{s.name}</span><span class="lm-count">{current === s.id ? 'Aquí está' : s.lines.length}</span>
+            <span>{s.name}</span><span class="lm-count">{current === s.id ? tr('Aquí está') : s.lines.length}</span>
           </button>
         ))}
         {current !== undefined
-          ? current !== null && <button type="button" role="listitem" class="lm-target loose" onClick={() => onPick(null)}><span>Sacar del conjunto</span></button>
-          : sets.length > 0 && <button type="button" role="listitem" class="lm-target loose" onClick={() => onPick(null)}><span>Sacar de sus conjuntos</span></button>}
+          ? current !== null && <button type="button" role="listitem" class="lm-target loose" onClick={() => onPick(null)}><span>{tr('Sacar del conjunto')}</span></button>
+          : sets.length > 0 && <button type="button" role="listitem" class="lm-target loose" onClick={() => onPick(null)}><span>{tr('Sacar de sus conjuntos')}</span></button>}
       </div>
       <div class="lm-sheet-new">
-        <span class="field-label">Nuevo conjunto</span>
-        <NameForm label="Nombre del nuevo conjunto" placeholder="Por ejemplo: Alapin" submit="Crear" initial={/^\d|[.…]/.test(suggestion) ? '' : suggestion.replace(/^./, (c) => c.toUpperCase())} onSubmit={onCreate} />
+        <span class="field-label">{tr('Nuevo conjunto')}</span>
+        <NameForm label={tr('Nombre del nuevo conjunto')} placeholder={tr('Por ejemplo: Alapin')} submit={tr('Crear')} initial={/^\d|[.…]/.test(suggestion) ? '' : suggestion.replace(/^./, (c) => c.toUpperCase())} onSubmit={onCreate} />
       </div>
-      <div class="sheet-foot"><span /><button type="button" class="btn ghost" onClick={onClose}>Cerrar</button></div>
+      <div class="sheet-foot"><span /><button type="button" class="btn ghost" onClick={onClose}>{tr('Cerrar')}</button></div>
     </Sheet>
   );
 }
@@ -500,27 +501,27 @@ function SetSheet({ set, canUp, canDown, onRename, onShift, onDelete, onClose }:
 }) {
   const [confirm, setConfirm] = useState(false);
   return (
-    <Sheet label={`Conjunto ${set.name}`} onClose={onClose}>
+    <Sheet label={tr('Conjunto {0}', set.name)} onClose={onClose}>
       <div class="gate-body">
-        <span class="eyebrow">Conjunto</span>
+        <span class="eyebrow">{tr('Conjunto')}</span>
         <h2 class="lm-sheet-title">{set.name}</h2>
-        <span class="field-label">Nombre</span>
-        <NameForm label="Nuevo nombre del conjunto" placeholder="Nombre" submit="Guardar" initial={set.name} onSubmit={onRename} />
+        <span class="field-label">{tr('Nombre')}</span>
+        <NameForm label={tr('Nuevo nombre del conjunto')} placeholder={tr('Nombre')} submit={tr('Guardar')} initial={set.name} onSubmit={onRename} />
         <div class="row-actions">
-          <button type="button" class="btn ghost small" disabled={!canUp} onClick={() => onShift(-1)}>Subir</button>
-          <button type="button" class="btn ghost small" disabled={!canDown} onClick={() => onShift(1)}>Bajar</button>
+          <button type="button" class="btn ghost small" disabled={!canUp} onClick={() => onShift(-1)}>{tr('Subir')}</button>
+          <button type="button" class="btn ghost small" disabled={!canDown} onClick={() => onShift(1)}>{tr('Bajar')}</button>
         </div>
         {confirm
           ? (
             <div class="confirm">
-              <span>Sus líneas no se borran: vuelven a «Sin conjunto».</span>
-              <button type="button" class="btn danger small" onClick={onDelete}>Eliminar</button>
-              <button type="button" class="btn ghost small" onClick={() => setConfirm(false)}>No</button>
+              <span>{tr('Sus líneas no se borran: vuelven a «Sin conjunto».')}</span>
+              <button type="button" class="btn danger small" onClick={onDelete}>{tr('Eliminar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => setConfirm(false)}>{tr('No')}</button>
             </div>
           )
-          : <button type="button" class="btn ghost small danger-text lm-del" onClick={() => setConfirm(true)}><Icon name="trash" size={16} />Eliminar conjunto</button>}
+          : <button type="button" class="btn ghost small danger-text lm-del" onClick={() => setConfirm(true)}><Icon name="trash" size={16} />{tr('Eliminar conjunto')}</button>}
       </div>
-      <div class="sheet-foot"><span /><button type="button" class="btn ghost" onClick={onClose}>Cerrar</button></div>
+      <div class="sheet-foot"><span /><button type="button" class="btn ghost" onClick={onClose}>{tr('Cerrar')}</button></div>
     </Sheet>
   );
 }
