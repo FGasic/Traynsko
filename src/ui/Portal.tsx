@@ -5,6 +5,7 @@ import { SharedRepertoires, isKeysRetired } from './Sharing';
 import { api, ApiError } from '../lib/api';
 import type { UserSession } from '../lib/prefs';
 import { Icon } from './parts';
+import { LangPicker } from './LangPicker';
 import { tr, tx, locale } from '../lib/i18n';
 
 interface Props {
@@ -55,8 +56,9 @@ export function Portal({ currentId, notice, onBack, onEntered, onKeysRetired, on
 
   return (
     <div class="portal">
-      <header class="portal-top">
+      <header class={`portal-top${onBack ? ' has-back' : ''}`}>
         {onBack && <button type="button" class="btn ghost small portal-back" onClick={onBack} aria-label={tr('Volver')} title={tr('Volver')}><Icon name="back" size={16} /><span class="pb-label">{tr('Volver')}</span></button>}
+        <LangPicker class="in-portal" />
         <div class="wordmark" aria-label={tr('Traynsko')}>
           <span class="wm-main">{tr('TRAYNSKO')}</span>
           <span class="wm-sub">{tr('Entrenador de repertorio')}</span>
