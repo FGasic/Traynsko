@@ -2,34 +2,35 @@ import { useMemo, useState } from 'preact/hooks';
 import type { GameSummary } from '../../shared/types';
 import { outcomeOf, variantName } from './GameViewer';
 import { PieceDot } from './parts';
+import { tr, locale, getLang } from '../lib/i18n';
 
 const dayLabel = (iso: string) => {
   const d = new Date(iso);
   const today = new Date();
   const y = new Date(); y.setDate(today.getDate() - 1);
   const same = (a: Date, b: Date) => a.toDateString() === b.toDateString();
-  if (same(d, today)) return 'Hoy';
-  if (same(d, y)) return 'Ayer';
-  return d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+  if (same(d, today)) return tr('Hoy');
+  if (same(d, y)) return tr('Ayer');
+  return d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
 };
 
 /** Saved games grouped by day, with a repertoire filter. Shared by the student log and the master room. */
 export function GameList({ games, onOpen, showPlayer = false, empty }: { games: GameSummary[]; onOpen(id: string): void; showPlayer?: boolean; empty: preact.ComponentChildren }) {
   const [rep, setRep] = useState<string>('');
-  const reps = useMemo(() => [...new Map(games.map((g) => [g.repId, g.repName])).entries()], [games]);
+  const reps = useMemo(() => [...new Map(games.map((g) => [g.repId, g.repName])).entries()], [games, getLang()]);
   const shown = rep ? games.filter((g) => g.repId === rep) : games;
   const groups = useMemo(() => {
     const m = new Map<string, GameSummary[]>();
     for (const g of shown) { const k = new Date(g.date).toDateString(); if (!m.has(k)) m.set(k, []); m.get(k)!.push(g); }
     return [...m.values()];
-  }, [shown]);
+  }, [shown, getLang()]);
 
   if (!games.length) return <div class="empty">{empty}</div>;
   return (
     <div class="game-list-wrap">
       {reps.length > 1 && (
-        <div class="chips" role="radiogroup" aria-label="Filtrar por capítulo">
-          <button type="button" role="radio" aria-checked={!rep} class={`chip ${!rep ? 'active' : ''}`} onClick={() => setRep('')}>Todos</button>
+        <div class="chips" role="radiogroup" aria-label={tr('Filtrar por capítulo')}>
+          <button type="button" role="radio" aria-checked={!rep} class={`chip ${!rep ? 'active' : ''}`} onClick={() => setRep('')}>{tr('Todos')}</button>
           {reps.map(([id, name]) => (
             <button type="button" role="radio" aria-checked={rep === id} class={`chip ${rep === id ? 'active' : ''}`} onClick={() => setRep(id)}>{name}</button>
           ))}
@@ -49,12 +50,12 @@ export function GameList({ games, onOpen, showPlayer = false, empty }: { games: 
                       <span class="game-variant">{variantName(g)}</span>
                       <span class="game-meta">
                         {showPlayer && <b>{g.playerName} · </b>}
-                        <PieceDot color={g.userColor} /> vs {g.botName} · {g.termination || g.result} · {Math.ceil(g.plies / 2)} jug.
-                        {g.mode === 'campaign' ? <span class="camp-tag"> · Campaña</span>
-                          : g.lineErrors > 0 ? <span class="err"> · {g.lineErrors} {g.lineErrors === 1 ? 'error' : 'errores'}</span> : <span class="clean"> · línea perfecta</span>}
+                        <PieceDot color={g.userColor} /> {tr('vs {0} · {1} · {2} jug.', g.botName, tr(g.termination) || g.result, Math.ceil(g.plies / 2))}
+                        {g.mode === 'campaign' ? <span class="camp-tag"> {tr('· Campaña')}</span>
+                          : g.lineErrors > 0 ? <span class="err"> · {g.lineErrors} {g.lineErrors === 1 ? tr('error') : tr('errores')}</span> : <span class="clean"> {tr('· línea perfecta')}</span>}
                       </span>
                     </span>
-                    <span class="game-time">{new Date(g.date).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span class="game-time">{new Date(g.date).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span>
                   </button>
                 </li>
               );

@@ -14,6 +14,7 @@ import { covLinesOf, fetchAnswers, fetchMasters, fetchPositions, loadElsewhere }
 import { Chess } from 'chess.js';
 import type { CovAnswer } from '../../shared/coverage';
 import { Engine } from './engine';
+import { tr } from '../../shared/tr';
 
 export interface DepJob {
   worldId: string;
@@ -138,7 +139,7 @@ async function run(inp: DepInput) {
   j.th.total = own.size;
   emit();
   const signal = new AbortController().signal;
-  if ((plan.nodes.length || cands.length) && !inp.lichessToken) throw new ApiError(401, 'lichess_token', 'Conecta con Lichess para depurar el repertorio.');
+  if ((plan.nodes.length || cands.length) && !inp.lichessToken) throw new ApiError(401, 'lichess_token', tr('Conecta con Lichess para depurar el repertorio.'));
   const waitFor = (p: { waiting: boolean; queued?: boolean }) => { j.cov.waiting = p.waiting; j.cov.queued = !!p.queued; emit(); };
 
   // the rival's replies of the candidates first (few positions, most of them cached): Stockfish needs them
@@ -275,7 +276,7 @@ export const depBatch = {
   subscribe(f: (b: DepBatch | null) => void) { batchListeners.add(f); return () => { batchListeners.delete(f); }; },
   running: () => batch?.state === 'run',
   /** No new depuration starts; the one running finishes. */
-  stop() { if (batch?.state === 'run') { batch.state = 'stopped'; batch.stop = 'Detenida por el maestro: la depuración en curso termina.'; emitBatch(); } },
+  stop() { if (batch?.state === 'run') { batch.state = 'stopped'; batch.stop = tr('Detenida por el maestro: la depuración en curso termina.'); emitBatch(); } },
 };
 
 /** The current job's end (done or failed). */
@@ -310,12 +311,12 @@ export async function depurateAll(worlds: { id: string; name: string }[], adminT
         if (depJob.running()) await jobEnd();
         const end = jobEnd();
         if (!startDepuration({ worldId: w.id, worldName: w.name, worldToken: token, lichessToken, reps, coverage: c.coverage, order: c.order, account: false, prev })) {
-          throw new Error('Ya hay una depuración en marcha.');
+          throw new Error(tr('Ya hay una depuración en marcha.'));
         }
         const j = await end;
         if (j?.state === 'done') b.depurated.push(w.name);
         else {
-          b.failed.push({ name: w.name, error: j?.error ?? 'Se interrumpió.' });
+          b.failed.push({ name: w.name, error: j?.error ?? tr('Se interrumpió.') });
           if (j?.code === 'lichess_token' || j?.code === 'lichess_quota') { b.state = 'stopped'; b.stop = j.error; }
         }
       }

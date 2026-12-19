@@ -7,6 +7,7 @@ import { Chess } from 'chess.js';
 import type { Gap } from '../../shared/coverage';
 import { moveLabel, posKey } from '../../shared/repertoire';
 import { fold, moveCandidates, sanMatches } from './picks';
+import { tr } from '../../shared/tr';
 
 interface MoveTerm { text: string; no?: number; side?: 'w' | 'b'; sans: string[] }
 
@@ -107,10 +108,10 @@ export function matchGap(g: Gap, ix: GapIndex, q: GapQuery): boolean {
 
 /** What the search was taken as, for the line under the box. */
 export function describeQuery(q: GapQuery): string {
-  if (q.kind === 'seq') return `Tras ${q.labels.map((l, i) => (i > 0 && l.includes('...') ? l.slice(l.indexOf('...') + 3) : l)).join(' ')}`;
+  if (q.kind === 'seq') return tr('Tras {0}', q.labels.map((l, i) => (i > 0 && l.includes('...') ? l.slice(l.indexOf('...') + 3) : l)).join(' '));
   const parts: string[] = [];
-  if (q.moves.length) parts.push(`jugada ${q.moves.map((m) => m.text).join(' o ')}`);
-  if (q.words.length) parts.push(`nombre «${q.words.join(' ')}»`);
+  if (q.moves.length) parts.push(tr('jugada {0}', q.moves.map((m) => m.text).join(tr(' o '))));
+  if (q.words.length) parts.push(tr('nombre «{0}»', q.words.join(' ')));
   const s = parts.join(', ');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

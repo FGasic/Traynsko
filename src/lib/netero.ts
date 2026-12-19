@@ -21,6 +21,7 @@ import { NETERO, neteroScore, scopeFingerprint, scopeLines, type NeteroDevice, t
 import { START_FEN } from './pgn';
 import type { OrderAlt, OrderAltFn } from '../../shared/order';
 import { FORJA } from '../../shared/forja';
+import { fixed } from './i18n';
 
 /** Chessground's move animation (Board.tsx): the position is not ready to read before it ends. */
 export const ANIM_MS = 180;
@@ -624,4 +625,4 @@ export function fmtDuration(ms: number): string {
 }
 
 /** 1834 ms → "1,8 s" (seconds with one decimal, Spanish style). */
-export const fmtSec = (ms: number) => `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+export const fmtSec = (ms: number) => `${fixed(ms / 1000, 1)} s`;

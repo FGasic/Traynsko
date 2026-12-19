@@ -1,5 +1,6 @@
 /** Accounts and medals: shared by the browser app and the server. */
 import type { Line } from './types';
+import { tl } from './tr';
 
 /** OAuth client id shown to the player on Lichess's consent screen (Lichess needs no registration). */
 export const LICHESS_CLIENT_ID = 'traynsko';
@@ -67,9 +68,9 @@ export function lineFingerprint(color: 'w' | 'b', line: Pick<Line, 'fen' | 'uci'
 export type Metal = 'plata' | 'oro' | 'bronce';
 export const METALS: Metal[] = ['plata', 'oro', 'bronce'];
 export const METAL: Record<Metal, { label: string; what: string }> = {
-  plata: { label: 'Plata', what: 'las 3 que más te jugarán' },
-  oro: { label: 'Oro', what: 'las 3 más fuertes del rival' },
-  bronce: { label: 'Bronce', what: 'las 3 más largas' },
+  plata: { label: tl('Plata'), what: tl('las 3 que más te jugarán') },
+  oro: { label: tl('Oro'), what: tl('las 3 más fuertes del rival') },
+  bronce: { label: tl('Bronce'), what: tl('las 3 más largas') },
 };
 /** How many lines get each medal. */
 export const PER_METAL = 3;

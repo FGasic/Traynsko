@@ -9,6 +9,7 @@
  */
 import { Chess } from 'chess.js';
 import type { Line } from './types';
+import { tr } from './tr';
 
 export const OWN = {
   /** lines in a repertoire someone builds (the master's own repertoires have no such limit) */
@@ -181,8 +182,8 @@ export function problems(entries: Entry[]): Problem[] {
   const walked: { e: Entry; plies: Ply[] }[] = [];
   for (const e of entries) {
     const plies = walk(e.line);
-    if (!plies) { out.push({ kind: 'illegal', ids: [e.id], message: `«${lineTitleOf(e.line)}» tiene una jugada no válida.` }); continue; }
-    if (!plies.some((p) => p.turn === e.color)) { out.push({ kind: 'no_own', ids: [e.id], message: `«${lineTitleOf(e.line)}» no tiene ninguna jugada de tu color.` }); continue; }
+    if (!plies) { out.push({ kind: 'illegal', ids: [e.id], message: tr('«{0}» tiene una jugada no válida.', lineTitleOf(e.line)) }); continue; }
+    if (!plies.some((p) => p.turn === e.color)) { out.push({ kind: 'no_own', ids: [e.id], message: tr('«{0}» no tiene ninguna jugada de tu color.', lineTitleOf(e.line)) }); continue; }
     walked.push({ e, plies });
   }
   // contained: sort by text; a line is contained in another exactly when the next one starts with it
@@ -190,7 +191,7 @@ export function problems(entries: Entry[]): Problem[] {
   for (let i = 0; i < sorted.length - 1; i++) {
     const a = sorted[i], b = sorted[i + 1];
     if (b.t === a.t || b.t.startsWith(a.t + ' ')) {
-      out.push({ kind: 'contained', ids: [a.w.e.id, b.w.e.id], message: b.t === a.t ? `«${lineTitleOf(a.w.e.line)}» está repetida.` : `«${lineTitleOf(a.w.e.line)}» ya está contenida en «${lineTitleOf(b.w.e.line)}».` });
+      out.push({ kind: 'contained', ids: [a.w.e.id, b.w.e.id], message: b.t === a.t ? tr('«{0}» está repetida.', lineTitleOf(a.w.e.line)) : tr('«{0}» ya está contenida en «{1}».', lineTitleOf(a.w.e.line), lineTitleOf(b.w.e.line)) });
     }
   }
   // contradictions: one move of yours per position (or another order of the same moves: «orden indistinto»)
@@ -213,7 +214,7 @@ export function problems(entries: Entry[]): Problem[] {
       if (clash) {
         out.push({
           kind: 'contradiction', ids: [e.id, clash.id],
-          message: `«${lineTitleOf(e.line)}» juega ${p.label} donde «${lineTitleOf(clash.line)}» juega ${clash.label}.`,
+          message: tr('«{0}» juega {1} donde «{2}» juega {3}.', lineTitleOf(e.line), p.label, lineTitleOf(clash.line), clash.label),
         });
         break;   // one contradiction per line is enough to explain it
       }
@@ -264,12 +265,12 @@ export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', l
   incoming.forEach((line, i) => {
     const plies = walkedIn[i];
     const it = items[i];
-    if (!plies) { it.state = 'illegal'; it.note = 'Tiene una jugada no válida.'; return; }
-    if (!plies.some((p) => p.turn === color)) { it.state = 'no_own'; it.note = 'No tiene ninguna jugada de tu color.'; return; }
+    if (!plies) { it.state = 'illegal'; it.note = tr('Tiene una jugada no válida.'); return; }
+    if (!plies.some((p) => p.turn === color)) { it.state = 'no_own'; it.note = tr('No tiene ninguna jugada de tu color.'); return; }
     const inSaved = saved.find((s) => containedIn(line, s.line));
-    if (inSaved) { it.state = 'exists'; it.note = lineText(inSaved.line) === texts[i] ? `Ya está: «${lineTitleOf(inSaved.line)}».` : `Ya está dentro de «${lineTitleOf(inSaved.line)}».`; return; }
+    if (inSaved) { it.state = 'exists'; it.note = lineText(inSaved.line) === texts[i] ? tr('Ya está: «{0}».', lineTitleOf(inSaved.line)) : tr('Ya está dentro de «{0}».', lineTitleOf(inSaved.line)); return; }
     const longer = incoming.findIndex((o, j) => j !== i && (texts[j] === texts[i] ? j < i : texts[j].startsWith(texts[i] + ' ')));
-    if (longer >= 0) { it.state = 'exists'; it.note = texts[longer] === texts[i] ? 'Repetida en el PGN.' : `Ya está dentro de «${lineTitleOf(incoming[longer])}».`; return; }
+    if (longer >= 0) { it.state = 'exists'; it.note = texts[longer] === texts[i] ? tr('Repetida en el PGN.') : tr('Ya está dentro de «{0}».', lineTitleOf(incoming[longer])); return; }
     it.replaces = saved.filter((s) => s.color === color && containedIn(s.line, line)).map((s) => s.id);
     if (it.replaces.length) it.state = 'extends';
   });
@@ -321,7 +322,7 @@ export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', l
       const otherName = savedHit.length ? lineTitleOf(savedHit[0].s.line) : lineTitleOf(incoming[inHit[0].j]);
       it.state = 'conflict';
       it.conflict = { label: first.mine.label, otherLabel: first.other.label, saved: savedHit.map((x) => x.s.id), incoming: inHit.map((x) => x.j) };
-      it.note = `Aquí juegas ${first.mine.label}; en «${otherName}» juegas ${first.other.label}.`;
+      it.note = tr('Aquí juegas {0}; en «{1}» juegas {2}.', first.mine.label, otherName, first.other.label);
       continue;
     }
     if (choice.off?.has(i)) continue;

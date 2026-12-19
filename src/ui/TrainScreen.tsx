@@ -20,6 +20,7 @@ import { lineFingerprint } from '../../shared/atlas';
 import { lineKey } from '../../shared/picks';
 import { nextInOrder, type OrderItem } from '../lib/picks';
 import { MedalBadge } from './Atlas';
+import { tr, tx, getLang } from '../lib/i18n';
 
 export interface SaveResult { ok: boolean; message: string }
 export interface AwardResult { isNew: boolean; count: number }
@@ -114,8 +115,8 @@ export function TrainScreen(p: Props) {
     const out: { rep: RepMeta; line: Line }[] = [];
     for (const rep of p.reps) for (const line of rep.lines) if (!p.off.has(lineKey(line))) out.push({ rep, line });
     return out;
-  }, [p.reps, p.off]);
-  const totalLines = useMemo(() => p.reps.reduce((n, r) => n + r.lines.length, 0), [p.reps]);
+  }, [p.reps, p.off, getLang()]);
+  const totalLines = useMemo(() => p.reps.reduce((n, r) => n + r.lines.length, 0), [p.reps, getLang()]);
 
   const s = sess.current;
   const userColor = s?.cfg.userColor ?? meta.current?.rep.color ?? 'w';
@@ -223,15 +224,15 @@ export function TrainScreen(p: Props) {
         },
         wrong() { /* handled in commit */ },
         alt(a) {
-          setBanner(`✓ Orden indistinto. ${a.text}`);
+          setBanner(tr('✓ Orden indistinto. {0}', a.text));
           setTimeout(() => setBanner((b) => (b?.startsWith('✓ Orden indistinto') ? null : b)), 3200);
         },
         phase() {
           sound.phase();
           const b = meta.current?.bot;
           const perfect = lineDone();
-          const head = perfect === 'new' ? 'Línea perfecta: emblema nuevo.' : perfect === 'again' ? 'Línea perfecta: emblema revalidado.' : 'Línea completada.';
-          setBanner(`${head} Ahora juegas contra ${b ? b.name : 'el bot'}.`);
+          const head = perfect === 'new' ? tr('Línea perfecta: emblema nuevo.') : perfect === 'again' ? tr('Línea perfecta: emblema revalidado.') : tr('Línea completada.');
+          setBanner(tr('{0} Ahora juegas contra {1}.', head, b ? b.name : tr('el bot')));
           setTimeout(() => setBanner(null), perfect ? 4200 : 3200);
         },
         end() {
@@ -243,8 +244,8 @@ export function TrainScreen(p: Props) {
         },
         engineError() { setEngineErr(true); },
         draw(kind) {
-          const name = meta.current?.bot.name ?? 'El bot';
-          setBanner(kind === 'declined' ? `${name} rechaza las tablas.` : `${name} te ofrece tablas.`);
+          const name = meta.current?.bot.name ?? tr('El bot');
+          setBanner(kind === 'declined' ? tr('{0} rechaza las tablas.', name) : tr('{0} te ofrece tablas.', name));
           setTimeout(() => setBanner(null), 3000);
         },
       },
@@ -278,7 +279,7 @@ export function TrainScreen(p: Props) {
     const ord = meta.current?.ord;
     begin();
     if (ord?.wrapped && ord.total > 1) {
-      setBanner('Vuelta completa: de nuevo la primera línea.');
+      setBanner(tr('Vuelta completa: de nuevo la primera línea.'));
       setTimeout(() => setBanner(null), 3200);
     }
   }
@@ -349,7 +350,7 @@ export function TrainScreen(p: Props) {
       const r = await pRef.current.onAwardMedal(m.rep, m.line, 'game');
       if (sess.current === owner) setMedal({ kind: 'earned', ...r });
     } catch (e: any) {
-      if (sess.current === owner) setMedal({ kind: 'error', message: e?.message ?? 'No se pudo registrar el emblema.' });
+      if (sess.current === owner) setMedal({ kind: 'error', message: e?.message ?? tr('No se pudo registrar el emblema.') });
     }
   }
 
@@ -434,13 +435,13 @@ export function TrainScreen(p: Props) {
   const busy = !!s && s.started && (s.phase !== 'over' || save.state === 'idle');
   useEffect(() => { p.onBusy(busy); }, [busy]);
 
-  const rows = useMemo(() => buildRows(s?.played ?? [], s?.startFen, s?.linePlies ?? 0), [s?.played.length, s, s?.linePlies]);
+  const rows = useMemo(() => buildRows(s?.played ?? [], s?.startFen, s?.linePlies ?? 0), [s?.played.length, s, s?.linePlies, getLang()]);
 
-  const outcomeText = s?.outcome === 'win' ? 'Ganaste' : s?.outcome === 'loss' ? 'Perdiste' : s?.outcome === 'draw' ? 'Tablas' : '';
+  const outcomeText = s?.outcome === 'win' ? tr('Ganaste') : s?.outcome === 'loss' ? tr('Perdiste') : s?.outcome === 'draw' ? tr('Tablas') : '';
   const userMoves = s ? s.played.filter((x) => x.by === 'user').length : 0;
 
   if (!p.linesLoaded) {
-    return <div class="train" ref={trainRef}><div class="board-col"><div class="board-placeholder"><div class="spinner" />Preparando tu repertorio…</div></div></div>;
+    return <div class="train" ref={trainRef}><div class="board-col"><div class="board-placeholder"><div class="spinner" />{tr('Preparando tu repertorio…')}</div></div></div>;
   }
 
   const hintable = phase === 'line' && !!s && s.started && s.attempts >= 3 && !hintMove;
@@ -450,7 +451,7 @@ export function TrainScreen(p: Props) {
       <div class="board-col">
         <PlayerStrip
           top
-          name={m && (revealed || m.bot.human) ? m.bot.name : 'Rival'}
+          name={m && (revealed || m.bot.human) ? m.bot.name : tr('Rival')}
           elo={elo}
           side={oppColor}
           session={s}
@@ -468,54 +469,54 @@ export function TrainScreen(p: Props) {
           {ready && (
             <div class="ready-layer">
               <div class="ready-card">
-                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />Comenzar partida</button>
-                <span class="ready-sub">Juegas con {userColor === 'w' ? 'blancas' : 'negras'}{opposite ? ' · color contrario' : ''}</span>
+                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />{tr('Comenzar partida')}</button>
+                <span class="ready-sub">{tr('Juegas con')} {userColor === 'w' ? tr('blancas') : tr('negras')}{opposite ? tr(' · color contrario') : ''}</span>
                 {m?.ord ? (
-                  <button type="button" class="ready-pick" onClick={() => p.goTo('library')} title="Orden y selección de líneas en la Biblioteca">
-                    {m.ord.total === 1 ? '1 línea elegida' : `En orden · línea ${m.ord.pos} de ${m.ord.total}`}
+                  <button type="button" class="ready-pick" onClick={() => p.goTo('library')} title={tr('Orden y selección de líneas en la Biblioteca')}>
+                    {m.ord.total === 1 ? tr('1 línea elegida') : tr('En orden · línea {0} de {1}', m.ord.pos, m.ord.total)}
                   </button>
                 ) : pool.length < totalLines && (
-                  <button type="button" class="ready-pick" onClick={() => p.goTo('library')} title="Elegir las líneas en la Biblioteca">
-                    {pool.length === 1 ? '1 línea elegida' : `${pool.length} de ${totalLines} líneas`}
+                  <button type="button" class="ready-pick" onClick={() => p.goTo('library')} title={tr('Elegir las líneas en la Biblioteca')}>
+                    {pool.length === 1 ? tr('1 línea elegida') : tr('{0} de {1} líneas', pool.length, totalLines)}
                   </button>
                 )}
                 {p.campaignPending && (
-                  <button type="button" class="ready-pick camp-pick" onClick={() => p.goTo('netero')} title="La Campaña de hoy está en la pestaña Netero">
-                    Campaña de hoy pendiente
+                  <button type="button" class="ready-pick camp-pick" onClick={() => p.goTo('netero')} title={tr('La Campaña de hoy está en la pestaña Netero')}>
+                    {tr('Campaña de hoy pendiente')}
                   </button>
                 )}
               </div>
-              <button type="button" class="gear-btn" aria-label="Opciones de la partida" title="Opciones de la partida" aria-haspopup="dialog" aria-expanded={optsOpen} onClick={() => setOptsOpen(true)}>
+              <button type="button" class="gear-btn" aria-label={tr('Opciones de la partida')} title={tr('Opciones de la partida')} aria-haspopup="dialog" aria-expanded={optsOpen} onClick={() => setOptsOpen(true)}>
                 <GearIcon size={20} />
               </button>
             </div>
           )}
           {promo && (
-            <div class="promo" role="dialog" aria-label="Elige la pieza de coronación">
+            <div class="promo" role="dialog" aria-label={tr('Elige la pieza de coronación')}>
               <div class="promo-card">
-                <span class="promo-title">Coronar como</span>
+                <span class="promo-title">{tr('Coronar como')}</span>
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((r) => (
-                    <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[r]} onClick={() => choosePromo(r)}>
+                    <button type="button" class="promo-piece" aria-label={{ q: tr('Dama'), r: tr('Torre'), b: tr('Alfil'), n: tr('Caballo') }[r]} onClick={() => choosePromo(r)}>
                       <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[r]} ${cgColor(userColor)}`} />
                     </button>
                   ))}
                 </div>
-                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>Cancelar</button>
+                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>{tr('Cancelar')}</button>
               </div>
             </div>
           )}
           {!s && pool.length === 0 && (
             <div class="board-empty">
               <div class="empty-card">
-                <span class="eyebrow">{p.reps.length ? 'Nada seleccionado' : 'Repertorio en preparación'}</span>
-                <h2>{p.reps.length ? 'Elige qué entrenar' : 'Aún no hay líneas aquí'}</h2>
+                <span class="eyebrow">{p.reps.length ? tr('Nada seleccionado') : tr('Repertorio en preparación')}</span>
+                <h2>{p.reps.length ? tr('Elige qué entrenar') : tr('Aún no hay líneas aquí')}</h2>
                 <p>{p.reps.length
-                  ? 'Todas las líneas de este repertorio están fuera del entrenamiento. Activa al menos una en la Biblioteca.'
-                  : p.isMaster ? 'Sube el primer PGN de este repertorio desde la Sala del maestro.' : 'Tu entrenador todavía no ha subido líneas a este repertorio. Vuelve a intentarlo más tarde.'}</p>
+                  ? tr('Todas las líneas de este repertorio están fuera del entrenamiento. Activa al menos una en la Biblioteca.')
+                  : p.isMaster ? tr('Sube el primer PGN de este repertorio desde la Sala del maestro.') : tr('Tu entrenador todavía no ha subido líneas a este repertorio. Vuelve a intentarlo más tarde.')}</p>
                 <div class="empty-actions">
-                  {p.reps.length > 0 && <button type="button" class="btn primary" onClick={() => p.goTo('library')}>Ir a la Biblioteca</button>}
-                  {!p.reps.length && p.isMaster && <button type="button" class="btn primary" onClick={p.onOpenMaster}>Abrir la Sala del maestro</button>}
+                  {p.reps.length > 0 && <button type="button" class="btn primary" onClick={() => p.goTo('library')}>{tr('Ir a la Biblioteca')}</button>}
+                  {!p.reps.length && p.isMaster && <button type="button" class="btn primary" onClick={p.onOpenMaster}>{tr('Abrir la Sala del maestro')}</button>}
                 </div>
               </div>
             </div>
@@ -559,48 +560,48 @@ export function TrainScreen(p: Props) {
       <aside class={`side-col ${confirmResign && phase === 'bot' ? 'confirming' : ''} ${phase === 'bot' && s?.drawOffer === 'bot' ? 'offering' : ''}`}>
         <section class={`status-card phase-${ready ? 'ready' : phase} ${hintable ? 'has-hint' : ''}`}>
           <div class="status-head">
-            {phase === 'line' && <span class="pill brass"><span class="lbl-long">I · Tu línea</span><span class="lbl-short">Línea</span></span>}
-            {phase === 'bot' && <span class="pill blue"><span class="lbl-long">II · Partida</span><span class="lbl-short">Partida</span></span>}
+            {phase === 'line' && <span class="pill brass"><span class="lbl-long">{tr('I · Tu línea')}</span><span class="lbl-short">{tr('Línea')}</span></span>}
+            {phase === 'bot' && <span class="pill blue"><span class="lbl-long">{tr('II · Partida')}</span><span class="lbl-short">{tr('Partida')}</span></span>}
             {phase === 'over' && <span class={`pill ${s?.outcome}`}>{outcomeText}<span class="lbl-long"> · {s?.result?.replace('1/2-1/2', '½–½')}</span></span>}
             {m && <span class="rep-name" title={m.rep.name}>{m.rep.name}</span>}
-            {m && <span class="tc" title="Ritmo de juego" aria-label={`Ritmo ${timeControl}`}><Icon name="clock" size={14} />{timeControl}</span>}
+            {m && <span class="tc" title={tr('Ritmo de juego')} aria-label={tr('Ritmo {0}', timeControl)}><Icon name="clock" size={14} />{timeControl}</span>}
           </div>
           {phase === 'line' && s && ready && (
-            <p class="status-text"><span class="lbl-long">Pulsa «Comenzar partida» cuando quieras.</span><span class="lbl-short">Lista</span></p>
+            <p class="status-text"><span class="lbl-long">{tr('Pulsa «Comenzar partida» cuando quieras.')}</span><span class="lbl-short">{tr('Lista')}</span></p>
           )}
           {phase === 'line' && s && !ready && (
             <p class="status-text">
               {s.userTurn
-                ? <><span class="lbl-long">Tu turno: juega la jugada {opposite ? 'de la línea' : 'de tu repertorio'}.</span><span class="lbl-short">Tu jugada</span></>
-                : <><span class="lbl-long">{opposite ? 'Tu repertorio responde…' : 'El rival responde con la línea…'}</span><span class="lbl-short">Responde…</span></>}
-              {s.mistakes > 0 && <span class="err-count"> · {s.mistakes}<span class="lbl-long"> {s.mistakes === 1 ? 'error' : 'errores'}</span><span class="lbl-short"> ✗</span></span>}
+                ? <><span class="lbl-long">{tr('Tu turno: juega la jugada')} {opposite ? tr('de la línea') : tr('de tu repertorio')}.</span><span class="lbl-short">{tr('Tu jugada')}</span></>
+                : <><span class="lbl-long">{opposite ? tr('Tu repertorio responde…') : tr('El rival responde con la línea…')}</span><span class="lbl-short">{tr('Responde…')}</span></>}
+              {s.mistakes > 0 && <span class="err-count"> · {s.mistakes}<span class="lbl-long"> {s.mistakes === 1 ? tr('error') : tr('errores')}</span><span class="lbl-short"> ✗</span></span>}
             </p>
           )}
           {phase === 'bot' && s && s.drawOffer !== 'bot' && (
             <p class="status-text">
               {s.drawOffer === 'user'
-                ? <><span class="lbl-long">Tablas ofrecidas: responderá con su jugada.</span><span class="lbl-short">Tablas ofrecidas…</span></>
-                : s.thinking ? <><span class="lbl-long">El bot está pensando…</span><span class="lbl-short">Pensando…</span></> : 'Tu turno.'}
-              {engineErr && <span class="err-count"> El motor no pudo cargarse en este dispositivo.</span>}
+                ? <><span class="lbl-long">{tr('Tablas ofrecidas: responderá con su jugada.')}</span><span class="lbl-short">{tr('Tablas ofrecidas…')}</span></>
+                : s.thinking ? <><span class="lbl-long">{tr('El bot está pensando…')}</span><span class="lbl-short">{tr('Pensando…')}</span></> : tr('Tu turno.')}
+              {engineErr && <span class="err-count"> {tr('El motor no pudo cargarse en este dispositivo.')}</span>}
             </p>
           )}
           {phase === 'bot' && s?.drawOffer === 'bot' && (
-            <div class="draw-offer" role="group" aria-label="Oferta de tablas">
-              <span class="status-text"><span class="lbl-long">{m?.bot.name} te ofrece tablas.</span><span class="lbl-short">¿Tablas?</span></span>
-              <button type="button" class="btn primary small" onClick={() => sess.current?.acceptDraw()}>Aceptar</button>
-              <button type="button" class="btn ghost small" onClick={() => sess.current?.declineDraw()}>Seguir</button>
+            <div class="draw-offer" role="group" aria-label={tr('Oferta de tablas')}>
+              <span class="status-text"><span class="lbl-long">{tr('{0} te ofrece tablas.', m?.bot.name ?? '')}</span><span class="lbl-short">{tr('¿Tablas?')}</span></span>
+              <button type="button" class="btn primary small" onClick={() => sess.current?.acceptDraw()}>{tr('Aceptar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => sess.current?.declineDraw()}>{tr('Seguir')}</button>
             </div>
           )}
           {phase === 'over' && !sheetOpen && (
-            <button type="button" class="btn primary block" onClick={() => setSheetOpen(true)}><span class="lbl-long">Ver resumen y guardar</span><span class="lbl-short">Resumen</span></button>
+            <button type="button" class="btn primary block" onClick={() => setSheetOpen(true)}><span class="lbl-long">{tr('Ver resumen y guardar')}</span><span class="lbl-short">{tr('Resumen')}</span></button>
           )}
           {hintable && (
-            <button type="button" class="btn ghost small" onClick={showHint}><Icon name="eye" size={16} /><span class="lbl-long">Ver la jugada</span><span class="lbl-short">Ver jugada</span></button>
+            <button type="button" class="btn ghost small" onClick={showHint}><Icon name="eye" size={16} /><span class="lbl-long">{tr('Ver la jugada')}</span><span class="lbl-short">{tr('Ver jugada')}</span></button>
           )}
         </section>
 
-        <section class="moves" aria-label="Jugadas" ref={movesRef}>
-          {rows.length === 0 && <p class="moves-empty">Las jugadas aparecerán aquí.</p>}
+        <section class="moves" aria-label={tr('Jugadas')} ref={movesRef}>
+          {rows.length === 0 && <p class="moves-empty">{tr('Las jugadas aparecerán aquí.')}</p>}
           {rows.map((r) => (
             <div class="move-row">
               <span class="mno">{r.no}.</span>
@@ -609,27 +610,27 @@ export function TrainScreen(p: Props) {
             </div>
           ))}
         </section>
-        <div class="legend"><span class="lg lg-line" />Línea de repertorio<span class="lg lg-free" />Partida libre</div>
+        <div class="legend">{tx('{0}Línea de repertorio{1}Partida libre', <span class="lg lg-line" />, <span class="lg lg-free" />)}</div>
 
         <section class="actions">
           {phase === 'line' && (
-            <button type="button" class="btn ghost" onClick={() => (ready ? skipLine() : nextLine())} disabled={pool.length === 0}><Icon name="skip" size={18} />Otra línea</button>
+            <button type="button" class="btn ghost" onClick={() => (ready ? skipLine() : nextLine())} disabled={pool.length === 0}><Icon name="skip" size={18} />{tr('Otra línea')}</button>
           )}
           {phase === 'bot' && !confirmResign && (
             <>
-              <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title="Ofrecer tablas" aria-label="Ofrecer tablas"><span class="half" aria-hidden="true">½</span><span class="lbl-long">Tablas</span></button>
-              <button type="button" class="btn ghost" title="Abandonar" aria-label="Abandonar" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">Abandonar</span></button>
+              <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title={tr('Ofrecer tablas')} aria-label={tr('Ofrecer tablas')}><span class="half" aria-hidden="true">½</span><span class="lbl-long">{tr('Tablas')}</span></button>
+              <button type="button" class="btn ghost" title={tr('Abandonar')} aria-label={tr('Abandonar')} onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">{tr('Abandonar')}</span></button>
             </>
           )}
           {phase === 'bot' && confirmResign && (
             <div class="confirm">
-              <span><span class="lbl-long">¿Abandonar la partida?</span><span class="lbl-short">¿Abandonar?</span></span>
-              <button type="button" class="btn danger small" onClick={() => { setConfirmResign(false); sess.current?.resign(); }}>Sí, abandonar</button>
-              <button type="button" class="btn ghost small" onClick={() => setConfirmResign(false)}>Seguir</button>
+              <span><span class="lbl-long">{tr('¿Abandonar la partida?')}</span><span class="lbl-short">{tr('¿Abandonar?')}</span></span>
+              <button type="button" class="btn danger small" onClick={() => { setConfirmResign(false); sess.current?.resign(); }}>{tr('Sí, abandonar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => setConfirmResign(false)}>{tr('Seguir')}</button>
             </div>
           )}
           {phase === 'over' && (
-            <button type="button" class="btn primary" onClick={nextLine}><Icon name="next" size={18} /><span class="lbl-long">Siguiente línea</span><span class="lbl-short">Siguiente</span></button>
+            <button type="button" class="btn primary" onClick={nextLine}><Icon name="next" size={18} /><span class="lbl-long">{tr('Siguiente línea')}</span><span class="lbl-short">{tr('Siguiente')}</span></button>
           )}
         </section>
       </aside>
@@ -689,7 +690,7 @@ export function PlayerStrip({ name, elo, side, session, thinking, top }: { name:
         <FitText cls="player-name" text={name} alts={top ? shorterNames(name) : []} />
         {elo !== undefined && <span class="player-elo">({elo})</span>}
         {/* the rival's strip keeps the dots' room even while it waits, so its name never jumps or gets cut when it starts thinking */}
-        {(top || thinking) && <span class={`thinking ${thinking ? '' : 'idle'}`} role={thinking ? 'status' : undefined} aria-label={thinking ? 'pensando' : undefined} aria-hidden={thinking ? undefined : 'true'}><i /><i /><i /></span>}
+        {(top || thinking) && <span class={`thinking ${thinking ? '' : 'idle'}`} role={thinking ? 'status' : undefined} aria-label={thinking ? tr('pensando') : undefined} aria-hidden={thinking ? undefined : 'true'}><i /><i /><i /></span>}
       </div>
       <ClockFace side={side} session={session} />
     </div>
@@ -700,7 +701,7 @@ export function PlayerStrip({ name, elo, side, session, thinking, top }: { name:
 function GameOptions({ settings, repColor, onUpdate, onStart, onClose, onMore }: {
   settings: Settings; repColor: 'w' | 'b'; onUpdate(p: Partial<Settings>): void; onStart(): void; onClose(): void; onMore(): void;
 }) {
-  const cn = (c: 'w' | 'b') => (c === 'w' ? 'Blancas' : 'Negras');
+  const cn = (c: 'w' | 'b') => (c === 'w' ? tr('Blancas') : tr('Negras'));
   const opp = repColor === 'w' ? 'b' : 'w';
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -709,26 +710,26 @@ function GameOptions({ settings, repColor, onUpdate, onStart, onClose, onMore }:
   }, []);
   return (
     <div class="sheet-backdrop light" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div class="sheet game-opts" role="dialog" aria-label="Opciones de la partida">
+      <div class="sheet game-opts" role="dialog" aria-label={tr('Opciones de la partida')}>
         <div class="go-head">
           <div>
-            <span class="eyebrow">Antes de empezar</span>
-            <h2>Opciones de la partida</h2>
+            <span class="eyebrow">{tr('Antes de empezar')}</span>
+            <h2>{tr('Opciones de la partida')}</h2>
           </div>
-          <button type="button" class="icon-btn" aria-label="Cerrar" onClick={onClose}><Icon name="x" size={20} /></button>
+          <button type="button" class="icon-btn" aria-label={tr('Cerrar')} onClick={onClose}><Icon name="x" size={20} /></button>
         </div>
         <div class="go-body">
           <div class="control">
-            <label class="field-label" for="go-elo">Fuerza del bot</label>
+            <label class="field-label" for="go-elo">{tr('Fuerza del bot')}</label>
             <div class="range-row">
               <input id="go-elo" type="range" min={1800} max={2800} step={50} value={settings.elo} onInput={(e) => onUpdate({ elo: Number((e.target as HTMLInputElement).value) })} />
               <output class="range-out" for="go-elo">{settings.elo}</output>
             </div>
           </div>
           <div class="control">
-            <span class="field-label">Tu color</span>
-            <div class="color-pick" role="radiogroup" aria-label="Tu color">
-              {([['rep', repColor, 'del repertorio'], ['opposite', opp, 'contrario']] as const).map(([mode, c, note]) => (
+            <span class="field-label">{tr('Tu color')}</span>
+            <div class="color-pick" role="radiogroup" aria-label={tr('Tu color')}>
+              {([['rep', repColor, tr('del repertorio')], ['opposite', opp, tr('contrario')]] as const).map(([mode, c, note]) => (
                 <button type="button" role="radio" aria-checked={settings.colorMode === mode} class={settings.colorMode === mode ? 'active' : ''} onClick={() => onUpdate({ colorMode: mode })}>
                   <span class={`piece-dot ${c === 'w' ? 'white' : 'black'}`} aria-hidden="true" />
                   <span class="cp-text"><b>{cn(c)}</b><small>{note}</small></span>
@@ -737,12 +738,12 @@ function GameOptions({ settings, repColor, onUpdate, onStart, onClose, onMore }:
             </div>
           </div>
           <div class="control control-inline">
-            <span class="field-label">Líneas</span>
-            <Segmented id="go-order" value={settings.lineOrder} options={[{ value: 'random', label: 'Al azar' }, { value: 'ordered', label: 'En orden' }]} onChange={(v) => onUpdate({ lineOrder: v })} />
+            <span class="field-label">{tr('Líneas')}</span>
+            <Segmented id="go-order" value={settings.lineOrder} options={[{ value: 'random', label: tr('Al azar') }, { value: 'ordered', label: tr('En orden') }]} onChange={(v) => onUpdate({ lineOrder: v })} />
           </div>
           <div class="control">
-            <span class="field-label">Ritmo</span>
-            <div class="chips" role="radiogroup" aria-label="Ritmo">
+            <span class="field-label">{tr('Ritmo')}</span>
+            <div class="chips" role="radiogroup" aria-label={tr('Ritmo')}>
               {TIME_PRESETS.map(([mi, inc]) => {
                 const on = settings.baseMin === mi && settings.incSec === inc;
                 return <button type="button" role="radio" aria-checked={on} class={`chip mono ${on ? 'active' : ''}`} onClick={() => onUpdate({ baseMin: mi, incSec: inc })}>{mi}+{inc}</button>;
@@ -751,8 +752,8 @@ function GameOptions({ settings, repColor, onUpdate, onStart, onClose, onMore }:
           </div>
         </div>
         <div class="sheet-foot">
-          <button type="button" class="btn ghost go-more" onClick={onMore} aria-label="Más ajustes" title="Más ajustes"><Icon name="sliders" size={18} /><span class="go-more-lbl">Más ajustes</span></button>
-          <button type="button" class="btn primary go-start" onClick={onStart}><Icon name="play" size={18} />Comenzar partida</button>
+          <button type="button" class="btn ghost go-more" onClick={onMore} aria-label={tr('Más ajustes')} title={tr('Más ajustes')}><Icon name="sliders" size={18} /><span class="go-more-lbl">{tr('Más ajustes')}</span></button>
+          <button type="button" class="btn primary go-start" onClick={onStart}><Icon name="play" size={18} />{tr('Comenzar partida')}</button>
         </div>
       </div>
     </div>
@@ -766,7 +767,7 @@ function ClockFace({ side, session }: { side: 'w' | 'b'; session: Session | null
   const ms = session.clock.left(side);
   const active = session.clock.running === side && session.phase !== 'over';
   const low = ms < 20_000;
-  return <div class={`clock ${active ? 'active' : ''} ${low && active ? 'low' : ''}`} aria-label="Reloj">{fmtClock(ms)}</div>;
+  return <div class={`clock ${active ? 'active' : ''} ${low && active ? 'low' : ''}`} aria-label={tr('Reloj')}>{fmtClock(ms)}</div>;
 }
 
 export interface Row { no: number; w?: PlayedMove | null; b?: PlayedMove; wc: string; bc: string }
@@ -794,14 +795,14 @@ function EndSheet(props: {
   const { line, bot, save } = props;
   return (
     <div class="sheet-backdrop">
-      <div class="sheet" role="dialog" aria-label="Resumen de la partida">
+      <div class="sheet" role="dialog" aria-label={tr('Resumen de la partida')}>
         <div class={`sheet-result ${props.outcome}`}>
           <span class="result-big">{props.outcomeText}</span>
-          <span class="result-sub">{props.termination} · {props.result.replace('1/2-1/2', '½–½')}</span>
+          <span class="result-sub">{tr(props.termination)} · {props.result.replace('1/2-1/2', '½–½')}</span>
         </div>
         <div class="sheet-block">
-          <span class="eyebrow">Variante jugada{line.event ? ` · ${line.event}` : ''}</span>
-          <h3 class="variant-title">{line.white || 'Sin nombre'}</h3>
+          <span class="eyebrow">{tr('Variante jugada')}{line.event ? ` · ${line.event}` : ''}</span>
+          <h3 class="variant-title">{line.white || tr('Sin nombre')}</h3>
           {line.black && line.black !== '?' && <span class="variant-sub">{line.black}</span>}
         </div>
         <MedalNote medal={props.medal} color={props.color} onRetry={props.onRetryMedal} onOpenAtlas={props.onOpenAtlas} />
@@ -810,38 +811,38 @@ function EndSheet(props: {
             <BotAvatar bot={bot} size={40} />
             <div>
               <span class="bot-name">{bot.name}</span>
-              <span class="bot-meta">{bot.styleLabel} · ≈{props.elo}</span>
+              <span class="bot-meta">{tr(bot.styleLabel)} · ≈{props.elo}</span>
             </div>
           </div>
           <dl class="stats">
-            <div><dt>Errores en la línea</dt><dd>{props.mistakes}</dd></div>
-            <div><dt>Jugadas de línea</dt><dd>{Math.ceil(props.linePlies / 2)}</dd></div>
-            {props.hints > 0 && <div><dt>Ayudas usadas</dt><dd>{props.hints}</dd></div>}
+            <div><dt>{tr('Errores en la línea')}</dt><dd>{props.mistakes}</dd></div>
+            <div><dt>{tr('Jugadas de línea')}</dt><dd>{Math.ceil(props.linePlies / 2)}</dd></div>
+            {props.hints > 0 && <div><dt>{tr('Ayudas usadas')}</dt><dd>{props.hints}</dd></div>}
           </dl>
         </div>
 
         {save.state === 'idle' && (
           <div class="save-ask">
-            <p>¿Guardar esta partida en tu registro?</p>
+            <p>{tr('¿Guardar esta partida en tu registro?')}</p>
             {save.res && !save.res.ok && <p class="save-msg bad">{save.res.message}</p>}
             <div class="save-actions">
-              <button type="button" class="btn primary" onClick={props.onSave}><Icon name="check" size={18} />Guardar</button>
-              <button type="button" class="btn ghost" onClick={props.onDiscard}>No guardar</button>
+              <button type="button" class="btn primary" onClick={props.onSave}><Icon name="check" size={18} />{tr('Guardar')}</button>
+              <button type="button" class="btn ghost" onClick={props.onDiscard}>{tr('No guardar')}</button>
             </div>
           </div>
         )}
-        {save.state === 'saving' && <div class="save-ask"><p class="save-msg"><span class="spinner small" />Guardando…</p></div>}
+        {save.state === 'saving' && <div class="save-ask"><p class="save-msg">{tx('{0}Guardando…', <span class="spinner small" />)}</p></div>}
         {save.state === 'saved' && save.res && (
           <div class="save-ask">
             <p class="save-msg good"><Icon name="check" size={16} />{save.res.message}</p>
-            <button type="button" class="btn ghost small" onClick={props.onOpenGames}>Ver en Partidas</button>
+            <button type="button" class="btn ghost small" onClick={props.onOpenGames}>{tr('Ver en Partidas')}</button>
           </div>
         )}
-        {save.state === 'discarded' && <div class="save-ask"><p class="save-msg">Partida descartada.</p></div>}
+        {save.state === 'discarded' && <div class="save-ask"><p class="save-msg">{tr('Partida descartada.')}</p></div>}
 
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={props.onClose}>Ver tablero</button>
-          <button type="button" class="btn primary" onClick={props.onNext} disabled={save.state === 'saving'}>Siguiente línea<Icon name="next" size={18} /></button>
+          <button type="button" class="btn ghost" onClick={props.onClose}>{tr('Ver tablero')}</button>
+          <button type="button" class="btn primary" onClick={props.onNext} disabled={save.state === 'saving'}>{tr('Siguiente línea')}<Icon name="next" size={18} /></button>
         </div>
       </div>
     </div>
@@ -855,24 +856,24 @@ function MedalNote({ medal, color, onRetry, onOpenAtlas }: { medal: MedalState; 
       <div class={`medal-note ${medal.isNew ? 'new' : ''}`}>
         <MedalBadge state="earned" color={color} size={38} />
         <div class="mn-text">
-          <strong>{medal.isNew ? 'Emblema nuevo en tu Atlas' : 'Emblema revalidado'}</strong>
-          <span>{medal.isNew ? 'Línea completada sin errores desde la jugada 1.' : `Llevas ${medal.count} repasos perfectos de esta línea.`}</span>
+          <strong>{medal.isNew ? tr('Emblema nuevo en tu Atlas') : tr('Emblema revalidado')}</strong>
+          <span>{medal.isNew ? tr('Línea completada sin errores desde la jugada 1.') : tr('Llevas {0} repasos perfectos de esta línea.', medal.count)}</span>
         </div>
-        <button type="button" class="btn ghost small" onClick={onOpenAtlas}>Ver Atlas</button>
+        <button type="button" class="btn ghost small" onClick={onOpenAtlas}>{tr('Ver Atlas')}</button>
       </div>
     );
   }
-  if (medal.kind === 'pending') return <div class="medal-note"><span class="spinner small" /><div class="mn-text"><span>Registrando el emblema…</span></div></div>;
+  if (medal.kind === 'pending') return <div class="medal-note"><span class="spinner small" /><div class="mn-text"><span>{tr('Registrando el emblema…')}</span></div></div>;
   if (medal.kind === 'error') {
     return (
       <div class="medal-note bad">
-        <div class="mn-text"><strong>No se pudo registrar el emblema</strong><span>{medal.message}</span></div>
-        <button type="button" class="btn ghost small" onClick={onRetry}>Reintentar</button>
+        <div class="mn-text"><strong>{tr('No se pudo registrar el emblema')}</strong><span>{medal.message}</span></div>
+        <button type="button" class="btn ghost small" onClick={onRetry}>{tr('Reintentar')}</button>
       </div>
     );
   }
   if (medal.kind === 'guest') {
-    return <div class="medal-note muted"><MedalBadge state="hidden" color={color} size={34} /><div class="mn-text"><strong>Línea perfecta</strong><span>Entra con Lichess (en Ajustes) para ganar su emblema.</span></div></div>;
+    return <div class="medal-note muted"><MedalBadge state="hidden" color={color} size={34} /><div class="mn-text"><strong>{tr('Línea perfecta')}</strong><span>{tr('Entra con Lichess (en Ajustes) para ganar su emblema.')}</span></div></div>;
   }
-  return <div class="medal-note muted"><MedalBadge state="hidden" color={color} size={34} /><div class="mn-text"><strong>Línea perfecta desde la jugada {medal.startMove}</strong><span>Los emblemas solo cuentan si empiezas en la jugada 1.</span></div></div>;
+  return <div class="medal-note muted"><MedalBadge state="hidden" color={color} size={34} /><div class="mn-text"><strong>{tr('Línea perfecta desde la jugada {0}', medal.startMove)}</strong><span>{tr('Los emblemas solo cuentan si empiezas en la jugada 1.')}</span></div></div>;
 }

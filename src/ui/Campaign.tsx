@@ -17,9 +17,10 @@ import { useBoardFit } from '../lib/fit';
 import type { Line, RepMeta } from '../../shared/types';
 import { CAMPAIGN, streakToday, type CampaignOutcome, type CampaignResult, type CampaignView } from '../../shared/campaign';
 import { notaText } from '../../shared/netero';
+import { tr, tx, tl, getLang, plural } from '../lib/i18n';
 
-const RESULT_TEXT: Record<CampaignResult, string> = { win: 'Ganaste', draw: 'Tablas', loss: 'Perdiste' };
-const dias = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`;
+const RESULT_TEXT: Record<CampaignResult, string> = { win: tl('Ganaste'), draw: tl('Tablas'), loss: tl('Perdiste') };
+const dias = (n: number) => plural(n, 'día', 'días');
 
 
 export interface GameEnd { result: CampaignResult; moves: number; resigned: boolean; game: NewGame }
@@ -42,18 +43,18 @@ export function CampaignCard(p: {
   const [start, setStart] = useState(CAMPAIGN.startDefault);
   if (!p.account) {
     return (
-      <section class="panel nt-card camp-card" aria-label="Campaña de hoy">
-        <div class="panel-head"><h2 class="section-title">Campaña de hoy</h2></div>
-        <p class="help">Cada día: un Netero de 3 líneas y una partida completa contra Trayner desde el final de una de ellas. Tu racha y el nivel del rival se guardan con tu cuenta.</p>
-        <div class="row-actions"><button type="button" class="btn primary" onClick={p.onLogin} disabled={p.signingIn}><Icon name="login" size={18} />{p.signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button></div>
+      <section class="panel nt-card camp-card" aria-label={tr('Campaña de hoy')}>
+        <div class="panel-head"><h2 class="section-title">{tr('Campaña de hoy')}</h2></div>
+        <p class="help">{tr('Cada día: un Netero de 3 líneas y una partida completa contra Trayner desde el final de una de ellas. Tu racha y el nivel del rival se guardan con tu cuenta.')}</p>
+        <div class="row-actions"><button type="button" class="btn primary" onClick={p.onLogin} disabled={p.signingIn}><Icon name="login" size={18} />{p.signingIn ? tr('Conectando…') : tr('Entrar con Lichess')}</button></div>
       </section>
     );
   }
   if (!p.view) {
     return (
-      <section class="panel nt-card camp-card" aria-label="Campaña de hoy">
-        <div class="panel-head"><h2 class="section-title">Campaña de hoy</h2></div>
-        {p.error ? <p class="notice bad">{p.error} <button type="button" class="btn ghost small" onClick={p.onRetry}>Reintentar</button></p> : <div class="loading"><div class="spinner" />Cargando la Campaña…</div>}
+      <section class="panel nt-card camp-card" aria-label={tr('Campaña de hoy')}>
+        <div class="panel-head"><h2 class="section-title">{tr('Campaña de hoy')}</h2></div>
+        {p.error ? <p class="notice bad">{p.error} <button type="button" class="btn ghost small" onClick={p.onRetry}>{tr('Reintentar')}</button></p> : <div class="loading"><div class="spinner" />{tr('Cargando la Campaña…')}</div>}
       </section>
     );
   }
@@ -64,41 +65,41 @@ export function CampaignCard(p: {
   const inProgress = !!local && local.phase !== 'done';
   const level = local && inProgress ? local.level : campaign?.level ?? start;
   const todayEntry = campaign?.history.slice().reverse().find((h) => h.day === p.today);
-  const status = inProgress ? 'En curso' : doneHere ? 'Completada' : 'Pendiente';
-  const next = st.rewards.includes('board-campana') ? `${dias(st.nextTruce)} para la próxima tregua` : `Tablero exclusivo con 7 días de racha · faltan ${Math.max(1, 7 - st.cur)}`;
-  const continueLabel = !local ? '' : local.phase === 'memory' ? 'Continuar la memoria' : local.phase === 'game' ? (local.game ? 'Continuar la partida' : 'Jugar la partida') : 'Guardar el resultado';
+  const status = inProgress ? tr('En curso') : doneHere ? tr('Completada') : tr('Pendiente');
+  const next = st.rewards.includes('board-campana') ? tr('{0} para la próxima tregua', dias(st.nextTruce)) : tr('Tablero exclusivo con 7 días de racha · faltan {0}', Math.max(1, 7 - st.cur));
+  const continueLabel = !local ? '' : local.phase === 'memory' ? tr('Continuar la memoria') : local.phase === 'game' ? (local.game ? tr('Continuar la partida') : tr('Jugar la partida')) : tr('Guardar el resultado');
   return (
-    <section class={`panel nt-card camp-card ${doneHere && !inProgress ? 'done' : ''}`} aria-label="Campaña de hoy">
+    <section class={`panel nt-card camp-card ${doneHere && !inProgress ? 'done' : ''}`} aria-label={tr('Campaña de hoy')}>
       <div class="panel-head">
-        <h2 class="section-title">Campaña de hoy</h2>
+        <h2 class="section-title">{tr('Campaña de hoy')}</h2>
         <span class={`pill ${doneHere && !inProgress ? 'win' : inProgress ? 'blue' : 'brass'}`}>{status}</span>
       </div>
       <div class="camp-stats">
-        <div><b>{st.cur}</b><span>{st.cur === 1 ? 'día de racha' : 'días de racha'}</span></div>
-        <div><b>{st.truces}<small> / {CAMPAIGN.truceMax}</small></b><span>{st.truces === 1 ? 'tregua' : 'treguas'}</span></div>
-        <div><b>{level}</b><span>{campaign || inProgress ? 'nivel del rival' : 'nivel inicial'}</span></div>
-        <div><b>{st.best}</b><span>mejor racha</span></div>
+        <div><b>{st.cur}</b><span>{st.cur === 1 ? tr('día de racha') : tr('días de racha')}</span></div>
+        <div><b>{st.truces}<small> / {CAMPAIGN.truceMax}</small></b><span>{st.truces === 1 ? tr('tregua') : tr('treguas')}</span></div>
+        <div><b>{level}</b><span>{campaign || inProgress ? tr('nivel del rival') : tr('nivel inicial')}</span></div>
+        <div><b>{st.best}</b><span>{tr('mejor racha')}</span></div>
       </div>
-      {!doneHere && !inProgress && <p class="help">Un Netero de 3 líneas y una partida completa {CAMPAIGN.baseMin}+{CAMPAIGN.incSec} contra Trayner desde el final de una de ellas. El rival sube 50 si ganas y baja 50 si pierdes.</p>}
+      {!doneHere && !inProgress && <p class="help">{tr('Un Netero de 3 líneas y una partida completa {0}+{1} contra Trayner desde el final de una de ellas. El rival sube 50 si ganas y baja 50 si pierdes.', CAMPAIGN.baseMin, CAMPAIGN.incSec)}</p>}
       {doneHere && !inProgress && todayEntry && (
         <p class="camp-today">
-          <Icon name="check" size={16} />Hoy: {RESULT_TEXT[todayEntry.result].toLowerCase()} contra {todayEntry.rival} · rival {todayEntry.level} → {todayEntry.after}
-          {todayEntry.nota !== null && <> · memoria {notaText(todayEntry.nota)}</>}
-          {!todayEntry.counted && <> · sin racha (abandono antes de la jugada {CAMPAIGN.minResignMove})</>}
+          <Icon name="check" size={16} />{tr('Hoy: {0} contra {1} · rival {2} → {3}', tr(RESULT_TEXT[todayEntry.result]).toLowerCase(), todayEntry.rival, todayEntry.level, todayEntry.after)}
+          {todayEntry.nota !== null && <> {tr('· memoria {0}', notaText(todayEntry.nota))}</>}
+          {!todayEntry.counted && <> {tr('· sin racha (abandono antes de la jugada {0})', CAMPAIGN.minResignMove)}</>}
         </p>
       )}
       {!campaign && !inProgress && !doneHere && (
         <div class="control camp-start">
-          <span class="field-label">Nivel inicial del rival</span>
+          <span class="field-label">{tr('Nivel inicial del rival')}</span>
           <Segmented id="camp-start" value={String(start)} options={CAMPAIGN.startChoices.map((n) => ({ value: String(n), label: String(n) }))} onChange={(v) => setStart(Number(v))} />
-          <p class="help">Solo se elige una vez; después el nivel lo mueven tus resultados.</p>
+          <p class="help">{tr('Solo se elige una vez; después el nivel lo mueven tus resultados.')}</p>
         </div>
       )}
       <div class="row-actions camp-actions">
         {inProgress && <button type="button" class="btn primary" onClick={p.onContinue}><Icon name="play" size={18} />{continueLabel}</button>}
-        {!inProgress && !doneHere && <button type="button" class="btn primary" disabled={!p.hasLines} onClick={() => p.onStart(campaign ? undefined : start)}><Icon name="play" size={18} />Empezar la Campaña</button>}
-        {!inProgress && doneHere && <span class="hint-text">Vuelve mañana para la siguiente.</span>}
-        <span class="camp-next">{st.doneToday ? 'Racha de hoy: hecha' : next}</span>
+        {!inProgress && !doneHere && <button type="button" class="btn primary" disabled={!p.hasLines} onClick={() => p.onStart(campaign ? undefined : start)}><Icon name="play" size={18} />{tr('Empezar la Campaña')}</button>}
+        {!inProgress && doneHere && <span class="hint-text">{tr('Vuelve mañana para la siguiente.')}</span>}
+        <span class="camp-next">{st.doneToday ? tr('Racha de hoy: hecha') : next}</span>
       </div>
     </section>
   );
@@ -209,7 +210,7 @@ export function CampaignGame(p: {
         end() { sync(); sound.end(); releaseWake(); setTimeout(finished, 300); },
         engineError() { setEngineErr(true); },
         draw(kind) {
-          setBanner(kind === 'declined' ? `${x.rival} rechaza las tablas.` : `${x.rival} te ofrece tablas.`);
+          setBanner(kind === 'declined' ? tr('{0} rechaza las tablas.', x.rival) : tr('{0} te ofrece tablas.', x.rival));
           setTimeout(() => setBanner(null), 3000);
         },
       },
@@ -282,7 +283,7 @@ export function CampaignGame(p: {
   const over = s?.phase === 'over';
   const userColor = p.rep.color;
   const oppColor = userColor === 'w' ? 'b' : 'w';
-  const rows = useMemo(() => buildRows(s?.played ?? [], s?.startFen, s?.linePlies ?? 0), [s?.played.length, s]);
+  const rows = useMemo(() => buildRows(s?.played ?? [], s?.startFen, s?.linePlies ?? 0), [s?.played.length, s, getLang()]);
   const early = !!s && s.chess.moveNumber() < CAMPAIGN.minResignMove;
 
   return (
@@ -300,57 +301,57 @@ export function CampaignGame(p: {
           {ready && (
             <div class="ready-layer">
               <div class="ready-card">
-                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />{p.restore?.moves.length ? 'Continuar la partida' : 'Comenzar la partida'}</button>
-                <span class="ready-sub">Campaña · {p.rival} ({p.level}) · {CAMPAIGN.baseMin}+{CAMPAIGN.incSec}</span>
+                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />{p.restore?.moves.length ? tr('Continuar la partida') : tr('Comenzar la partida')}</button>
+                <span class="ready-sub">{tr('Campaña · {0} ({1}) · {2}+{3}', p.rival, p.level, CAMPAIGN.baseMin, CAMPAIGN.incSec)}</span>
               </div>
             </div>
           )}
           {promo && (
-            <div class="promo" role="dialog" aria-label="Elige la pieza de coronación">
+            <div class="promo" role="dialog" aria-label={tr('Elige la pieza de coronación')}>
               <div class="promo-card">
-                <span class="promo-title">Coronar como</span>
+                <span class="promo-title">{tr('Coronar como')}</span>
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((role) => (
-                    <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[role]} onClick={() => choosePromo(role)}>
+                    <button type="button" class="promo-piece" aria-label={{ q: tr('Dama'), r: tr('Torre'), b: tr('Alfil'), n: tr('Caballo') }[role]} onClick={() => choosePromo(role)}>
                       <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${cgColor(userColor)}`} />
                     </button>
                   ))}
                 </div>
-                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>Cancelar</button>
+                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>{tr('Cancelar')}</button>
               </div>
             </div>
           )}
           {banner && <div class="banner" role="status">{banner}</div>}
         </div>
-        <PlayerStrip name={p.playerName || 'Tú'} side={userColor} session={s} thinking={false} />
+        <PlayerStrip name={p.playerName || tr('Tú')} side={userColor} session={s} thinking={false} />
       </div>
 
       <aside class={`side-col ${confirmResign ? 'confirming' : ''} ${s?.drawOffer === 'bot' ? 'offering' : ''}`}>
         <section class={`status-card phase-${ready ? 'ready' : over ? 'over' : 'bot'}`}>
           <div class="status-head">
-            <span class="pill blue"><span class="lbl-long">Campaña · Partida</span><span class="lbl-short">Partida</span></span>
+            <span class="pill blue"><span class="lbl-long">{tr('Campaña · Partida')}</span><span class="lbl-short">{tr('Partida')}</span></span>
             <span class="rep-name" title={p.rep.name}>{p.rep.name}</span>
-            <span class="tc" title="Ritmo de juego"><Icon name="clock" size={14} />{CAMPAIGN.baseMin}+{CAMPAIGN.incSec}</span>
+            <span class="tc" title={tr('Ritmo de juego')}><Icon name="clock" size={14} />{CAMPAIGN.baseMin}+{CAMPAIGN.incSec}</span>
           </div>
           {s?.drawOffer === 'bot' ? (
-            <div class="draw-offer" role="group" aria-label="Oferta de tablas">
-              <span class="status-text"><span class="lbl-long">{p.rival} te ofrece tablas.</span><span class="lbl-short">¿Tablas?</span></span>
-              <button type="button" class="btn primary small" onClick={() => sess.current?.acceptDraw()}>Aceptar</button>
-              <button type="button" class="btn ghost small" onClick={() => sess.current?.declineDraw()}>Seguir</button>
+            <div class="draw-offer" role="group" aria-label={tr('Oferta de tablas')}>
+              <span class="status-text"><span class="lbl-long">{tr('{0} te ofrece tablas.', p.rival)}</span><span class="lbl-short">{tr('¿Tablas?')}</span></span>
+              <button type="button" class="btn primary small" onClick={() => sess.current?.acceptDraw()}>{tr('Aceptar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => sess.current?.declineDraw()}>{tr('Seguir')}</button>
             </div>
           ) : (
             <p class="status-text">
-              {ready ? <><span class="lbl-long">La línea ya está jugada: la partida empieza aquí.</span><span class="lbl-short">Lista</span></>
-                : over ? <span>Partida terminada.</span>
-                : s?.drawOffer === 'user' ? <><span class="lbl-long">Tablas ofrecidas: responderá con su jugada.</span><span class="lbl-short">Tablas ofrecidas…</span></>
-                : s?.thinking ? <><span class="lbl-long">{p.rival} está pensando…</span><span class="lbl-short">Pensando…</span></>
-                : 'Tu turno.'}
-              {engineErr && <span class="err-count"> El motor no pudo cargarse en este dispositivo.</span>}
+              {ready ? <><span class="lbl-long">{tr('La línea ya está jugada: la partida empieza aquí.')}</span><span class="lbl-short">{tr('Lista')}</span></>
+                : over ? <span>{tr('Partida terminada.')}</span>
+                : s?.drawOffer === 'user' ? <><span class="lbl-long">{tr('Tablas ofrecidas: responderá con su jugada.')}</span><span class="lbl-short">{tr('Tablas ofrecidas…')}</span></>
+                : s?.thinking ? <><span class="lbl-long">{tr('{0} está pensando…', p.rival)}</span><span class="lbl-short">{tr('Pensando…')}</span></>
+                : tr('Tu turno.')}
+              {engineErr && <span class="err-count"> {tr('El motor no pudo cargarse en este dispositivo.')}</span>}
             </p>
           )}
         </section>
 
-        <section class="moves" aria-label="Jugadas" ref={movesRef}>
+        <section class="moves" aria-label={tr('Jugadas')} ref={movesRef}>
           {rows.map((r) => (
             <div class="move-row">
               <span class="mno">{r.no}.</span>
@@ -363,18 +364,18 @@ export function CampaignGame(p: {
         <section class="actions">
           {!ready && !over && !confirmResign && (
             <>
-              <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title="Ofrecer tablas" aria-label="Ofrecer tablas"><span class="half" aria-hidden="true">½</span><span class="lbl-long">Tablas</span></button>
-              <button type="button" class="btn ghost" title="Abandonar" aria-label="Abandonar" onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">Abandonar</span></button>
+              <button type="button" class="btn ghost" onClick={() => sess.current?.offerDraw()} disabled={!s?.canOfferDraw} title={tr('Ofrecer tablas')} aria-label={tr('Ofrecer tablas')}><span class="half" aria-hidden="true">½</span><span class="lbl-long">{tr('Tablas')}</span></button>
+              <button type="button" class="btn ghost" title={tr('Abandonar')} aria-label={tr('Abandonar')} onClick={() => setConfirmResign(true)}><Icon name="flag" size={18} /><span class="lbl-long">{tr('Abandonar')}</span></button>
             </>
           )}
           {confirmResign && (
             <div class="confirm">
               <span>
-                <span class="lbl-long">{early ? `Antes de la jugada ${CAMPAIGN.minResignMove}, abandonar no cuenta para la racha. ¿Abandonar?` : '¿Abandonar la partida?'}</span>
-                <span class="lbl-short">{early ? 'Sin racha. ¿Abandonar?' : '¿Abandonar?'}</span>
+                <span class="lbl-long">{early ? tr('Antes de la jugada {0}, abandonar no cuenta para la racha. ¿Abandonar?', CAMPAIGN.minResignMove) : tr('¿Abandonar la partida?')}</span>
+                <span class="lbl-short">{early ? tr('Sin racha. ¿Abandonar?') : tr('¿Abandonar?')}</span>
               </span>
-              <button type="button" class="btn danger small" onClick={() => { setConfirmResign(false); sess.current?.resign(); }}>Sí, abandonar</button>
-              <button type="button" class="btn ghost small" onClick={() => setConfirmResign(false)}>Seguir</button>
+              <button type="button" class="btn danger small" onClick={() => { setConfirmResign(false); sess.current?.resign(); }}>{tr('Sí, abandonar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => setConfirmResign(false)}>{tr('Seguir')}</button>
             </div>
           )}
         </section>
@@ -402,40 +403,40 @@ export function CampaignResultSheet(p: {
   if (!f) return null;
   return (
     <div class="sheet-backdrop">
-      <div class="sheet camp-result" role="dialog" aria-label="Resultado de la Campaña">
+      <div class="sheet camp-result" role="dialog" aria-label={tr('Resultado de la Campaña')}>
         <div class={`sheet-result ${f.result}`}>
-          <span class="eyebrow">Campaña · {p.local.rival}</span>
-          <span class="result-big">{RESULT_TEXT[f.result]}</span>
-          {o && <span class="result-sub">Rival {o.before} → <b>{o.after}</b>{o.after > o.before ? ' · sube' : o.after < o.before ? ' · baja' : ''}</span>}
+          <span class="eyebrow">{tr('Campaña · {0}', p.local.rival)}</span>
+          <span class="result-big">{tr(RESULT_TEXT[f.result])}</span>
+          {o && <span class="result-sub">{tx('Rival {0} → {1}', o.before, <b>{o.after}</b>)}{o.after > o.before ? tr(' · sube') : o.after < o.before ? tr(' · baja') : ''}</span>}
         </div>
         <dl class="nt-facts camp-facts">
-          <div><dt>Memoria</dt><dd>{p.local.nota !== null ? notaText(p.local.nota) : '—'}</dd></div>
-          <div><dt>Fails</dt><dd>{p.local.fails}</dd></div>
-          <div><dt>Jugadas</dt><dd>{f.moves}</dd></div>
-          <div><dt>Racha</dt><dd>{st ? st.cur : '—'}</dd></div>
-          <div><dt>Treguas</dt><dd>{st ? st.truces : '—'}</dd></div>
+          <div><dt>{tr('Memoria')}</dt><dd>{p.local.nota !== null ? notaText(p.local.nota) : '—'}</dd></div>
+          <div><dt>{tr('Fails')}</dt><dd>{p.local.fails}</dd></div>
+          <div><dt>{tr('Jugadas')}</dt><dd>{f.moves}</dd></div>
+          <div><dt>{tr('Racha')}</dt><dd>{st ? st.cur : '—'}</dd></div>
+          <div><dt>{tr('Treguas')}</dt><dd>{st ? st.truces : '—'}</dd></div>
         </dl>
-        {p.saving && <div class="save-ask"><p class="save-msg"><span class="spinner small" />Guardando…</p></div>}
+        {p.saving && <div class="save-ask"><p class="save-msg"><span class="spinner small" />{tr('Guardando…')}</p></div>}
         {p.error && (
           <div class="save-ask">
             <p class="save-msg bad">{p.error}</p>
-            <button type="button" class="btn ghost small" onClick={p.onRetry}><Icon name="refresh" size={16} />Reintentar</button>
+            <button type="button" class="btn ghost small" onClick={p.onRetry}><Icon name="refresh" size={16} />{tr('Reintentar')}</button>
           </div>
         )}
         {o && (
           <ul class="camp-notes">
-            {o.streakCounted && <li class="good"><Icon name="check" size={16} />Racha: {st ? dias(st.cur) : 'sumada'}.</li>}
-            {!o.counted && <li class="bad"><Icon name="x" size={16} />Abandono antes de la jugada {CAMPAIGN.minResignMove}: hoy no suma racha.</li>}
-            {o.counted && !o.streakCounted && <li><Icon name="check" size={16} />La racha de hoy ya estaba hecha en otro repertorio.</li>}
-            {o.truceEarned && <li class="good"><Icon name="medal" size={16} />Tregua nueva: cubre un día sin Campaña.</li>}
-            {o.rewardEarned === 'board-campana' && <li class="good"><Icon name="medal" size={16} />Tablero «Campaña» desbloqueado (en Ajustes).</li>}
-            {o.rivalNew && <li class="good"><Icon name="medal" size={16} />{p.local.rival} entra en tu colección de rivales.</li>}
+            {o.streakCounted && <li class="good"><Icon name="check" size={16} />{tr('Racha:')} {st ? dias(st.cur) : tr('sumada')}.</li>}
+            {!o.counted && <li class="bad"><Icon name="x" size={16} />{tr('Abandono antes de la jugada {0}: hoy no suma racha.', CAMPAIGN.minResignMove)}</li>}
+            {o.counted && !o.streakCounted && <li><Icon name="check" size={16} />{tr('La racha de hoy ya estaba hecha en otro repertorio.')}</li>}
+            {o.truceEarned && <li class="good"><Icon name="medal" size={16} />{tr('Tregua nueva: cubre un día sin Campaña.')}</li>}
+            {o.rewardEarned === 'board-campana' && <li class="good"><Icon name="medal" size={16} />{tr('Tablero «Campaña» desbloqueado (en Ajustes).')}</li>}
+            {o.rivalNew && <li class="good"><Icon name="medal" size={16} />{tr('{0} entra en tu colección de rivales.', p.local.rival)}</li>}
           </ul>
         )}
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={p.onGames}><Icon name="archive" size={18} />Ver partida</button>
-          <button type="button" class="btn ghost" onClick={p.onAtlas}><Icon name="medal" size={18} />Atlas</button>
-          <button type="button" class="btn primary" onClick={p.onClose} disabled={p.saving}>Cerrar</button>
+          <button type="button" class="btn ghost" onClick={p.onGames}><Icon name="archive" size={18} />{tr('Ver partida')}</button>
+          <button type="button" class="btn ghost" onClick={p.onAtlas}><Icon name="medal" size={18} />{tr('Atlas')}</button>
+          <button type="button" class="btn primary" onClick={p.onClose} disabled={p.saving}>{tr('Cerrar')}</button>
         </div>
       </div>
     </div>

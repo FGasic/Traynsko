@@ -17,6 +17,7 @@ import { DepurationBar, GapsPanel, answerLine } from './Gaps';
 import type { DepJob } from '../lib/depuration';
 import { OrderPanel } from './OrderPanel';
 import type { OrderSettings } from '../../shared/order';
+import { tr, tx } from '../lib/i18n';
 
 /* ---------------- Partidas: the player's log ---------------- */
 
@@ -53,23 +54,23 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
     <div class="page-inner">
       <header class="page-head">
         <div>
-          <span class="eyebrow">Registro de {player}</span>
-          <h1>Partidas</h1>
-          <p class="lede">Cada partida que guardas queda aquí, en cualquier dispositivo donde entres con tu cuenta (o con el mismo nombre). Ábrela para repasarla jugada a jugada.</p>
+          <span class="eyebrow">{tr('Registro de {0}', player)}</span>
+          <h1>{tr('Partidas')}</h1>
+          <p class="lede">{tr('Cada partida que guardas queda aquí, en cualquier dispositivo donde entres con tu cuenta (o con el mismo nombre). Ábrela para repasarla jugada a jugada.')}</p>
         </div>
-        {games && games.length > 0 && <button type="button" class="btn ghost" onClick={downloadAll}><Icon name="download" size={18} />Descargar todo</button>}
+        {games && games.length > 0 && <button type="button" class="btn ghost" onClick={downloadAll}><Icon name="download" size={18} />{tr('Descargar todo')}</button>}
       </header>
-      {err && <p class="notice bad">{err} <button type="button" class="btn ghost small" onClick={load}>Reintentar</button></p>}
-      {!games && !err && <div class="loading"><div class="spinner" />Cargando tu registro…</div>}
+      {err && <p class="notice bad">{err} <button type="button" class="btn ghost small" onClick={load}>{tr('Reintentar')}</button></p>}
+      {!games && !err && <div class="loading"><div class="spinner" />{tr('Cargando tu registro…')}</div>}
       {games && s && games.length > 0 && (
         <div class="tally">
-          <div><b>{games.length}</b><span>partidas</span></div>
-          <div><b>{fmtPts(s.pts)}</b><span>puntos</span></div>
-          <div><b>{Math.round((s.perfect / games.length) * 100)}%</b><span>líneas sin error</span></div>
+          <div><b>{games.length}</b><span>{tr('partidas')}</span></div>
+          <div><b>{fmtPts(s.pts)}</b><span>{tr('puntos')}</span></div>
+          <div><b>{Math.round((s.perfect / games.length) * 100)}%</b><span>{tr('líneas sin error')}</span></div>
         </div>
       )}
       {games && (
-        <GameList games={games} onOpen={openGame} empty={<><h2>Aún no hay partidas</h2><p>Al terminar una partida pulsa «Guardar» y aparecerá aquí.</p></>} />
+        <GameList games={games} onOpen={openGame} empty={<><h2>{tr('Aún no hay partidas')}</h2><p>{tr('Al terminar una partida pulsa «Guardar» y aparecerá aquí.')}</p></>} />
       )}
       {open && (
         <GameViewer
@@ -78,7 +79,7 @@ export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, on
           toast={toast}
           onClose={() => setOpen(null)}
           onDelete={async () => {
-            try { await api.deleteMyGame(token, open.id, player); setOpen(null); toast('Partida borrada.'); load(); }
+            try { await api.deleteMyGame(token, open.id, player); setOpen(null); toast(tr('Partida borrada.')); load(); }
             catch (e: any) { toast(e.message, 'bad'); }
           }}
         />
@@ -130,18 +131,18 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
     <div class="page-inner">
       <header class="page-head">
         <div>
-          <span class="eyebrow">{own?.creator ? 'Tu repertorio' : share ? `De ${share.ownerName}` : 'Repertorio abierto'}</span>
-          <h1>Biblioteca</h1>
-          <p class="lede">Elige qué líneas entrenas y ordénalas en tus propios conjuntos.{own ? (own.creator ? ' Aquí también lo editas y lo compartes.' : ' Colaboras en él: aquí también lo editas.') : ''}</p>
+          <span class="eyebrow">{own?.creator ? tr('Tu repertorio') : share ? tr('De {0}', share.ownerName) : tr('Repertorio abierto')}</span>
+          <h1>{tr('Biblioteca')}</h1>
+          <p class="lede">{tr('Elige qué líneas entrenas y ordénalas en tus propios conjuntos.')}{own ? (own.creator ? tr(' Aquí también lo editas y lo compartes.') : tr(' Colaboras en él: aquí también lo editas.')) : ''}</p>
         </div>
-        {isMaster && <button type="button" class="btn ghost" onClick={onOpenMaster}><span class="star">★</span>Gestionar en la Sala</button>}
+        {isMaster && <button type="button" class="btn ghost" onClick={onOpenMaster}>{tx('{0}Gestionar en la Sala', <span class="star">★</span>)}</button>}
       </header>
 
-      <section class="panel lib-current" style={{ '--h': world.hue } as any} aria-label={`Líneas de ${world.name}`}>
+      <section class="panel lib-current" style={{ '--h': world.hue } as any} aria-label={tr('Líneas de {0}', world.name)}>
         <div class="lib-head">
           <Emblem emblem={world.emblem} hue={world.hue} size={52} />
           <div class="lib-id">
-            <span class="eyebrow">Abierto ahora</span>
+            <span class="eyebrow">{tr('Abierto ahora')}</span>
             <span class="lib-name">{world.name}</span>
             {world.subtitle && <span class="lib-sub">{world.subtitle}</span>}
           </div>
@@ -152,14 +153,14 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         )}
         {share && loaded && <MemberTools share={share} worldName={world.name} reps={reps} room={room} onCopy={onCopy} onLeave={onLeave} />}
         {undo && (
-          <p class="notice gold undo-bar">Línea «{undo.title}» borrada.
-            <button type="button" class="btn ghost small" onClick={async () => { const u = undo; setUndo(null); if (reps.some((r) => r.id === u.repId) && await onSaveAll(withLines(reps, u.repId, u.lines))) toast('Línea recuperada.', 'good'); }}>Deshacer</button>
+          <p class="notice gold undo-bar">{tr('Línea «{0}» borrada.', undo.title)}
+            <button type="button" class="btn ghost small" onClick={async () => { const u = undo; setUndo(null); if (reps.some((r) => r.id === u.repId) && await onSaveAll(withLines(reps, u.repId, u.lines))) toast(tr('Línea recuperada.'), 'good'); }}>{tr('Deshacer')}</button>
           </p>
         )}
         {!loaded || !picks ? (
-          <div class="loading"><div class="spinner" />Cargando las líneas…</div>
+          <div class="loading"><div class="spinner" />{tr('Cargando las líneas…')}</div>
         ) : reps.length === 0 || reps.every((r) => r.lines.length === 0) ? (
-          own ? null : <p class="help">{isMaster ? 'Aún no hay capítulos: sube un PGN desde la Sala del maestro.' : 'Todavía no hay líneas en este repertorio.'}</p>
+          own ? null : <p class="help">{isMaster ? tr('Aún no hay capítulos: sube un PGN desde la Sala del maestro.') : tr('Todavía no hay líneas en este repertorio.')}</p>
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
             onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts}

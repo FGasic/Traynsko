@@ -5,6 +5,36 @@ import type { NeteroLog, NeteroRecord, NeteroState, NeteroSummary, SessionEntry 
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
+import { tl, tr } from '../../shared/tr';
+
+/** Field names the server puts inside its messages («Falta el nombre.»). */
+const FIELDS = [tl('el capítulo'), tl('el mensaje'), tl('el nombre'), tl('el nombre del capítulo'), tl('el repertorio'), tl('la clave'), tl('la clave maestra'), tl('la descripción'), tl('la persona'), tl('la posición'), tl('tu nombre')];
+const up = (x: string) => x.charAt(0).toLocaleUpperCase() + x.slice(1);
+
+/** Server messages that carry a number or a field name; the rest are translated whole. */
+const SHAPES: [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^Falta (.+)\.$/, (m) => FIELDS.includes(m[1]) ? tr('Falta {0}.', tr(m[1])) : m[0]],
+  [/^(.+) no es texto\.$/, (m) => FIELDS.includes(m[1]) ? tr('{0} no es texto.', up(tr(m[1]))) : m[0]],
+  [/^(.+) es demasiado largo\.$/, (m) => FIELDS.includes(m[1]) ? tr('{0} es demasiado largo.', up(tr(m[1]))) : m[0]],
+  [/^Un repertorio se comparte con (\d+) personas como máximo\.$/, (m) => tr('Un repertorio se comparte con {0} personas como máximo.', m[1])],
+  [/^La línea (\d+) tiene un identificador no válido\.$/, (m) => tr('La línea {0} tiene un identificador no válido.', m[1])],
+  [/^La línea (\d+) tiene jugadas no válidas\.$/, (m) => tr('La línea {0} tiene jugadas no válidas.', m[1])],
+  [/^Un repertorio tiene como máximo (\d+) capítulos\.$/, (m) => tr('Un repertorio tiene como máximo {0} capítulos.', m[1])],
+  [/^Un repertorio tiene como máximo (\d+) líneas\.$/, (m) => tr('Un repertorio tiene como máximo {0} líneas.', m[1])],
+  [/^Un repertorio tiene como máximo (\d+) líneas: elige menos\.$/, (m) => tr('Un repertorio tiene como máximo {0} líneas: elige menos.', m[1])],
+  [/^Envía entre 1 y (\d+) posiciones\.$/, (m) => tr('Envía entre 1 y {0} posiciones.', m[1])],
+  [/^Como máximo (\d+) jugadas ignoradas\.$/, (m) => tr('Como máximo {0} jugadas ignoradas.', m[1])],
+  [/^Como máximo (\d+)\.$/, (m) => tr('Como máximo {0}.', m[1])],
+  [/^Ya tienes 1 repertorio: es el máximo\.$/, () => tr('Ya tienes 1 repertorio: es el máximo.')],
+  [/^Ya tienes (\d+) repertorios: es el máximo\.$/, (m) => tr('Ya tienes {0} repertorios: es el máximo.', m[1])],
+  [/^El límite va de 0 a (\d+) repertorios\.$/, (m) => tr('El límite va de 0 a {0} repertorios.', m[1])],
+];
+
+/** The server answers in Spanish; this shows its message in the reader's language. */
+export function serverText(message: string): string {
+  for (const [re, make] of SHAPES) { const m = re.exec(message); if (m) return make(m); }
+  return tr(message);
+}
 
 /** What the server says about a finished Netero session. */
 export interface NeteroResult {
@@ -39,11 +69,11 @@ async function call<T>(method: string, path: string, body?: unknown, token?: str
       keepalive,
     });
   } catch {
-    throw new ApiError(0, 'offline', 'Sin conexión. Revisa internet y vuelve a intentarlo.');
+    throw new ApiError(0, 'offline', tr('Sin conexión. Revisa internet y vuelve a intentarlo.'));
   }
   let data: any = null;
   try { data = await res.json(); } catch { /* non-JSON */ }
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? 'error', data?.message ?? 'Algo salió mal. Inténtalo de nuevo.');
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? 'error', data?.message ? serverText(String(data.message)) : tr('Algo salió mal. Inténtalo de nuevo.'));
   return data as T;
 }
 

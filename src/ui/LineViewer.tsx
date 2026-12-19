@@ -17,6 +17,7 @@ import { Board, cgColor } from './Board';
 import { Icon } from './parts';
 import { Embers } from './LineManager';
 import { plural } from './format';
+import { tr, tx, getLang } from '../lib/i18n';
 
 export type ViewerEdit = 'branch' | 'extend' | 'trim' | 'rename' | 'move' | 'delete';
 /** The line to open, and where (plies from its start; by default its end). */
@@ -48,13 +49,13 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
   const rep = reps.find((r) => r.id === cur.repId) ?? reps.find((r) => r.lines.length > 0);
   const line: Line | undefined = rep?.lines.find((l) => l.id === cur.lineId) ?? rep?.lines[Math.min(cur.index, (rep?.lines.length ?? 1) - 1)];
   const index = rep && line ? rep.lines.indexOf(line) : 0;
-  const trace = useMemo(() => (line ? traceLine(line) : null), [line?.uci, line?.fen]);
+  const trace = useMemo(() => (line ? traceLine(line) : null), [line?.uci, line?.fen, getLang()]);
   const steps = trace?.steps ?? [];
   const [cursor, setCursor] = useState<number>(() => start.ply ?? Number.MAX_SAFE_INTEGER);
   const at = Math.max(0, Math.min(steps.length, cursor));
   const color = rep?.color ?? 'w';
   // what the repertoire plays in each position (chapters of this colour)
-  const tree = useMemo(() => buildTree(reps, color), [reps, color]);
+  const tree = useMemo(() => buildTree(reps, color), [reps, color, getLang()]);
   const view = {
     key: at < steps.length ? steps[at].key : trace?.endKey ?? '',
     fen: at < steps.length ? steps[at].fen : trace?.endFen ?? '',
@@ -135,14 +136,14 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
 
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && active && onClose()}>
-      <div class="sheet gate xwide import-sheet vl-sheet" role="dialog" aria-label={`Línea ${title}`}>
+      <div class="sheet gate xwide import-sheet vl-sheet" role="dialog" aria-label={tr('Línea {0}', title)}>
         <div class="gate-head vl-head">
           <Icon name="book" size={26} />
           <div class="vl-titles">
-            <span class="eyebrow">{rep.name} · línea {index + 1} de {rep.lines.length}</span>
+            <span class="eyebrow">{tr('{0} · línea {1} de {2}', rep.name, index + 1, rep.lines.length)}</span>
             <h2>{title}</h2>
           </div>
-          <button type="button" class="icon-btn vl-close" aria-label="Cerrar" onClick={onClose}><Icon name="x" size={20} /></button>
+          <button type="button" class="icon-btn vl-close" aria-label={tr('Cerrar')} onClick={onClose}><Icon name="x" size={20} /></button>
         </div>
         <div class="gate-body builder vl-body">
           <div class="vl-left">
@@ -150,15 +151,15 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
               <Board theme={boardTheme} coords={coords} active={active} onReady={(api) => { cg.current = api; setReady((n) => n + 1); }}
                 config={{ viewOnly: true, premovable: { enabled: false } }} />
             </div>
-            <div class="vl-nav" role="group" aria-label="Recorrer">
-                <button type="button" class="btn ghost small" disabled={index === 0} onClick={() => stepLine(-1)} title="Línea anterior (↑)" aria-label="Línea anterior"><Icon name="back" size={16} /><span class="vl-navtxt">Anterior</span></button>
+            <div class="vl-nav" role="group" aria-label={tr('Recorrer')}>
+                <button type="button" class="btn ghost small" disabled={index === 0} onClick={() => stepLine(-1)} title={tr('Línea anterior (↑)')} aria-label={tr('Línea anterior')}><Icon name="back" size={16} /><span class="vl-navtxt">{tr('Anterior')}</span></button>
                 <span class="vl-steps">
-                  <button type="button" class="icon-btn" aria-label="Al inicio" disabled={at === 0} onClick={() => setCursor(0)}>«</button>
-                  <button type="button" class="icon-btn" aria-label="Jugada anterior" disabled={at === 0} onClick={() => setCursor(at - 1)}>‹</button>
-                  <button type="button" class="icon-btn" aria-label="Jugada siguiente" disabled={at >= steps.length} onClick={() => setCursor(at + 1)}>›</button>
-                  <button type="button" class="icon-btn" aria-label="Al final" disabled={at >= steps.length} onClick={() => setCursor(steps.length)}>»</button>
+                  <button type="button" class="icon-btn" aria-label={tr('Al inicio')} disabled={at === 0} onClick={() => setCursor(0)}>«</button>
+                  <button type="button" class="icon-btn" aria-label={tr('Jugada anterior')} disabled={at === 0} onClick={() => setCursor(at - 1)}>‹</button>
+                  <button type="button" class="icon-btn" aria-label={tr('Jugada siguiente')} disabled={at >= steps.length} onClick={() => setCursor(at + 1)}>›</button>
+                  <button type="button" class="icon-btn" aria-label={tr('Al final')} disabled={at >= steps.length} onClick={() => setCursor(steps.length)}>»</button>
                 </span>
-                <button type="button" class="btn ghost small" disabled={index >= rep.lines.length - 1} onClick={() => stepLine(1)} title="Línea siguiente (↓)" aria-label="Línea siguiente"><span class="vl-navtxt">Siguiente</span><Icon name="next" size={16} /></button>
+                <button type="button" class="btn ghost small" disabled={index >= rep.lines.length - 1} onClick={() => stepLine(1)} title={tr('Línea siguiente (↓)')} aria-label={tr('Línea siguiente')}><span class="vl-navtxt">{tr('Siguiente')}</span><Icon name="next" size={16} /></button>
             </div>
           </div>
           <div class="builder-side vl-side">
@@ -167,8 +168,8 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
                   {line.black && line.black !== '?' && <> · {line.black}</>}
                   {heat && (heat.heat > 0 || heat.forged) && <Embers h={heat} line={line} />}
                 </p>
-                <p class="builder-moves vl-moves" aria-label="Jugadas de la línea">
-                  <button type="button" class={`trim-move ${at === 0 ? 'last' : ''}`} aria-current={at === 0 ? 'step' : undefined} onClick={() => setCursor(0)}>Inicio</button>
+                <p class="builder-moves vl-moves" aria-label={tr('Jugadas de la línea')}>
+                  <button type="button" class={`trim-move ${at === 0 ? 'last' : ''}`} aria-current={at === 0 ? 'step' : undefined} onClick={() => setCursor(0)}>{tr('Inicio')}</button>
                   {steps.map((s, i) => (
                     <button type="button" class={`trim-move ${i === at - 1 ? 'last' : ''} ${i >= at ? 'ahead' : ''}`} aria-current={i === at - 1 ? 'step' : undefined} onClick={() => setCursor(i + 1)}>
                       {s.turn === 'w' || i === 0 ? s.label : s.san}
@@ -177,17 +178,17 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
                 </p>
                 <PositionPanel node={node} own={own} theirs={theirs} clash={clash} nextUci={next?.uci} lineId={line.id} onOpen={openLine} />
                 {onEdit && (
-                  <div class="vl-edit" role="group" aria-label="Editar la línea">
-                    <span class="eyebrow">Editar</span>
+                  <div class="vl-edit" role="group" aria-label={tr('Editar la línea')}>
+                    <span class="eyebrow">{tr('Editar')}</span>
                     <div class="vl-edit-btns">
-                      <button type="button" class="btn ghost small" onClick={() => onEdit('branch', rep.id, line.id, at)} title="Abre el constructor en esta jugada: lo que juegues desde aquí es una línea nueva">
-                        <Icon name="plus" size={16} />Seguir distinto desde aquí</button>
-                      <button type="button" class="btn ghost small" onClick={() => onEdit('extend', rep.id, line.id, steps.length)}><Icon name="next" size={16} />Alargar</button>
+                      <button type="button" class="btn ghost small" onClick={() => onEdit('branch', rep.id, line.id, at)} title={tr('Abre el constructor en esta jugada: lo que juegues desde aquí es una línea nueva')}>
+                        <Icon name="plus" size={16} />{tr('Seguir distinto desde aquí')}</button>
+                      <button type="button" class="btn ghost small" onClick={() => onEdit('extend', rep.id, line.id, steps.length)}><Icon name="next" size={16} />{tr('Alargar')}</button>
                       <button type="button" class="btn ghost small" disabled={at === 0 || at >= steps.length} onClick={() => onEdit('trim', rep.id, line.id, at)}
-                        title="La línea termina en esta jugada">Recortar aquí</button>
-                      <button type="button" class="btn ghost small" onClick={() => onEdit('rename', rep.id, line.id, at)}><Icon name="edit" size={16} />Renombrar</button>
-                      {reps.length > 1 && <button type="button" class="btn ghost small" onClick={() => onEdit('move', rep.id, line.id, at)}>Mover</button>}
-                      <button type="button" class="btn ghost small vl-del" onClick={() => onEdit('delete', rep.id, line.id, at)}><Icon name="trash" size={16} />Borrar</button>
+                        title={tr('La línea termina en esta jugada')}>{tr('Recortar aquí')}</button>
+                      <button type="button" class="btn ghost small" onClick={() => onEdit('rename', rep.id, line.id, at)}><Icon name="edit" size={16} />{tr('Renombrar')}</button>
+                      {reps.length > 1 && <button type="button" class="btn ghost small" onClick={() => onEdit('move', rep.id, line.id, at)}>{tr('Mover')}</button>}
+                      <button type="button" class="btn ghost small vl-del" onClick={() => onEdit('delete', rep.id, line.id, at)}><Icon name="trash" size={16} />{tr('Borrar')}</button>
                     </div>
                   </div>
                 )}
@@ -208,14 +209,14 @@ function PositionPanel({ node, own, theirs, clash, nextUci, lineId, onOpen }: {
   const pick = (refs: LineRef[]) => refs.find((r) => r.line.id === lineId) ?? refs[0];
   const ends = node.ends.filter((r) => r.line.id !== lineId);
   return (
-    <div class="vl-pos" aria-label="En esta posición">
-      <span class="eyebrow">En esta posición</span>
+    <div class="vl-pos" aria-label={tr('En esta posición')}>
+      <span class="eyebrow">{tr('En esta posición')}</span>
       {clash && (
-        <p class="vl-clash" role="alert"><b>Contradicción:</b> aquí juegas {own.map((m) => `${m.label} (${plural(m.refs.length, 'línea', 'líneas')})`).join(' y ')}. Entrenar y Netero solo aceptan una.</p>
+        <p class="vl-clash" role="alert">{tx('{0} aquí juegas {1}. Entrenar y Netero solo aceptan una.', <b>{tr('Contradicción:')}</b>, own.map((m) => `${m.label} (${plural(m.refs.length, 'línea', 'líneas')})`).join(tr(' y ')))}</p>
       )}
       {own.length > 0 && (
         <div class="vl-row">
-          <span class="vl-label">{clash ? 'Tus jugadas' : 'Tu jugada'}</span>
+          <span class="vl-label">{clash ? tr('Tus jugadas') : tr('Tu jugada')}</span>
           <span class="vl-moves-here">
             {own.map((m) => (
               <button type="button" class={`vl-move own ${m.uci === nextUci ? 'next' : ''} ${clash ? 'clash' : ''}`} onClick={() => { const r = pick(m.refs); onOpen(r, r.ply + 1); }}
@@ -228,7 +229,7 @@ function PositionPanel({ node, own, theirs, clash, nextUci, lineId, onOpen }: {
       )}
       {theirs.length > 0 && (
         <div class="vl-row">
-          <span class="vl-label">Respuestas del rival que cubres</span>
+          <span class="vl-label">{tr('Respuestas del rival que cubres')}</span>
           <span class="vl-moves-here">
             {theirs.map((m) => (
               <button type="button" class={`vl-move ${m.uci === nextUci ? 'next' : ''}`} onClick={() => { const r = pick(m.refs); onOpen(r, r.ply + 1); }}
@@ -240,7 +241,7 @@ function PositionPanel({ node, own, theirs, clash, nextUci, lineId, onOpen }: {
         </div>
       )}
       {node.ends.length > 0 && (
-        <p class="vl-end">Aquí termina {node.ends.some((r) => r.line.id === lineId) ? 'esta línea' : ''}{node.ends.some((r) => r.line.id === lineId) && ends.length ? ', y también ' : ''}{ends.length > 0 && ends.map((r) => `«${refTitle(r)}»`).join(', ')}.</p>
+        <p class="vl-end">{(() => { const here = node.ends.some((r) => r.line.id === lineId); const list = ends.map((r) => `«${refTitle(r)}»`).join(', '); return here ? (ends.length ? tr('Aquí termina esta línea, y también {0}.', list) : tr('Aquí termina esta línea.')) : tr('Aquí termina {0}.', list); })()}</p>
       )}
     </div>
   );

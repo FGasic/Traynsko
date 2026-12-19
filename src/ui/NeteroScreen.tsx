@@ -31,6 +31,7 @@ import { sound } from '../lib/sound';
 import { useBoardFit } from '../lib/fit';
 import { START_FEN } from '../lib/pgn';
 import { fmtDate, pct } from './format';
+import { tr, tx, tl, getLang } from '../lib/i18n';
 
 interface Props {
   /** the Netero tab is on screen (leaving it pauses the session) */
@@ -86,7 +87,7 @@ const AUTO_FIRST_MS = 480;
 /** The pause between lines, long enough to read the banner. */
 const BETWEEN_MS = { clean: 1100, repeat: 1700, finish: 700 };
 
-const MODE_NAME: Record<NeteroMode, string> = { full: 'Netero completo', daily: 'Netero diario', errors: 'Repetir errores', campaign: 'Campaña · memoria', review: 'Repaso', forja: 'Forja' };
+const MODE_NAME: Record<NeteroMode, string> = { full: tl('Netero completo'), daily: tl('Netero diario'), errors: tl('Repetir errores'), campaign: tl('Campaña · memoria'), review: tl('Repaso'), forja: tl('Forja') };
 
 
 type Report = {
@@ -138,7 +139,7 @@ export function NeteroScreen(p: Props) {
       list.push({ scope, plan: planFull(p.reps, p.off, scope) });
     }
     return list;
-  }, [p.reps, p.off, p.worldId, p.worldName]);
+  }, [p.reps, p.off, p.worldId, p.worldName, getLang()]);
   const records = p.netero?.records ?? [];
   const today = localDay();
   // the Campaign kept on this device: today's (or yesterday's, if it is still being played)
@@ -154,7 +155,7 @@ export function NeteroScreen(p: Props) {
   const resumable = useMemo(() => {
     if (!saved || !p.linesLoaded || run.current || saved.mode === 'campaign') return null;
     return NeteroRun.restore(saved, p.reps);
-  }, [saved, p.linesLoaded, p.reps, r]);
+  }, [saved, p.linesLoaded, p.reps, r, getLang()]);
 
   /* ---------- board ---------- */
   function sync() {
@@ -244,19 +245,19 @@ export function NeteroScreen(p: Props) {
   function lineEnded(e: LineEnd) {
     const x = run.current!;
     const item = x.item;
-    if (!e.clean) { sound.wrong(); showBanner({ text: 'Con errores: repítela desde poco antes del fallo, sin fallos.', kind: 'bad' }, BETWEEN_MS.repeat + 300); return; }
+    if (!e.clean) { sound.wrong(); showBanner({ text: tr('Con errores: repítela desde poco antes del fallo, sin fallos.'), kind: 'bad' }, BETWEEN_MS.repeat + 300); return; }
     sound.phase();
-    let text = e.pass > 1 ? 'Repetición limpia.' : 'Línea perfecta.';
+    let text = e.pass > 1 ? tr('Repetición limpia.') : tr('Línea perfecta.');
     if (e.avgMs !== null && !e.full) {
       // asked from the middle (the autopilot played its start): not comparable with the best time
-      text += ` ${fmtSec(e.avgMs)}/jug`;
+      text += tr(' {0}/jug', fmtSec(e.avgMs));
       showBanner({ text, kind: 'good' }, BETWEEN_MS.clean + 500);
     } else if (e.avgMs !== null) {
       const prev = best.current[e.key];
-      text += ` ${fmtSec(e.avgMs)}/jug`;
+      text += tr(' {0}/jug', fmtSec(e.avgMs));
       if (prev !== undefined) {
         const d = e.avgMs - prev;
-        text += ` (${d <= 0 ? '−' : '+'}${fmtSec(Math.abs(d)).replace(' s', '')} s)`;
+        text += tr(' ({0}{1} s)', d <= 0 ? '−' : '+', fmtSec(Math.abs(d)).replace(' s', ''));
       }
       if (prev === undefined || e.avgMs < prev) best.current[e.key] = e.avgMs;
       showBanner({ text, kind: prev === undefined ? 'good' : e.avgMs <= prev ? 'good' : 'bad' }, BETWEEN_MS.clean + 500);
@@ -456,7 +457,7 @@ export function NeteroScreen(p: Props) {
       setCampSave({ saving: false, error: null, open: true });
     } catch (e: any) {
       if (e?.code === 'campaign_done') { setCamp({ ...campRef.current!, phase: 'done' }); setCampSave({ saving: false, error: null, open: true }); }
-      else setCampSave({ saving: false, error: e?.message ?? 'No se pudo guardar la Campaña.', open: true });
+      else setCampSave({ saving: false, error: e?.message ?? tr('No se pudo guardar la Campaña.'), open: true });
     }
   }
 
@@ -471,7 +472,7 @@ export function NeteroScreen(p: Props) {
       const result = await pRef.current.onSave(rep.summary);
       setReport((cur) => (cur && cur.summary === rep.summary ? { ...cur, state: 'saved', result } : cur));
     } catch (e: any) {
-      setReport((cur) => (cur && cur.summary === rep.summary ? { ...cur, state: 'error', message: e?.message ?? 'No se pudo guardar la sesión.' } : cur));
+      setReport((cur) => (cur && cur.summary === rep.summary ? { ...cur, state: 'error', message: e?.message ?? tr('No se pudo guardar la sesión.') } : cur));
     }
   }
 
@@ -495,7 +496,7 @@ export function NeteroScreen(p: Props) {
     }
     if (res.kind === 'ignored') { sync(); return; }
     moveSound(res.move);
-    if (res.alt && !res.end) showBanner({ text: `✓ Orden indistinto. ${res.alt.text}`, kind: 'good' }, 2800);
+    if (res.alt && !res.end) showBanner({ text: tr('✓ Orden indistinto. {0}', res.alt.text), kind: 'good' }, 2800);
     after(res.end);
   }
 
@@ -550,16 +551,16 @@ export function NeteroScreen(p: Props) {
   }, [p.review?.id, p.active, p.linesLoaded]);
   const reviewSheet = askReview && (
     <div class="sheet-backdrop">
-      <div class="sheet nt-report" role="dialog" aria-label="Repasar">
+      <div class="sheet nt-report" role="dialog" aria-label={tr('Repasar')}>
         {askReview.why === 'game'
-          ? <p class="save-msg">Estás jugando la partida de la Campaña. Termínala y vuelve a pulsar «Repasar» en el Atlas.</p>
-          : <p class="save-msg">Tienes una sesión de Netero a medias. Si repasas ahora, se pierde sin guardarse.</p>}
+          ? <p class="save-msg">{tr('Estás jugando la partida de la Campaña. Termínala y vuelve a pulsar «Repasar» en el Atlas.')}</p>
+          : <p class="save-msg">{tr('Tienes una sesión de Netero a medias. Si repasas ahora, se pierde sin guardarse.')}</p>}
         <div class="sheet-foot">
           {askReview.why === 'game'
-            ? <button type="button" class="btn primary" onClick={() => setAskReview(null)}>Entendido</button>
+            ? <button type="button" class="btn primary" onClick={() => setAskReview(null)}>{tr('Entendido')}</button>
             : <>
-              <button type="button" class="btn ghost" onClick={() => setAskReview(null)}>Seguir con la sesión</button>
-              <button type="button" class="btn primary" onClick={() => reviewAnyway(askReview.keys)}><Icon name="netero" size={18} />Dejarla y repasar</button>
+              <button type="button" class="btn ghost" onClick={() => setAskReview(null)}>{tr('Seguir con la sesión')}</button>
+              <button type="button" class="btn primary" onClick={() => reviewAnyway(askReview.keys)}><Icon name="netero" size={18} />{tr('Dejarla y repasar')}</button>
             </>}
         </div>
       </div>
@@ -601,7 +602,7 @@ export function NeteroScreen(p: Props) {
 
   /* ---------- render ---------- */
   if (!p.linesLoaded) {
-    return <div class="netero-lobby"><div class="page-inner"><div class="loading"><div class="spinner" />Preparando tu repertorio…</div></div></div>;
+    return <div class="netero-lobby"><div class="page-inner"><div class="loading"><div class="spinner" />{tr('Preparando tu repertorio…')}</div></div></div>;
   }
 
   if (showGame && camp?.gameLine && camp.phase !== 'memory') {
@@ -610,9 +611,9 @@ export function NeteroScreen(p: Props) {
       return (
         <div class="netero-lobby"><div class="page-inner">
           <div class="empty">
-            <h2>La línea de la partida ya no está</h2>
-            <p>El repertorio cambió desde que empezaste esta Campaña. Puedes empezarla de nuevo.</p>
-            <button type="button" class="btn primary" onClick={() => { setCamp(null); setShowGame(false); }}>Volver</button>
+            <h2>{tr('La línea de la partida ya no está')}</h2>
+            <p>{tr('El repertorio cambió desde que empezaste esta Campaña. Puedes empezarla de nuevo.')}</p>
+            <button type="button" class="btn primary" onClick={() => { setCamp(null); setShowGame(false); }}>{tr('Volver')}</button>
           </div>
         </div></div>
       );
@@ -678,16 +679,16 @@ export function NeteroScreen(p: Props) {
   const ready = r.status === 'ready';
   const hintable = r.canHint && !hintMove;
   const meanMs = live.nodes ? live.thinkMs / live.nodes : 0;
-  const recCell = r.plan.mode !== 'full' ? '—' : !r.plan.eligible ? 'Práctica' : rec ? notaText(rec.nota) : '—';
+  const recCell = r.plan.mode !== 'full' ? '—' : !r.plan.eligible ? tr('Práctica') : rec ? notaText(rec.nota) : '—';
   const auto = r.inAutopilot && !r.paused;
-  const statusText = ready ? 'Pulsa «Comenzar» cuando quieras.'
-    : r.paused ? 'En pausa.'
-    : auto ? 'Autopiloto: la línea avanza sola hasta la primera jugada que toca.'
-    : r.status === 'between' ? (r.lastEnd?.clean ? (r.lastEnd.next === 'finish' ? 'Sesión completada.' : 'Siguiente línea…') : 'Repetición obligatoria…')
-    : r.status === 'done' ? 'Sesión completada.'
-    : r.userTurn ? (r.pass > 1 ? 'Repetición: sin errores para avanzar.' : 'Tu turno.')
-    : 'La línea responde…';
-  const shortStatus = ready ? 'Lista' : r.paused ? 'Pausa' : auto ? 'Autopiloto' : r.status === 'between' ? '…' : r.userTurn ? (r.pass > 1 ? 'Repite' : 'Tu jugada') : 'Responde…';
+  const statusText = ready ? tr('Pulsa «Comenzar» cuando quieras.')
+    : r.paused ? tr('En pausa.')
+    : auto ? tr('Autopiloto: la línea avanza sola hasta la primera jugada que toca.')
+    : r.status === 'between' ? (r.lastEnd?.clean ? (r.lastEnd.next === 'finish' ? tr('Sesión completada.') : tr('Siguiente línea…')) : tr('Repetición obligatoria…'))
+    : r.status === 'done' ? tr('Sesión completada.')
+    : r.userTurn ? (r.pass > 1 ? tr('Repetición: sin errores para avanzar.') : tr('Tu turno.'))
+    : tr('La línea responde…');
+  const shortStatus = ready ? tr('Lista') : r.paused ? tr('Pausa') : auto ? tr('Autopiloto') : r.status === 'between' ? '…' : r.userTurn ? (r.pass > 1 ? tr('Repite') : tr('Tu jugada')) : tr('Responde…');
   const rows = buildRows(r);
 
   return (
@@ -695,9 +696,9 @@ export function NeteroScreen(p: Props) {
       <div class="board-col">
         <div class="player top">
           <div class="player-id">
-            <span class="player-name nt-progress">Línea {Math.min(r.idx + 1, r.total)} / {r.total}</span>
-            {r.pass > 1 && <span class="nt-pass" title="Repeticiones obligatorias de esta línea">Rep. {r.pass - 1}</span>}
-            {auto && <span class="nt-auto" title="Lo ya acertado en la sesión avanza solo">Autopiloto</span>}
+            <span class="player-name nt-progress">{tr('Línea {0} / {1}', Math.min(r.idx + 1, r.total), r.total)}</span>
+            {r.pass > 1 && <span class="nt-pass" title={tr('Repeticiones obligatorias de esta línea')}>{tr('Rep. {0}', r.pass - 1)}</span>}
+            {auto && <span class="nt-auto" title={tr('Lo ya acertado en la sesión avanza solo')}>{tr('Autopiloto')}</span>}
           </div>
           <SessionClock run={r} />
         </div>
@@ -713,40 +714,40 @@ export function NeteroScreen(p: Props) {
           {ready && (
             <div class="ready-layer">
               <div class="ready-card">
-                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />Comenzar</button>
-                <span class="ready-sub">{MODE_NAME[r.plan.mode]}{scope ? ` · ${scope.kind === 'world' ? 'repertorio completo' : scope.name}` : ''} · {r.total === 1 ? '1 línea' : `${r.total} líneas`}</span>
-                {r.plan.mode === 'full' && !r.plan.eligible && <span class="ready-sub nt-practice">Práctica: {r.plan.activeInScope} de {r.plan.inScope} líneas activas, sin récord</span>}
+                <button type="button" class="btn primary start-btn" onClick={begin}><Icon name="play" size={18} />{tr('Comenzar')}</button>
+                <span class="ready-sub">{tr(MODE_NAME[r.plan.mode])}{scope ? ` · ${scope.kind === 'world' ? tr('repertorio completo') : scope.name}` : ''} · {r.total === 1 ? tr('1 línea') : tr('{0} líneas', r.total)}</span>
+                {r.plan.mode === 'full' && !r.plan.eligible && <span class="ready-sub nt-practice">{tr('Práctica: {0} de {1} líneas activas, sin récord', r.plan.activeInScope, r.plan.inScope)}</span>}
                 {r.plan.mode === 'full' && r.plan.eligible && p.account && (
-                  <span class="ready-sub nt-goal">{rec ? `Objetivo: superar ${notaText(rec.nota)}, tu récord${rec.nodes > 0 ? ` (${fmtSec(rec.thinkMs / rec.nodes)}/jug)` : ''}` : 'Objetivo: marcar tu primer récord'}</span>
+                  <span class="ready-sub nt-goal">{rec ? tr('Objetivo: superar {0}, tu récord{1}', notaText(rec.nota), rec.nodes > 0 ? tr(' ({0}/jug)', fmtSec(rec.thinkMs / rec.nodes)) : '') : tr('Objetivo: marcar tu primer récord')}</span>
                 )}
               </div>
             </div>
           )}
           {r.paused && r.status !== 'done' && (
-            <div class="nt-pause" role="dialog" aria-label="Sesión en pausa">
+            <div class="nt-pause" role="dialog" aria-label={tr('Sesión en pausa')}>
               <div class="empty-card nt-pause-card">
-                <span class="eyebrow">{MODE_NAME[r.plan.mode]}</span>
-                <h2>En pausa</h2>
-                <p>Línea {Math.min(r.idx + 1, r.total)} de {r.total} · {fmtDuration(r.elapsedMs)} · {r.fails} {r.fails === 1 ? 'fail' : 'fails'}</p>
+                <span class="eyebrow">{tr(MODE_NAME[r.plan.mode])}</span>
+                <h2>{tr('En pausa')}</h2>
+                <p>{tr('Línea {0} de {1} · {2} · {3}', Math.min(r.idx + 1, r.total), r.total, fmtDuration(r.elapsedMs), r.fails)} {r.fails === 1 ? tr('fail') : tr('fails')}</p>
                 <div class="empty-actions">
-                  <button type="button" class="btn primary" onClick={resume}><Icon name="play" size={18} />Continuar</button>
-                  <button type="button" class="btn ghost" onClick={() => setConfirmQuit(true)}>Abandonar</button>
+                  <button type="button" class="btn primary" onClick={resume}><Icon name="play" size={18} />{tr('Continuar')}</button>
+                  <button type="button" class="btn ghost" onClick={() => setConfirmQuit(true)}>{tr('Abandonar')}</button>
                 </div>
               </div>
             </div>
           )}
           {promo && (
-            <div class="promo" role="dialog" aria-label="Elige la pieza de coronación">
+            <div class="promo" role="dialog" aria-label={tr('Elige la pieza de coronación')}>
               <div class="promo-card">
-                <span class="promo-title">Coronar como</span>
+                <span class="promo-title">{tr('Coronar como')}</span>
                 <div class="cg-wrap promo-row">
                   {(['q', 'r', 'b', 'n'] as const).map((role) => (
-                    <button type="button" class="promo-piece" aria-label={{ q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' }[role]} onClick={() => choosePromo(role)}>
+                    <button type="button" class="promo-piece" aria-label={{ q: tr('Dama'), r: tr('Torre'), b: tr('Alfil'), n: tr('Caballo') }[role]} onClick={() => choosePromo(role)}>
                       <piece class={`${{ q: 'queen', r: 'rook', b: 'bishop', n: 'knight' }[role]} ${cgColor(r.color)}`} />
                     </button>
                   ))}
                 </div>
-                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>Cancelar</button>
+                <button type="button" class="btn ghost small" onClick={() => choosePromo(null)}>{tr('Cancelar')}</button>
               </div>
             </div>
           )}
@@ -775,8 +776,8 @@ export function NeteroScreen(p: Props) {
           {reviewSheet}
         </div>
         <div class="player bottom">
-          <div class="player-id"><span class="player-name">{p.playerName || 'Tú'}</span></div>
-          <div class={`clock nt-fails ${r.fails ? 'has-fails' : ''}`} aria-label="Fails">{r.fails} <small>{r.fails === 1 ? 'fail' : 'fails'}</small></div>
+          <div class="player-id"><span class="player-name">{p.playerName || tr('Tú')}</span></div>
+          <div class={`clock nt-fails ${r.fails ? 'has-fails' : ''}`} aria-label={tr('Fails')}>{r.fails} <small>{r.fails === 1 ? tr('fail') : tr('fails')}</small></div>
         </div>
       </div>
 
@@ -784,24 +785,24 @@ export function NeteroScreen(p: Props) {
         <section class={`status-card ${hintable ? 'has-hint' : ''}`}>
           <div class="status-head">
             <span class={`pill ${r.pass > 1 ? 'loss' : 'brass'}`}>
-              <span class="lbl-long">{r.pass > 1 ? `Repetición ${r.pass - 1}` : MODE_NAME[r.plan.mode]}</span>
-              <span class="lbl-short">{r.pass > 1 ? `Rep. ${r.pass - 1}` : 'Netero'}</span>
+              <span class="lbl-long">{r.pass > 1 ? tr('Repetición {0}', r.pass - 1) : tr(MODE_NAME[r.plan.mode])}</span>
+              <span class="lbl-short">{r.pass > 1 ? tr('Rep. {0}', r.pass - 1) : tr('Netero')}</span>
             </span>
-            {scope && <span class="rep-name" title={scope.name}>{scope.kind === 'world' ? 'Repertorio completo' : scope.name}</span>}
+            {scope && <span class="rep-name" title={scope.name}>{scope.kind === 'world' ? tr('Repertorio completo') : scope.name}</span>}
           </div>
           <p class="status-text"><span class="lbl-long">{statusText}</span><span class="lbl-short">{shortStatus}</span></p>
-          {hintable && <button type="button" class="btn ghost small" onClick={showHint}><Icon name="eye" size={16} /><span class="lbl-long">Ver la jugada</span><span class="lbl-short">Ver</span></button>}
+          {hintable && <button type="button" class="btn ghost small" onClick={showHint}><Icon name="eye" size={16} /><span class="lbl-long">{tr('Ver la jugada')}</span><span class="lbl-short">{tr('Ver')}</span></button>}
         </section>
 
-        <section class="nt-stats" aria-label="Marcador">
-          <div class="nt-stat main"><b>{live.nodes ? notaText(live.nota) : '—'}</b><span>Nota en curso</span></div>
-          <div class="nt-stat"><b>{recCell}</b><span>Récord</span></div>
-          <div class="nt-stat"><b>{live.nodes ? `${Math.round(live.precision * 100)}%` : '—'}</b><span>Precisión</span></div>
-          <div class="nt-stat"><b>{live.nodes ? fmtSec(meanMs) : '—'}</b><span>Ritmo / jug.</span></div>
+        <section class="nt-stats" aria-label={tr('Marcador')}>
+          <div class="nt-stat main"><b>{live.nodes ? notaText(live.nota) : '—'}</b><span>{tr('Nota en curso')}</span></div>
+          <div class="nt-stat"><b>{recCell}</b><span>{tr('Récord')}</span></div>
+          <div class="nt-stat"><b>{live.nodes ? `${Math.round(live.precision * 100)}%` : '—'}</b><span>{tr('Precisión')}</span></div>
+          <div class="nt-stat"><b>{live.nodes ? fmtSec(meanMs) : '—'}</b><span>{tr('Ritmo / jug.')}</span></div>
         </section>
 
-        <section class="moves" aria-label="Jugadas" ref={movesRef}>
-          {rows.length === 0 && <p class="moves-empty">Las jugadas aparecerán aquí.</p>}
+        <section class="moves" aria-label={tr('Jugadas')} ref={movesRef}>
+          {rows.length === 0 && <p class="moves-empty">{tr('Las jugadas aparecerán aquí.')}</p>}
           {rows.map((row) => (
             <div class="move-row">
               <span class="mno">{row.no}.</span>
@@ -814,16 +815,16 @@ export function NeteroScreen(p: Props) {
         <section class="actions">
           {!confirmQuit && !ready && r.status !== 'done' && (
             <>
-              <button type="button" class="btn ghost" onClick={pause} disabled={r.paused}><Icon name="pause" size={18} />Pausa</button>
-              <button type="button" class="btn ghost" onClick={() => setConfirmQuit(true)}><Icon name="flag" size={18} /><span class="lbl-long">Abandonar</span><span class="lbl-short">Salir</span></button>
+              <button type="button" class="btn ghost" onClick={pause} disabled={r.paused}><Icon name="pause" size={18} />{tr('Pausa')}</button>
+              <button type="button" class="btn ghost" onClick={() => setConfirmQuit(true)}><Icon name="flag" size={18} /><span class="lbl-long">{tr('Abandonar')}</span><span class="lbl-short">{tr('Salir')}</span></button>
             </>
           )}
-          {!confirmQuit && ready && <button type="button" class="btn ghost" onClick={quit}><Icon name="back" size={18} />Volver</button>}
+          {!confirmQuit && ready && <button type="button" class="btn ghost" onClick={quit}><Icon name="back" size={18} />{tr('Volver')}</button>}
           {confirmQuit && (
             <div class="confirm">
-              <span><span class="lbl-long">¿Abandonar? No se guarda nada.</span><span class="lbl-short">¿Abandonar?</span></span>
-              <button type="button" class="btn danger small" onClick={quit}>Sí, abandonar</button>
-              <button type="button" class="btn ghost small" onClick={() => setConfirmQuit(false)}>Seguir</button>
+              <span><span class="lbl-long">{tr('¿Abandonar? No se guarda nada.')}</span><span class="lbl-short">{tr('¿Abandonar?')}</span></span>
+              <button type="button" class="btn danger small" onClick={quit}>{tr('Sí, abandonar')}</button>
+              <button type="button" class="btn ghost small" onClick={() => setConfirmQuit(false)}>{tr('Seguir')}</button>
             </div>
           )}
         </section>
@@ -838,7 +839,7 @@ function SessionClock({ run }: { run: NeteroRun }) {
   const [, set] = useState(0);
   useEffect(() => { const t = setInterval(() => set((x) => x + 1), 200); return () => clearInterval(t); }, []);
   const on = run.status === 'play' || run.status === 'between';
-  return <div class={`clock nt-clock ${on && !run.paused ? 'active' : ''} ${run.status === 'ready' ? 'idle' : ''}`} aria-label="Tiempo de la sesión">{fmtDuration(run.elapsedMs)}</div>;
+  return <div class={`clock nt-clock ${on && !run.paused ? 'active' : ''} ${run.status === 'ready' ? 'idle' : ''}`} aria-label={tr('Tiempo de la sesión')}>{fmtDuration(run.elapsedMs)}</div>;
 }
 
 interface Row { no: number; w?: string | null; b?: string }
@@ -880,9 +881,9 @@ function Lobby(props: Props & {
       <div class="page-inner">
         <header class="page-head">
           <div>
-            <span class="eyebrow">Solo la apertura</span>
-            <h1>Modo Netero</h1>
-            <p class="lede">Juega cada línea. Lo que ya acertaste en la sesión avanza solo (autopiloto) y vuelve a preguntarse cada pocas líneas. Si fallas, la repites desde poco antes del fallo hasta hacerla sin errores. La primera pasada es el examen: solo ella puntúa.</p>
+            <span class="eyebrow">{tr('Solo la apertura')}</span>
+            <h1>{tr('Modo Netero')}</h1>
+            <p class="lede">{tr('Juega cada línea. Lo que ya acertaste en la sesión avanza solo (autopiloto) y vuelve a preguntarse cada pocas líneas. Si fallas, la repites desde poco antes del fallo hasta hacerla sin errores. La primera pasada es el examen: solo ella puntúa.')}</p>
           </div>
         </header>
 
@@ -901,22 +902,22 @@ function Lobby(props: Props & {
         />
 
         {resumable && (
-          <section class="panel nt-resume" aria-label="Sesión en curso">
+          <section class="panel nt-resume" aria-label={tr('Sesión en curso')}>
             <div class="nt-resume-text">
-              <span class="eyebrow">Sesión en curso</span>
-              <strong>{MODE_NAME[resumable.plan.mode]}{resumable.plan.scope ? ` · ${resumable.plan.scope.kind === 'world' ? 'repertorio completo' : resumable.plan.scope.name}` : ''}</strong>
-              <span>Línea {Math.min(resumable.idx + 1, resumable.total)} de {resumable.total} · {fmtDuration(resumable.elapsedMs)} · {resumable.fails} {resumable.fails === 1 ? 'fail' : 'fails'}</span>
+              <span class="eyebrow">{tr('Sesión en curso')}</span>
+              <strong>{tr(MODE_NAME[resumable.plan.mode])}{resumable.plan.scope ? ` · ${resumable.plan.scope.kind === 'world' ? tr('repertorio completo') : resumable.plan.scope.name}` : ''}</strong>
+              <span>{tr('Línea {0} de {1} · {2} · {3}', Math.min(resumable.idx + 1, resumable.total), resumable.total, fmtDuration(resumable.elapsedMs), resumable.fails)} {resumable.fails === 1 ? tr('fail') : tr('fails')}</span>
             </div>
             {!askDiscard ? (
               <div class="row-actions">
-                <button type="button" class="btn primary" onClick={props.onResume}><Icon name="play" size={18} />Continuar</button>
-                <button type="button" class="btn ghost" onClick={() => setAskDiscard(true)}>Abandonar</button>
+                <button type="button" class="btn primary" onClick={props.onResume}><Icon name="play" size={18} />{tr('Continuar')}</button>
+                <button type="button" class="btn ghost" onClick={() => setAskDiscard(true)}>{tr('Abandonar')}</button>
               </div>
             ) : (
               <div class="confirm">
-                <span>¿Abandonar? No se guarda nada.</span>
-                <button type="button" class="btn danger small" onClick={() => { setAskDiscard(false); props.onDiscard(); }}>Sí, abandonar</button>
-                <button type="button" class="btn ghost small" onClick={() => setAskDiscard(false)}>Seguir</button>
+                <span>{tr('¿Abandonar? No se guarda nada.')}</span>
+                <button type="button" class="btn danger small" onClick={() => { setAskDiscard(false); props.onDiscard(); }}>{tr('Sí, abandonar')}</button>
+                <button type="button" class="btn ghost small" onClick={() => setAskDiscard(false)}>{tr('Seguir')}</button>
               </div>
             )}
           </section>
@@ -924,17 +925,17 @@ function Lobby(props: Props & {
 
         {!props.account && (
           <div class="notice nt-guest">
-            <span>Sin cuenta, Netero funciona pero no guarda récords, mejores marcas ni racha.</span>
-            <button type="button" class="btn ghost small" onClick={props.onLogin} disabled={props.signingIn}><Icon name="login" size={16} />{props.signingIn ? 'Conectando…' : 'Entrar con Lichess'}</button>
+            <span>{tr('Sin cuenta, Netero funciona pero no guarda récords, mejores marcas ni racha.')}</span>
+            <button type="button" class="btn ghost small" onClick={props.onLogin} disabled={props.signingIn}><Icon name="login" size={16} />{props.signingIn ? tr('Conectando…') : tr('Entrar con Lichess')}</button>
           </div>
         )}
-        {props.account && props.neteroError && <p class="notice bad">{props.neteroError} <button type="button" class="btn ghost small" onClick={props.onRetryLoad}>Reintentar</button></p>}
+        {props.account && props.neteroError && <p class="notice bad">{props.neteroError} <button type="button" class="btn ghost small" onClick={props.onRetryLoad}>{tr('Reintentar')}</button></p>}
 
         {activeLines === 0 ? (
           <div class="empty">
-            <h2>{props.reps.length ? 'Elige qué entrenar' : 'Aún no hay líneas aquí'}</h2>
-            <p>{props.reps.length ? 'Todas las líneas de este repertorio están fuera del entrenamiento. Activa al menos una en la Biblioteca.' : 'Cuando haya líneas en este repertorio, podrás entrenarlas aquí.'}</p>
-            {props.reps.length > 0 && <button type="button" class="btn primary" onClick={() => props.goTo('library')}>Ir a la Biblioteca</button>}
+            <h2>{props.reps.length ? tr('Elige qué entrenar') : tr('Aún no hay líneas aquí')}</h2>
+            <p>{props.reps.length ? tr('Todas las líneas de este repertorio están fuera del entrenamiento. Activa al menos una en la Biblioteca.') : tr('Cuando haya líneas en este repertorio, podrás entrenarlas aquí.')}</p>
+            {props.reps.length > 0 && <button type="button" class="btn primary" onClick={() => props.goTo('library')}>{tr('Ir a la Biblioteca')}</button>}
           </div>
         ) : (
           <>
@@ -943,8 +944,8 @@ function Lobby(props: Props & {
             )}
             <section class="panel nt-card">
               <div class="panel-head">
-                <h2 class="section-title">Netero completo</h2>
-                <span class="hint-text">Un récord por alcance</span>
+                <h2 class="section-title">{tr('Netero completo')}</h2>
+                <span class="hint-text">{tr('Un récord por alcance')}</span>
               </div>
               <ul class="nt-scopes">
                 {scopes.map(({ scope, plan }) => {
@@ -954,27 +955,27 @@ function Lobby(props: Props & {
                   return (
                     <li class="nt-scope">
                       <div class="nt-scope-id">
-                        <b>{scope.kind === 'world' ? 'Repertorio completo' : scope.name}</b>
+                        <b>{scope.kind === 'world' ? tr('Repertorio completo') : scope.name}</b>
                         <small>
-                          {plan.eligible ? `${plan.inScope} ${plan.inScope === 1 ? 'línea' : 'líneas'}` : `Práctica: ${plan.activeInScope} de ${plan.inScope} líneas activas`}
+                          {plan.eligible ? `${plan.inScope} ${plan.inScope === 1 ? tr('línea') : tr('líneas')}` : tr('Práctica: {0} de {1} líneas activas', plan.activeInScope, plan.inScope)}
                         </small>
                       </div>
                       <div class="nt-scope-rec">
                         {current ? <><span class="nt-rec-nota">{notaText(current.nota)}</span><RecordFacts rec={current} /></>
-                          : props.account && <span class="nt-rec-none">Sin récord</span>}
-                        {!current && previous && <span class="nt-rec-prev">Versión anterior: {notaText(previous.nota)} ({fmtDate(previous.date)})</span>}
+                          : props.account && <span class="nt-rec-none">{tr('Sin récord')}</span>}
+                        {!current && previous && <span class="nt-rec-prev">{tr('Versión anterior: {0} ({1})', notaText(previous.nota), fmtDate(previous.date))}</span>}
                       </div>
                       <button type="button" class="btn primary small" disabled={!playable || locked} onClick={() => props.onStart(planFull(props.reps, props.off, scope))}>
-                        <Icon name="play" size={16} />Empezar
+                        <Icon name="play" size={16} />{tr('Empezar')}
                       </button>
                       <TopThree entry={top} me={me} />
                     </li>
                   );
                 })}
               </ul>
-              {scopes[0].plan.eligible ? null : <p class="help">Con líneas desactivadas en la Biblioteca la sesión cuenta como práctica: muestra la nota, pero no genera récord.</p>}
+              {scopes[0].plan.eligible ? null : <p class="help">{tr('Con líneas desactivadas en la Biblioteca la sesión cuenta como práctica: muestra la nota, pero no genera récord.')}</p>}
             </section>
-            {locked && <p class="help">Continúa o abandona la sesión en curso para empezar otra.</p>}
+            {locked && <p class="help">{tr('Continúa o abandona la sesión en curso para empezar otra.')}</p>}
           </>
         )}
       </div>
@@ -990,34 +991,34 @@ function Lobby(props: Props & {
 function ForjaCard({ reps, off, hot, log, today, locked, onStart }: {
   reps: Repertoire[]; off: Set<string>; hot: string[]; log: NeteroLog['lines']; today: string; locked: boolean; onStart(plan: Plan): void;
 }) {
-  const all = useMemo(() => planForja(reps, off, hot, Infinity).lines, [reps, off, hot]);
+  const all = useMemo(() => planForja(reps, off, hot, Infinity).lines, [reps, off, hot, getLang()]);
   if (!all.length) return null;
   const pending = all.filter((x) => !temperedToday(log[x.key], today));
   const plan = planForja(reps, off, (pending.length ? pending : all).map((x) => x.key));
   const shown = all.slice(0, 3);
   const n = plan.lines.length;
   return (
-    <section class="panel nt-card nt-forja-card" aria-label="Forja">
+    <section class="panel nt-card nt-forja-card" aria-label={tr('Forja')}>
       <div class="panel-head">
-        <h2 class="section-title">Forja</h2>
-        <span class="hint-text">{all.length} {all.length === 1 ? 'línea al rojo' : 'líneas al rojo'}</span>
+        <h2 class="section-title">{tr('Forja')}</h2>
+        <span class="hint-text">{all.length} {all.length === 1 ? tr('línea al rojo') : tr('líneas al rojo')}</span>
       </div>
       <ul class="nt-forja-lines">
         {shown.map((x) => (
           <li>
             <span class="nt-forja-name"><b>{lineTitleOf(x.line)}</b><small>{x.rep.name}</small></span>
-            {temperedToday(log[x.key], today) && <span class="nt-forja-today" title="Hoy salió limpia: su siguiente día limpio cuenta mañana">hoy ✓</span>}
+            {temperedToday(log[x.key], today) && <span class="nt-forja-today" title={tr('Hoy salió limpia: su siguiente día limpio cuenta mañana')}>{tr('hoy ✓')}</span>}
             <Embers h={heatOf(log[x.key])} line={x.line} />
           </li>
         ))}
-        {all.length > shown.length && <li class="nt-forja-more">y {all.length - shown.length} más</li>}
+        {all.length > shown.length && <li class="nt-forja-more">{tr('y {0} más', all.length - shown.length)}</li>}
       </ul>
       <div class="nt-forja-foot">
         <p class="help">{pending.length
-          ? `Cada día limpio enfría una línea; ${FORJA.cleanDays} la forjan.`
-          : all.length === 1 ? 'Hoy ya salió limpia: el siguiente día limpio cuenta mañana.' : 'Hoy ya salieron limpias: el siguiente día limpio cuenta mañana.'}</p>
+          ? tr('Cada día limpio enfría una línea; {0} la forjan.', FORJA.cleanDays)
+          : all.length === 1 ? tr('Hoy ya salió limpia: el siguiente día limpio cuenta mañana.') : tr('Hoy ya salieron limpias: el siguiente día limpio cuenta mañana.')}</p>
         <button type="button" class={`btn ${pending.length ? 'primary' : 'ghost'} small`} disabled={locked} onClick={() => onStart(plan)}>
-          <Icon name="flame" size={16} />{pending.length ? (n > 1 ? `Templar ${n}` : 'Templar') : 'Repasar igualmente'}
+          <Icon name="flame" size={16} />{pending.length ? (n > 1 ? tr('Templar {0}', n) : tr('Templar')) : tr('Repasar igualmente')}
         </button>
       </div>
     </section>
@@ -1030,22 +1031,22 @@ function MemoryDoneSheet({ done, rival, level, onPlay, onLater }: {
 }) {
   return (
     <div class="sheet-backdrop">
-      <div class="sheet nt-report" role="dialog" aria-label="Memoria completada">
+      <div class="sheet nt-report" role="dialog" aria-label={tr('Memoria completada')}>
         <div class="sheet-result nt-result">
-          <span class="eyebrow">Campaña · memoria completada</span>
+          <span class="eyebrow">{tr('Campaña · memoria completada')}</span>
           <span class="nt-nota">{notaText(done.nota)}</span>
-          <span class="result-sub">{done.fails} {done.fails === 1 ? 'fail' : 'fails'} · ahora, la partida</span>
+          <span class="result-sub">{done.fails} {done.fails === 1 ? tr('fail') : tr('fails')} {tr('· ahora, la partida')}</span>
         </div>
         {done.list.length > 0 && (
           <div class="nt-fails-list">
-            <span class="eyebrow">Jugadas falladas</span>
+            <span class="eyebrow">{tr('Jugadas falladas')}</span>
             <ul>
               {done.list.map((f) => (
                 <li>
                   <MiniBoard fen={f.fen} color={f.color} good={f.expected} bad={f.played} />
                   <div class="nt-fail-text">
-                    <span class="nt-fail-move">Correcta: <b>{f.expectedSan}</b></span>
-                    <span class="nt-fail-played">Jugaste: {f.playedSan}{f.count > 1 ? ` · ×${f.count}` : ''}</span>
+                    <span class="nt-fail-move">{tx('Correcta: {0}', <b>{f.expectedSan}</b>)}</span>
+                    <span class="nt-fail-played">{tr('Jugaste: {0}', f.playedSan)}{f.count > 1 ? ` · ×${f.count}` : ''}</span>
                     <small>{f.title}</small>
                   </div>
                 </li>
@@ -1054,11 +1055,11 @@ function MemoryDoneSheet({ done, rival, level, onPlay, onLater }: {
           </div>
         )}
         <div class="save-ask camp-next-game">
-          <p class="save-msg">Una de las 3 líneas sigue contra <b>{rival}</b> ({level}), {CAMPAIGN.baseMin}+{CAMPAIGN.incSec}, desde donde termina la teoría.</p>
+          <p class="save-msg">{tx('Una de las 3 líneas sigue contra {0} ({1}), {2}+{3}, desde donde termina la teoría.', <b>{rival}</b>, level, CAMPAIGN.baseMin, CAMPAIGN.incSec)}</p>
         </div>
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={onLater}>Más tarde</button>
-          <button type="button" class="btn primary" onClick={onPlay}><Icon name="play" size={18} />Jugar la partida</button>
+          <button type="button" class="btn ghost" onClick={onLater}>{tr('Más tarde')}</button>
+          <button type="button" class="btn primary" onClick={onPlay}><Icon name="play" size={18} />{tr('Jugar la partida')}</button>
         </div>
       </div>
     </div>
@@ -1074,13 +1075,13 @@ function gameItem(reps: Repertoire[], key: string): { rep: Repertoire; line: Lin
 /** Forja at the end of a session: the lines it heated, cooled a step toward forging, or forged. */
 function ForjaNote({ f }: { f: NonNullable<Report['forja']> }) {
   if (!f.heated.length && !f.cooled.length && !f.forged.length) return null;
-  const names = (xs: string[]) => (xs.length <= 3 ? xs.join(', ') : `${xs.slice(0, 3).join(', ')} y ${xs.length - 3} más`);
+  const names = (xs: string[]) => (xs.length <= 3 ? xs.join(', ') : tr('{0} y {1} más', xs.slice(0, 3).join(', '), xs.length - 3));
   return (
-    <div class="nt-forja" aria-label="Forja">
-      <span class="eyebrow"><Icon name="flame" size={14} />Forja</span>
-      {f.forged.length > 0 && <p class="forged"><b>{f.forged.length === 1 ? 'Línea forjada' : `${f.forged.length} líneas forjadas`}:</b> {names(f.forged)}</p>}
-      {f.heated.length > 0 && <p class="heated"><b>Se calentó:</b> {names(f.heated)}</p>}
-      {f.cooled.length > 0 && <p><b>Se enfrió un día:</b> {names(f.cooled)}</p>}
+    <div class="nt-forja" aria-label={tr('Forja')}>
+      <span class="eyebrow"><Icon name="flame" size={14} />{tr('Forja')}</span>
+      {f.forged.length > 0 && <p class="forged"><b>{f.forged.length === 1 ? tr('Línea forjada') : tr('{0} líneas forjadas', f.forged.length)}:</b> {names(f.forged)}</p>}
+      {f.heated.length > 0 && <p class="heated"><b>{tr('Se calentó:')}</b> {names(f.heated)}</p>}
+      {f.cooled.length > 0 && <p><b>{tr('Se enfrió un día:')}</b> {names(f.cooled)}</p>}
     </div>
   );
 }
@@ -1095,57 +1096,57 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
   const record = result?.record ?? null;
   const prev = result?.prev ?? null;
   let sub = '';
-  if (plan.mode === 'full' && !plan.eligible) sub = 'Práctica · sin récord';
+  if (plan.mode === 'full' && !plan.eligible) sub = tr('Práctica · sin récord');
   else if (state === 'saved' && plan.mode === 'full' && result?.recordable) {
     // the record as a goal: by how much it was beaten, or what was missing
     const gap = record ? Math.round(record.nota) - Math.round(score.nota) : 0;
-    sub = isRecord ? (prev ? `Nuevo récord · ${Math.round(score.nota) - Math.round(prev.nota) > 0 ? `+${Math.round(score.nota) - Math.round(prev.nota)} sobre` : 'antes'} ${notaText(prev.nota)}` : 'Primer récord')
-      : record ? (gap > 0 ? `Te faltaron ${gap} para tu récord (${notaText(record.nota)})` : `Igualaste tu récord (${notaText(record.nota)}): hay que superarlo`) : '';
-  } else if (state === 'saved' && plan.mode === 'full' && !result?.recordable) sub = 'El repertorio cambió durante la sesión: sin récord';
+    sub = isRecord ? (prev ? tr('Nuevo récord · {0} {1}', Math.round(score.nota) - Math.round(prev.nota) > 0 ? tr('+{0} sobre', Math.round(score.nota) - Math.round(prev.nota)) : tr('antes'), notaText(prev.nota)) : tr('Primer récord'))
+      : record ? (gap > 0 ? tr('Te faltaron {0} para tu récord ({1})', gap, notaText(record.nota)) : tr('Igualaste tu récord ({0}): hay que superarlo', notaText(record.nota))) : '';
+  } else if (state === 'saved' && plan.mode === 'full' && !result?.recordable) sub = tr('El repertorio cambió durante la sesión: sin récord');
   return (
     <div class="sheet-backdrop">
-      <div class="sheet nt-report" role="dialog" aria-label="Resultado Netero">
+      <div class="sheet nt-report" role="dialog" aria-label={tr('Resultado Netero')}>
         <div class={`sheet-result nt-result ${isRecord ? 'record' : ''}`}>
-          <span class="eyebrow">{MODE_NAME[plan.mode]}{scope ? ` · ${scope.kind === 'world' ? 'repertorio completo' : scope.name}` : ''}</span>
+          <span class="eyebrow">{tr(MODE_NAME[plan.mode])}{scope ? ` · ${scope.kind === 'world' ? tr('repertorio completo') : scope.name}` : ''}</span>
           <span class="nt-nota">{notaText(score.nota)}</span>
           {sub && <span class={`result-sub ${isRecord ? 'nt-new' : ''}`}>{sub}</span>}
         </div>
         <dl class="nt-facts">
-          <div><dt>Precisión</dt><dd>{pct(score.precision)}</dd></div>
-          <div><dt>Ritmo</dt><dd>{fmtSec(score.meanMs)}<small>/jug</small></dd></div>
-          <div><dt>Tiempo</dt><dd>{fmtDuration(summary.totalMs)}</dd></div>
-          <div><dt>Fails</dt><dd>{summary.fails}</dd></div>
-          <div><dt>Líneas</dt><dd>{summary.lines}</dd></div>
+          <div><dt>{tr('Precisión')}</dt><dd>{pct(score.precision)}</dd></div>
+          <div><dt>{tr('Ritmo')}</dt><dd>{fmtSec(score.meanMs)}<small>{tr('/jug')}</small></dd></div>
+          <div><dt>{tr('Tiempo')}</dt><dd>{fmtDuration(summary.totalMs)}</dd></div>
+          <div><dt>{tr('Fails')}</dt><dd>{summary.fails}</dd></div>
+          <div><dt>{tr('Líneas')}</dt><dd>{summary.lines}</dd></div>
         </dl>
-        <p class="nt-formula">{summary.firstTry} de {summary.nodes} jugadas a la primera · ritmo {pct(score.ritmo)} → nota {notaText(score.nota)}</p>
+        <p class="nt-formula">{tr('{0} de {1} jugadas a la primera · ritmo {2} → nota {3}', summary.firstTry, summary.nodes, pct(score.ritmo), notaText(score.nota))}</p>
         {state === 'saved' && result?.recordable && <SessionCompare nota={score.nota} meanMs={score.meanMs} totalMs={summary.totalMs} device={summary.device} result={result} />}
         {report.forja && <ForjaNote f={report.forja} />}
 
-        {state === 'saving' && <div class="save-ask"><p class="save-msg"><span class="spinner small" />Guardando…</p></div>}
+        {state === 'saving' && <div class="save-ask"><p class="save-msg"><span class="spinner small" />{tr('Guardando…')}</p></div>}
         {state === 'error' && (
           <div class="save-ask">
             <p class="save-msg bad">{report.message}</p>
-            <button type="button" class="btn ghost small" onClick={onRetry}><Icon name="refresh" size={16} />Reintentar</button>
+            <button type="button" class="btn ghost small" onClick={onRetry}><Icon name="refresh" size={16} />{tr('Reintentar')}</button>
           </div>
         )}
         {state === 'guest' && (
           <div class="save-ask">
-            <p class="save-msg">Sin cuenta no se guardan récords.</p>
-            <button type="button" class="btn ghost small" onClick={onLogin} disabled={signingIn}><Icon name="login" size={16} />Entrar con Lichess</button>
+            <p class="save-msg">{tr('Sin cuenta no se guardan récords.')}</p>
+            <button type="button" class="btn ghost small" onClick={onLogin} disabled={signingIn}><Icon name="login" size={16} />{tr('Entrar con Lichess')}</button>
           </div>
         )}
-        {state === 'saved' && <div class="save-ask"><p class="save-msg good"><Icon name="check" size={16} />Sesión guardada.</p></div>}
+        {state === 'saved' && <div class="save-ask"><p class="save-msg good"><Icon name="check" size={16} />{tr('Sesión guardada.')}</p></div>}
 
         {fails.length > 0 && (
           <div class="nt-fails-list">
-            <span class="eyebrow">Jugadas falladas</span>
+            <span class="eyebrow">{tr('Jugadas falladas')}</span>
             <ul>
               {fails.map((f) => (
                 <li>
                   <MiniBoard fen={f.fen} color={f.color} good={f.expected} bad={f.played} />
                   <div class="nt-fail-text">
-                    <span class="nt-fail-move">Correcta: <b>{f.expectedSan}</b></span>
-                    <span class="nt-fail-played">Jugaste: {f.playedSan}{f.count > 1 ? ` · ×${f.count}` : ''}</span>
+                    <span class="nt-fail-move">{tx('Correcta: {0}', <b>{f.expectedSan}</b>)}</span>
+                    <span class="nt-fail-played">{tr('Jugaste: {0}', f.playedSan)}{f.count > 1 ? ` · ×${f.count}` : ''}</span>
                     <small>{f.title}</small>
                   </div>
                 </li>
@@ -1155,9 +1156,9 @@ function ReportSheet({ report, account, signingIn, onRetry, onLogin, onAgain, on
         )}
 
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={onLobby}><Icon name="back" size={18} />Netero</button>
-          {account && <button type="button" class="btn ghost" onClick={onAtlas}><Icon name="medal" size={18} />Atlas</button>}
-          {summary.failed.length > 0 && <button type="button" class="btn primary" onClick={onAgain}><Icon name="refresh" size={18} />Repetir solo errores</button>}
+          <button type="button" class="btn ghost" onClick={onLobby}><Icon name="back" size={18} />{tr('Netero')}</button>
+          {account && <button type="button" class="btn ghost" onClick={onAtlas}><Icon name="medal" size={18} />{tr('Atlas')}</button>}
+          {summary.failed.length > 0 && <button type="button" class="btn primary" onClick={onAgain}><Icon name="refresh" size={18} />{tr('Repetir solo errores')}</button>}
         </div>
       </div>
     </div>

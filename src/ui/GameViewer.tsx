@@ -9,6 +9,7 @@ import type { GameRecord } from '../../shared/types';
 import { gameToPgn } from '../lib/pgnOut';
 import { fmtClock } from '../lib/clock';
 import { START_FEN } from '../lib/pgn';
+import { tr, tx, locale } from '../lib/i18n';
 
 interface Props {
   game: GameRecord;
@@ -24,7 +25,7 @@ export const outcomeOf = (g: Pick<GameRecord, 'result' | 'userColor'>): 'win' | 
   g.result === '1/2-1/2' ? 'draw' : (g.result === '1-0') === (g.userColor === 'w') ? 'win' : 'loss';
 
 export const variantName = (g: Pick<GameRecord, 'lineWhite' | 'lineBlack'>) =>
-  [g.lineWhite, g.lineBlack].filter((s) => s && s !== '?').join(' · ') || 'Sin nombre';
+  [g.lineWhite, g.lineBlack].filter((s) => s && s !== '?').join(' · ') || tr('Sin nombre');
 
 export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props) {
   const cg = useRef<Api | null>(null);
@@ -88,8 +89,8 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
   ).replace(/%20/g, '_');
 
   async function copy() {
-    try { await navigator.clipboard.writeText(pgn); toast('PGN copiado.', 'good'); }
-    catch { toast('No se pudo copiar. Usa «Descargar PGN».', 'bad'); }
+    try { await navigator.clipboard.writeText(pgn); toast(tr('PGN copiado.'), 'good'); }
+    catch { toast(tr('No se pudo copiar. Usa «Descargar PGN».'), 'bad'); }
   }
   function download() {
     const blob = new Blob([pgn], { type: 'application/x-chess-pgn' });
@@ -112,18 +113,18 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
   const date = new Date(game.date);
 
   return (
-    <div class="viewer-backdrop" role="dialog" aria-label="Partida guardada">
+    <div class="viewer-backdrop" role="dialog" aria-label={tr('Partida guardada')}>
       <div class="viewer">
         <header class="viewer-head">
-          <button type="button" class="icon-btn" aria-label="Cerrar" onClick={onClose}><Icon name="x" size={22} /></button>
+          <button type="button" class="icon-btn" aria-label={tr('Cerrar')} onClick={onClose}><Icon name="x" size={22} /></button>
           <div class="viewer-title">
             <span class="eyebrow">{game.lineEvent || game.repName}</span>
             <h2>{variantName(game)}</h2>
             <span class="viewer-meta">
-              {game.playerName} {game.userColor === 'w' ? '(blancas)' : '(negras)'} vs {game.botName} · {date.toLocaleDateString('es-ES', { day: 'numeric', month: 'long' })} · {game.timeControl.replace(/^(\d+)\+/, (_, s) => `${Number(s) / 60}+`)}
+              {game.playerName} {game.userColor === 'w' ? tr('(blancas)') : tr('(negras)')} {tr('vs {0} · {1} · {2}', game.botName, date.toLocaleDateString(locale(), { day: 'numeric', month: 'long' }), game.timeControl.replace(/^(\d+)\+/, (_, s) => `${Number(s) / 60}+`))}
             </span>
           </div>
-          <span class={`result-chip ${o}`}>{o === 'win' ? 'Victoria' : o === 'loss' ? 'Derrota' : 'Tablas'} · {game.result.replace('1/2-1/2', '½–½')}</span>
+          <span class={`result-chip ${o}`}>{o === 'win' ? tr('Victoria') : o === 'loss' ? tr('Derrota') : tr('Tablas')} · {game.result.replace('1/2-1/2', '½–½')}</span>
         </header>
         <div class="viewer-body">
           <div class="viewer-board">
@@ -131,19 +132,19 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
               <Board theme={boardTheme} coords config={{ viewOnly: true, fen: startFen, orientation: game.userColor === 'w' ? 'white' : 'black' }} onReady={(api) => { cg.current = api; setReady(true); }} />
             </div>
             <div class="viewer-nav">
-              <button type="button" class="nav-btn" aria-label="Inicio" onClick={() => go(-1)}>⏮</button>
-              <button type="button" class="nav-btn" aria-label="Anterior" onClick={() => go(idx - 1)}>◀</button>
+              <button type="button" class="nav-btn" aria-label={tr('Inicio')} onClick={() => go(-1)}>⏮</button>
+              <button type="button" class="nav-btn" aria-label={tr('Anterior')} onClick={() => go(idx - 1)}>◀</button>
               <span class="nav-pos">{idx + 1}/{plies.length}{idx >= 0 && <em> · {fmtClock(plies[idx].clock)}</em>}</span>
-              <button type="button" class="nav-btn" aria-label="Siguiente" onClick={() => go(idx + 1)}>▶</button>
-              <button type="button" class="nav-btn" aria-label="Final" onClick={() => go(plies.length - 1)}>⏭</button>
+              <button type="button" class="nav-btn" aria-label={tr('Siguiente')} onClick={() => go(idx + 1)}>▶</button>
+              <button type="button" class="nav-btn" aria-label={tr('Final')} onClick={() => go(plies.length - 1)}>⏭</button>
             </div>
           </div>
           <aside class="viewer-side">
             <div class="viewer-facts">
-              <div class="fact"><BotAvatar bot={bot} size={34} /><span><b>{game.botName}</b><em>{bot.styleLabel} · ≈{game.botElo}</em></span></div>
-              <div class="fact"><span><b>{game.lineErrors}</b><em>errores en la línea</em></span></div>
-              <div class="fact"><span><b>{Math.ceil(game.linePlies / 2)}</b><em>jugadas de línea</em></span></div>
-              <div class="fact"><span><b>{game.termination || '—'}</b><em>final</em></span></div>
+              <div class="fact"><BotAvatar bot={bot} size={34} /><span><b>{game.botName}</b><em>{tr(bot.styleLabel)} · ≈{game.botElo}</em></span></div>
+              <div class="fact"><span><b>{game.lineErrors}</b><em>{tr('errores en la línea')}</em></span></div>
+              <div class="fact"><span><b>{Math.ceil(game.linePlies / 2)}</b><em>{tr('jugadas de línea')}</em></span></div>
+              <div class="fact"><span><b>{game.termination ? tr(game.termination) : '—'}</b><em>{tr('final')}</em></span></div>
             </div>
             <div class="moves viewer-moves" ref={listRef}>
               {rows.map((r) => (
@@ -154,18 +155,18 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
                 </div>
               ))}
             </div>
-            <div class="legend"><span class="lg lg-line" />Línea de repertorio<span class="lg lg-free" />Partida libre</div>
+            <div class="legend">{tx('{0}Línea de repertorio{1}Partida libre', <span class="lg lg-line" />, <span class="lg lg-free" />)}</div>
             <div class="viewer-actions">
-              <a class="btn primary small" href={lichess} target="_blank" rel="noopener">Analizar en Lichess</a>
-              <button type="button" class="btn ghost small" onClick={download}><Icon name="download" size={16} />PGN</button>
-              <button type="button" class="btn ghost small" onClick={copy}><Icon name="copy" size={16} />Copiar</button>
+              <a class="btn primary small" href={lichess} target="_blank" rel="noopener">{tr('Analizar en Lichess')}</a>
+              <button type="button" class="btn ghost small" onClick={download}><Icon name="download" size={16} />{tr('PGN')}</button>
+              <button type="button" class="btn ghost small" onClick={copy}><Icon name="copy" size={16} />{tr('Copiar')}</button>
               {onDelete && !confirmDel && <button type="button" class="btn ghost small" onClick={() => setConfirmDel(true)}><Icon name="trash" size={16} /></button>}
             </div>
             {onDelete && confirmDel && (
               <div class="confirm">
-                <span>¿Borrar esta partida del registro?</span>
-                <button type="button" class="btn danger small" onClick={onDelete}>Borrar</button>
-                <button type="button" class="btn ghost small" onClick={() => setConfirmDel(false)}>No</button>
+                <span>{tr('¿Borrar esta partida del registro?')}</span>
+                <button type="button" class="btn danger small" onClick={onDelete}>{tr('Borrar')}</button>
+                <button type="button" class="btn ghost small" onClick={() => setConfirmDel(false)}>{tr('No')}</button>
               </div>
             )}
           </aside>
