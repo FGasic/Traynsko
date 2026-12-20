@@ -1,10 +1,11 @@
 /**
  * «Cristalizar PGN»: a working PGN (a study, ChessBase or Lichess) turned into a few representative lines of the
  * repertoire, in one guided sheet — the games that go in and the player's colour; one move of the player's where the
- * file has several; and the selection: masters and Lichess are asked, a trunk covers the rival's replies that count
- * and the file's analyses worth having are proposed with their reasons (`shared/crystal.ts`); the player keeps or
- * drops each one, and the lines are saved as chapters. The file is never changed; the decisions are kept on this
- * device until the lines are saved (`prefs.crystal`).
+ * file has several; and the selection by branch: masters and Lichess are asked, the lines are grouped by the rival's
+ * replies that count, and one line of each branch is proposed (the most instructive, else the most likely) with the
+ * similar variants folded; the player keeps, swaps or drops them, and the lines are saved as chapters
+ * (`shared/crystal.ts`). The file is never changed; the decisions are kept on this device until the lines are saved
+ * (`prefs.crystal`).
  */
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Icon, Segmented } from './parts';
@@ -13,8 +14,8 @@ import { entriesOf, draftsOf, useEscape, type ChapterDraft, type SaveAll, type T
 import { plural } from './format';
 import { readStudyAsync, studyLines, nodeLabel, type Study } from '../../shared/pgnTree';
 import {
-  CRYSTAL, KINDS, analyseLines, chaptersOf, chosenOf, cleanDecisions, fileNamer, guessColor, initDecisions, kindOf, ownChoices, ownReasons,
-  propose, refreshChoices, setDrop, toAsk, toLines, trunkMoves, type Decisions, type LineInfo, type Move,
+  CRYSTAL, analyseLines, branchChapters, branchName, chosenOf, cleanDecisions, guessColor, initDecisions, ownChoices,
+  proposeBranches, refreshChoices, setDrop, toAsk, toLines, type Branch, type Decisions, type LineInfo, type Move, type Proposal,
 } from '../../shared/crystal';
 import { OWN, planImport } from '../../shared/repertoire';
 import type { OwnEdit, Repertoire } from '../../shared/types';
@@ -80,7 +81,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
   const choices = useMemo(() => (study && dec ? ownChoices(study, dec) : []), [study, dec?.color, dec?.skip.join(), getLang()]);
   // every line as decided, with its reasons; the proposal for the target; what the player changed in it
   const infos = useMemo(() => (study && dec ? analyseLines(study, dec, answers.current) : []), [study, dec?.color, dec?.skip.join(), dec?.own, dec?.drop, answersVer, getLang()]);
-  const proposed = useMemo(() => propose(infos, dec?.target ?? CRYSTAL.target), [infos, dec?.target]);
+  const proposed = useMemo(() => proposeBranches(infos, dec?.target ?? CRYSTAL.target), [infos, dec?.target]);
   const chosen = useMemo(() => chosenOf(infos, proposed, dec?.pick ?? {}), [infos, proposed, dec?.pick]);
 
   /* ---------- asking masters and Lichess ---------- */
@@ -128,12 +129,12 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
     return planImport(entriesOf(reps), asLines, color, own.limit).items.map((it) => it.state as string);
   }, [chosen, reps, color]);
   const keep = useMemo(() => chosen.filter((_, i) => !vsSaved || vsSaved[i] === 'new' || vsSaved[i] === 'extends'), [chosen, vsSaved]);
-  const chapters = useMemo(() => (study ? chaptersOf(keep.map((x) => x.line), Math.max(1, chapterRoom), base, fileNamer(study)) : []), [keep, chapterRoom, study]);
+  const chapters = useMemo(() => branchChapters(proposed, infos, new Set(keep.map((x) => x.key)), Math.max(1, chapterRoom), base), [proposed, infos, keep, chapterRoom]);
   const [busy, setBusy] = useState(false);
 
   async function save() {
     if (!study || busy || !keep.length || !chapterRoom || keep.length > room) return;
-    const made = toLines(chaptersOf(keep.map((x) => x.line), chapterRoom, base, fileNamer(study)), lineId);
+    const made = toLines(branchChapters(proposed, infos, new Set(keep.map((x) => x.key)), chapterRoom, base), lineId);
     // the saved lines a longer one replaces go
     const replaced = new Set<string>();
     if (vsSaved) {
@@ -197,6 +198,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
           )}
           {study && dec && step === 'select' && (
             <SelectStep infos={infos} proposed={proposed} chosen={chosen} saving={keep.length} dec={dec} chapters={chapters} chapterRoom={chapterRoom} room={room} existing={existing} limit={own.limit}
+              games={study.games.length - dec.skip.length} rawLines={rawLines}
               asking={asking} known={answers.current.size} pending={pending} error={askErr} hasToken={!!explorer.token}
               onAsk={ask} onStop={() => ctlRef.current?.abort()}
               onTarget={(t) => setDec({ ...dec, target: t })}
@@ -316,21 +318,15 @@ function forksOf(infos: LineInfo[]): Map<string, number> {
   return new Map([...ways].map(([k, v]) => [k, v.size]));
 }
 
-function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoom, room, existing, limit, asking, known, pending, error, hasToken, onAsk, onStop, onTarget, onPick, onDiscard, onRestore }: {
-  infos: LineInfo[]; proposed: ReturnType<typeof propose>; chosen: LineInfo[]; saving: number; dec: Decisions;
+function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoom, room, existing, limit, games, rawLines, asking, known, pending, error, hasToken, onAsk, onStop, onTarget, onPick, onDiscard, onRestore }: {
+  infos: LineInfo[]; proposed: Proposal; chosen: LineInfo[]; saving: number; dec: Decisions; games: number; rawLines: number;
   chapters: { name: string; lines: unknown[] }[]; chapterRoom: number; room: number; existing: number; limit: number;
   asking: { asked: number; waiting: boolean; queued: boolean } | null; known: number; pending: boolean; error: string | null; hasToken: boolean;
   onAsk(): void; onStop(): void; onTarget(t: number): void; onRestore(): void;
 } & Omit<Handlers, 'forks'>) {
-  const trunk = useMemo(() => new Set(proposed.trunk), [proposed]);
-  const inTrunk = useMemo(() => trunkMoves(infos, proposed.trunk), [infos, proposed]);
   const on = new Set(chosen.map((x) => x.key));
-  const groups = KINDS.map((k) => ({ ...k, lines: chosen.filter((x) => kindOf(x, trunk, inTrunk) === k.id) })).filter((g) => g.lines.length);
-  // more candidates: the rest of the trunk, the lines with reasons of their own by kind, and the others
-  const more = KINDS.map((k) => ({
-    ...k,
-    lines: infos.filter((x) => !on.has(x.key) && kindOf(x, trunk, inTrunk) === k.id),
-  })).filter((g) => g.lines.length);
+  const byKey = useMemo(() => new Map(infos.map((x) => [x.key, x])), [infos]);
+  const aside = proposed.aside.map((k) => byKey.get(k)!).filter(Boolean);
   const skipped = chosen.length - saving;
   const forks = useMemo(() => forksOf(infos), [infos]);
   const h = { onPick, onDiscard, forks };
@@ -338,7 +334,14 @@ function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoo
   return (
     <>
       <p class="crystal-lede">
-        {tx('Se proponen {0} representativas. El {1} cubre las respuestas del rival que más se juegan (Maestros y Lichess); el resto son análisis del archivo con algo que vale la pena, cada uno con su motivo. Marca o desmarca: nada se guarda sin tu visto bueno.', <b>{plural(dec.target, 'línea', 'líneas')}</b>, <b>{tr('tronco')}</b>)}
+        {tr('Cada rama es una respuesta distinta del rival. De cada una se propone una sola línea: la más instructiva (con comentario, ! o partida modelo) y, si no hay, la más probable. Las parecidas quedan plegadas. Marca, cambia o desmarca: nada se guarda sin tu visto bueno.')}
+      </p>
+      <p class="crystal-funnel" aria-label={tr('Del archivo a la propuesta')}>
+        <span><b>{plural(games, 'partida', 'partidas')}</b></span>
+        <i aria-hidden="true">→</i><span>{plural(rawLines, 'línea en bruto', 'líneas en bruto')}</span>
+        <i aria-hidden="true">→</i><span>{plural(infos.length, 'línea', 'líneas')}</span>
+        <i aria-hidden="true">→</i><span><b>{plural(proposed.branches.length, 'rama', 'ramas')}</b></span>
+        <i aria-hidden="true">→</i><span>{plural(chosen.length, 'elegida', 'elegidas')}</span>
       </p>
       {!hasToken && <p class="notice bad">{tr('Para consultar Maestros y Lichess hay que entrar con tu cuenta de Lichess. Sin consultar, la propuesta sigue solo las jugadas principales del archivo.')}</p>}
       {asking ? (
@@ -375,41 +378,54 @@ function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoo
           <ul>{chapters.map((c) => <li><b>{c.name}</b> <span class="hint-text">{plural(c.lines.length, 'línea', 'líneas')}</span></li>)}</ul>
         </div>
       )}
-      {groups.map((g) => (
-        <section class="crystal-section" data-kind={g.id}>
-          <h3 class="section-title">{tr(g.label)} <span class="hint-text">{g.lines.length}</span></h3>
-          <ol class="crystal-list">{g.lines.map((x) => <LineRow x={x} on trunk={trunk.has(x.key)} inTrunk={inTrunk} known={known > 0} {...h} />)}</ol>
-        </section>
-      ))}
-      {more.length > 0 && (
-        <details class="crystal-more">
-          <summary>{tr('Más candidatas')} <span class="hint-text">{more.reduce((a, g) => a + g.lines.length, 0)}</span></summary>
-          {more.map((g) => <MoreGroup g={g} trunk={trunk} inTrunk={inTrunk} known={known > 0} {...h} />)}
-        </details>
-      )}
+      {proposed.branches.map((b) => <BranchCard b={b} on={on} known={known > 0} {...h} />)}
+      {aside.length > 0 && <AsideList lines={aside} on={on} known={known > 0} {...h} />}
     </>
   );
 }
 
-function MoreGroup({ g, trunk, inTrunk, known, ...h }: {
-  g: { label: string; id: string; lines: LineInfo[] }; trunk: Set<string>; inTrunk: Set<string>; known: boolean;
-} & Handlers) {
+/** One branch: the line proposed, and the similar variants folded (the player can swap or add). */
+function BranchCard({ b, on, known, ...h }: { b: Branch; on: Set<string>; known: boolean } & Handlers) {
   const [shown, setShown] = useState(10);
-  const sorted = [...g.lines].sort((a, b) => (ownReasons(b, inTrunk)[0]?.score ?? 0) - (ownReasons(a, inTrunk)[0]?.score ?? 0) || b.chance - a.chance);
+  const rep = b.lines[0], alts = b.lines.slice(1);
+  const from = Math.max(0, b.path.length ? rep.line.moves.indexOf(b.path[b.path.length - 1]) : 0);
+  const exact = b.path.every((m) => rep.known.has(m.mid) || !rep.shares.has(m.mid));
+  const used = b.lines.filter((x) => on.has(x.key)).length;
   return (
-    <section class="crystal-section" data-kind={g.id}>
-      <h3 class="section-title">{g.id === 'trunk' ? tr('Más del tronco') : tr(g.label)} <span class="hint-text">{g.lines.length}</span></h3>
-      <ol class="crystal-list">{sorted.slice(0, shown).map((x) => <LineRow x={x} on={false} trunk={trunk.has(x.key)} inTrunk={inTrunk} known={known} {...h} />)}</ol>
-      {sorted.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>{tr('Mostrar {0} más', Math.min(20, sorted.length - shown))}</button>}
+    <section class={`crystal-branch ${used ? 'on' : ''}`}>
+      <h3 class="section-title">
+        {b.path.length ? tr('Si juega {0}', branchName(b)) : tr('Línea principal')}
+        <span class="hint-text">{plural(b.lines.length, 'línea', 'líneas')}{known && exact ? tr(' · {0} de las partidas', share(b.mass)) : ''}</span>
+      </h3>
+      <ol class="crystal-list"><LineRow x={rep} on={on.has(rep.key)} known={known} from={from} plain={alts.length > 0} {...h} /></ol>
+      {alts.length > 0 && (
+        <details class="crystal-more">
+          <summary>{plural(alts.length, 'variante parecida', 'variantes parecidas')}</summary>
+          <ol class="crystal-list">{alts.slice(0, shown).map((x) => <LineRow x={x} on={on.has(x.key)} known={known} from={from} {...h} />)}</ol>
+          {alts.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>{tr('Mostrar {0} más', Math.min(20, alts.length - shown))}</button>}
+        </details>
+      )}
     </section>
   );
 }
 
-function LineRow({ x, on, trunk, inTrunk, known, onPick, onDiscard, forks }: {
-  x: LineInfo; on: boolean; trunk: boolean; inTrunk: Set<string>; known: boolean;
+/** The lines of the rival's replies that do not count: set aside, not proposed. */
+function AsideList({ lines, on, known, ...h }: { lines: LineInfo[]; on: Set<string>; known: boolean } & Handlers) {
+  const [shown, setShown] = useState(10);
+  return (
+    <details class="crystal-more crystal-aside">
+      <summary>{tr('Respuestas poco probables o dudosas del rival')} <span class="hint-text">{lines.length}</span></summary>
+      <ol class="crystal-list">{lines.slice(0, shown).map((x) => <LineRow x={x} on={on.has(x.key)} known={known} from={0} {...h} />)}</ol>
+      {lines.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>{tr('Mostrar {0} más', Math.min(20, lines.length - shown))}</button>}
+    </details>
+  );
+}
+
+function LineRow({ x, on, known, from, plain, onPick, onDiscard, forks }: {
+  x: LineInfo; on: boolean; known: boolean; from: number; plain?: boolean;
 } & Handlers) {
   const moves = x.line.moves;
-  const reasons = (trunk ? x.reasons : ownReasons(x, inTrunk)).slice(0, 3);
+  const reasons = x.reasons.filter((r) => r.at >= from).slice(0, 3);
   // where it parts from the other lines: taking it out from there takes out this line only
   let cut = moves[moves.length - 1];
   for (let i = moves.length - 1; i >= 0; i--) if ((forks.get(moves[i].from) ?? 0) > 1) { cut = moves[i]; break; }
@@ -419,7 +435,12 @@ function LineRow({ x, on, trunk, inTrunk, known, onPick, onDiscard, forks }: {
       <span class="crystal-line-main">
         <span class="crystal-path">{pathText(labels(moves), 9)}</span>
         <span class="hint-text">{plural(Math.ceil(moves.length / 2), 'jugada', 'jugadas')}{known ? tr(' · {0} de las partidas', share(x.chance)) : ''}</span>
-        {reasons.length > 0 && <span class="crystal-reasons">{reasons.map((r) => <em class={`crystal-reason r-${r.kind}`}>{r.text}</em>)}</span>}
+        {(reasons.length > 0 || plain) && (
+          <span class="crystal-reasons">
+            {reasons.map((r) => <em class={`crystal-reason r-${r.kind}`}>{r.text}</em>)}
+            {!reasons.length && plain && <em class="crystal-reason">{tr('La más probable de su rama')}</em>}
+          </span>
+        )}
       </span>
       <button type="button" class="btn ghost small" title={tr('Quitar esta variante del árbol, desde donde se separa de las demás')} onClick={() => onDiscard(cut.mid)}><Icon name="trash" size={15} /><span class="lbl-long">{tr('Descartar')}</span></button>
     </li>

@@ -1,15 +1,16 @@
 /**
  * Cristalización: from a working PGN (the merged tree of `shared/pgnTree.ts`) to a repertoire in Traynsko's form —
  * one move of the player's in each position, lines that end with the player's move, as far as the file's analysis
- * goes — and, of all the lines the file holds, a few representative ones (`select`): a trunk that covers the
- * rival's replies that count (masters and Lichess), and the file's analyses worth having, each with its reason
- * (a Tierra Prometida, a rival's mistake that is played, the player's side's typical mistake, a tactic, a human
- * plan, a very theoretical line). It organises what the file holds and proposes; the player decides; it never
- * proposes moves of its own.
+ * goes — and, of all the lines the file holds, one for each branch: a branch is what the rival's replies that count
+ * tell apart (a reply that is played, at a position where the others are not). Of the lines of a branch the one
+ * proposed is the most instructive (a model game, the file's verdict, a comment, a !), else the most likely; the
+ * others are «similar variants» the player can swap in. The rival's replies that do not count (a mistake the file
+ * marks, a reply the databases barely see) set their lines aside, not proposed. It organises what the file holds
+ * and proposes; the player decides; it never proposes moves of its own.
  *
  * Everything here is pure. The decisions (`Decisions`) are plain data, kept on the device while the player works.
  */
-import { tl, tr } from './tr';
+import { tr } from './tr';
 import { COVERAGE, dbGames, moveRecord, moveRecords, refOf, replyCounts, type CovAnswer, type CovDb, type MoveRecord } from './coverage';
 import type { Line } from './types';
 import { START_FEN } from './repertoire';
@@ -26,11 +27,11 @@ export const CRYSTAL = {
   chapterLines: 8,
   /** a branch with fewer lines than this makes no chapter of its own (it goes to «Otras líneas») */
   chapterMin: 3,
-  /** lines proposed by default (Franco's full Sveshnikov has 50; a system against one defence, 20 to 30) */
-  target: 25,
-  /** at most this part of the target goes to the interesting lines; the rest is the trunk */
-  interesting: 0.4,
-  /** a reply below this part of the games (from the start) gets no line of its own in the trunk */
+  /** branches (one line each) proposed at most, by default (a full repertoire against one defence has 20 to 30) */
+  target: 15,
+  /** the line proposed for a branch is one of those at least this part as likely as the likeliest of them */
+  repChance: 0.25,
+  /** a reply the databases know, below this part of the games (from the start), makes no branch of its own */
   minMass: 0.01,
   /** a rival's reply that is played (in Lichess this many games at least) after which the player scores this much, and
    *  this much more than in the position as a whole (a reply worse than the others, not a good position) */
@@ -51,8 +52,6 @@ export const CRYSTAL = {
   theoryPly: 24,
   /** a line only a model game goes on with ends this many half-moves after it leaves the analysis */
   modelTail: 20,
-  /** at most this many interesting lines leave the trunk at the same reply */
-  perSplit: 2,
 };
 
 export interface Decisions {
@@ -285,7 +284,12 @@ export function refreshChoices(study: Study, dec: Decisions): Decisions {
 /* ---------------- the lines as decided ---------------- */
 
 /** A line of the cristalised repertoire: its moves, from its root, ending with the player's move. */
-export interface CLine { root: StudyRoot; moves: Move[] }
+export interface CLine {
+  root: StudyRoot;
+  moves: Move[];
+  /** what tells it from the others of its chapter (the rival's replies that make its branch) */
+  title?: string;
+}
 
 export const lineUci = (l: CLine) => l.moves.map((m) => m.uci).join(' ');
 
@@ -393,17 +397,6 @@ export type ReasonKind = 'promised' | 'error' | 'fail' | 'tactic' | 'human' | 't
 /** Why a line is worth having, in the player's words; `at`: the move it is about (its index in the line). */
 export interface Reason { kind: ReasonKind; text: string; score: number; at: number }
 
-/** The groups the proposal shows, in order (the trunk first). */
-export const KINDS: { id: 'trunk' | ReasonKind | 'other'; label: string }[] = [
-  { id: 'trunk', label: tl('Tronco: las respuestas que cuentan') },
-  { id: 'promised', label: tl('Tierras Prometidas') },
-  { id: 'error', label: tl('Errores del rival que se juegan') },
-  { id: 'fail', label: tl('Donde tu bando suele fallar') },
-  { id: 'tactic', label: tl('Tácticas') },
-  { id: 'human', label: tl('Planes humanos del rival') },
-  { id: 'theory', label: tl('Muy teóricas') },
-  { id: 'other', label: tl('Otras') },
-];
 const RANK: Record<ReasonKind, number> = { promised: 0, error: 1, fail: 2, tactic: 3, human: 4, theory: 5 };
 
 export interface LineInfo {
@@ -418,6 +411,10 @@ export interface LineInfo {
   split: Move | null;
   /** each rival's reply's share on it (its chance is their product) */
   shares: Map<string, number>;
+  /** the rival's replies on it that do not count (the databases say so, or, where they do not know, the file calls them bad) */
+  off: Set<string>;
+  /** the rival's replies on it whose share is the databases' (not the file's) */
+  known: Set<string>;
   reasons: Reason[];
 }
 
@@ -460,6 +457,7 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
     const reasons: Reason[] = [];
     let chance = 1, main = true, split: Move | null = null;
     const shares = new Map<string, number>();
+    const off = new Set<string>(), known = new Set<string>();
     let deepTheory = 0;
     moves.forEach((m, i) => {
       const a = answers.get(m.from);
@@ -484,6 +482,8 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
       const sh = c ? c.share : fileShare(g, m, alive);
       shares.set(m.mid, sh);
       chance *= sh;
+      if (c) known.add(m.mid);
+      if (c ? !c.counts : faulted(m.nags)) off.add(m.mid);
       if (c && !c.counts) { main = false; split ??= m; }
       const rec = a ? moveRecord(m.fromFen, a.lichess, m.uci) : null;
       if (rec) {
@@ -513,111 +513,134 @@ export function analyseLines(study: Study, dec: Decisions, answers: Map<string, 
     if (last.note) reasons.push({ kind: 'promised', text: tr('Comentada en el archivo: «{0}»', last.note.length > 80 ? last.note.slice(0, 79) + '…' : last.note), score: 1, at: end });
     if (deepTheory) reasons.push({ kind: 'theory', text: tr('Muy teórica: los maestros la juegan hasta la jugada {0}', deepTheory), score: deepTheory / 10, at: end });
     reasons.sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.score - a.score);
-    out.push({ line, key, chance, main, split, shares, reasons });
+    out.push({ line, key, chance, main, split, shares, off, known, reasons });
   }
   return out;
 }
 
-/** A line's group in the proposal: the trunk, or its first reason of its own. */
-export const kindOf = (x: LineInfo, trunk: Set<string>, inTrunk: Set<string>): (typeof KINDS)[number]['id'] => (trunk.has(x.key) ? 'trunk' : ownReasons(x, inTrunk)[0]?.kind ?? 'other');
-
-export interface Proposed {
-  /** the lines proposed, the trunk first (in the order they were chosen) */
-  chosen: string[];
-  /** the trunk's lines (proposed or not, in order) */
-  trunk: string[];
-}
+/* ---------------- the branches ---------------- */
 
 /**
- * What to keep, for `target` lines. The trunk: the most likely line, and then, again and again, the most likely
- * line through the most played reply not covered yet, while there is room and the reply is played at all
- * (`CRYSTAL.minMass`). Then the interesting ones, a kind of reason at a time (a Tierra Prometida first), at most
- * `CRYSTAL.perSplit` leaving the trunk at the same reply and one for each reason, up to `CRYSTAL.interesting` of the target (more if the
- * trunk has fewer).
+ * A branch: the lines the rival's replies that count do not tell apart. `path` is those replies (the file's moves,
+ * where the lines part), `lines` the lines of the branch with the one proposed first, and `rep` its key.
  */
-export function propose(infos: LineInfo[], target: number): Proposed {
-  const trunk: LineInfo[] = [];
-  const covered = new Set<string>();
-  // the lines where every reply counts (if the databases know none, the file's lines in its order: its main line first)
-  const mains = (infos.some((x) => x.main) ? infos.filter((x) => x.main) : [...infos]).sort((a, b) => b.chance - a.chance);
-  // the most likely line through each reply of the rival's (the first, by chance), and how likely the reply is from
-  // the start (each position is reached one way only, so it is the same on every line through it)
-  const through = new Map<string, { mass: number; best: LineInfo }>();
-  for (const x of mains) {
-    let mass = 1;
-    for (const m of x.line.moves) {
-      const sh = x.shares.get(m.mid);
-      if (sh === undefined) continue;
-      mass *= sh;
-      if (!through.has(m.mid)) through.set(m.mid, { mass, best: x });
+export interface Branch {
+  path: Move[];
+  lines: LineInfo[];
+  /** how likely the rival is to come to it from the start (the file's shares where the databases do not know) */
+  mass: number;
+  rep: string;
+}
+
+export interface Proposal {
+  /** the lines proposed: one for each branch, in the file's order */
+  chosen: string[];
+  /** the branches, in the file's order */
+  branches: Branch[];
+  /** the lines of the rival's replies that do not count, in the file's order: set aside, not proposed */
+  aside: string[];
+}
+
+/** What a line teaches from its index `from`: 3 a model game, 2 the file's verdict or a !!, 1 a comment, a ! or how it works in practice, 0 none. */
+const teaching = (x: LineInfo, from: number) => Math.floor(Math.max(0, ...x.reasons.filter((r) => (r.kind === 'promised' || r.kind === 'tactic') && r.at >= from).map((r) => r.score)));
+
+/**
+ * One line for each branch, at most `target` branches. The lines are grouped by the rival's replies that count: a
+ * reply counts where the databases say so (and is played from `CRYSTAL.minMass` of the games from the start), and,
+ * where they do not know, unless the file calls it a mistake. The branches are made best first: the group most
+ * likely to come up is split at its next position with two replies that count, as long as the target allows. A
+ * reply that does not count, at a position where one does, takes its lines out of the group: they are set aside.
+ * Of a branch the line proposed is the most instructive (`teaching`) of the likely ones (`CRYSTAL.repChance`), and of
+ * equal ones the most likely.
+ */
+export function proposeBranches(infos: LineInfo[], target: number): Proposal {
+  const order = new Map(infos.map((x, i) => [x.key, i]));
+  const aside = new Set<LineInfo>();
+  interface G { lines: LineInfo[]; at: number; path: Move[]; fork: [Move, LineInfo[]][] | null }
+  // lines through each move, and through each position (the file's weight of a reply where the databases do not know)
+  const through = new Map<string, number>(), atPos = new Map<string, number>();
+  for (const x of infos) for (const m of x.line.moves) { through.set(m.mid, (through.get(m.mid) ?? 0) + 1); atPos.set(m.from, (atPos.get(m.from) ?? 0) + 1); }
+  /** a rival's reply's share: the databases', else its part of the file's lines through the position */
+  const shareOf = (x: LineInfo, m: Move) => (x.known.has(m.mid) ? x.shares.get(m.mid) ?? 1 : (through.get(m.mid) ?? 1) / (atPos.get(m.from) ?? 1));
+  /** how likely the rival is to come to a group's position (the index `at` of its lines) from the start */
+  const massTo = (g: G, at: number) => g.lines[0].line.moves.slice(0, at).reduce((m, mv) => (g.lines[0].shares.has(mv.mid) ? m * shareOf(g.lines[0], mv) : m), 1);
+  /** where a group's lines first differ (null: they never do, or one ends there), as the lines by the move they play */
+  const forkOf = (g: G): { at: number; parts: [Move, LineInfo[]][] } | null => {
+    let at = g.at;
+    for (;;) {
+      const first = g.lines[0].line.moves[at];
+      if (!first) return null;
+      if (g.lines.some((x) => x.line.moves[at] !== first)) break;
+      at++;
     }
-  }
-  const add = (x: LineInfo) => { trunk.push(x); for (const m of x.line.moves) covered.add(m.mid); };
-  if (mains.length) add(mains[0]);
-  for (const [mid, t] of [...through.entries()].sort((a, b) => b[1].mass - a[1].mass)) {
-    if (t.mass < CRYSTAL.minMass) break;
-    if (covered.has(mid) || trunk.includes(t.best)) continue;
-    add(t.best);
-  }
-  const trunkKeys = new Set(trunk.map((x) => x.key));
-  const inTrunk = new Set(trunk.flatMap((t) => t.line.moves.map((m) => m.mid)));
-  // the candidates of each kind, the best first; taken in turns (a Tierra Prometida, a rival's error, … and again),
-  // so that every kind the file has is there: one line for one reason (the same model game, the same error), and a
-  // few leaving the trunk at one place
-  const buckets = new Map<ReasonKind, LineInfo[]>();
-  infos
-    .filter((x) => !trunkKeys.has(x.key))
-    .map((x) => ({ x, own: ownReasons(x, inTrunk) }))
-    .filter((y) => y.own.length)
-    .sort((a, b) => b.own[0].score - a.own[0].score || b.x.chance - a.x.chance)
-    .forEach(({ x, own }) => { const k = own[0].kind; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k)!.push(x); });
-  const order = (Object.keys(RANK) as ReasonKind[]).filter((k) => buckets.has(k));
-  const perSplit = new Map<string, number>();
-  const told = new Set<string>();
-  const interesting: LineInfo[] = [];
-  for (let more = true; more;) {
-    more = false;
-    for (const k of order) {
-      const list = buckets.get(k)!;
-      while (list.length) {
-        const x = list.shift()!;
-        const text = ownReasons(x, inTrunk)[0].text;
-        const at = x.line.moves[branchAt(x, inTrunk)]?.mid ?? x.key;
-        if (told.has(text) || (perSplit.get(at) ?? 0) >= CRYSTAL.perSplit) continue;
-        told.add(text);
-        perSplit.set(at, (perSplit.get(at) ?? 0) + 1);
-        interesting.push(x);
-        more = true;
-        break;
-      }
+    const parts = new Map<Move, LineInfo[]>();
+    for (const x of g.lines) {
+      const m = x.line.moves[at];
+      if (!m) return null;
+      parts.set(m, [...(parts.get(m) ?? []), x]);
     }
+    return { at, parts: [...parts.entries()] };
+  };
+  /** whether the replies of a part count there */
+  const counts = (g: G, at: number, [m, ls]: [Move, LineInfo[]]) => {
+    const x = ls[0];
+    if (x.off.has(m.mid)) return false;
+    return !x.known.has(m.mid) || massTo(g, at) * (x.shares.get(m.mid) ?? 1) >= CRYSTAL.minMass;
+  };
+  /** goes on to the next position where two replies count; a reply that does not, where only one does, sets its lines aside */
+  const settle = (g: G): G => {
+    for (;;) {
+      const f = forkOf(g);
+      if (!f) { g.fork = null; return g; }
+      g.at = f.at;
+      const good = f.parts.filter((p) => counts(g, f.at, p));
+      if (good.length >= 2) { g.fork = good; return g; }
+      if (good.length === 0) { g.fork = null; return g; }
+      for (const p of f.parts) if (p !== good[0]) p[1].forEach((x) => aside.add(x));
+      g.lines = good[0][1];
+      g.at = f.at + 1;
+    }
+  };
+  const start: G[] = [];
+  for (const root of new Set(infos.map((x) => x.line.root))) start.push(settle({ lines: infos.filter((x) => x.line.root === root), at: 0, path: [], fork: null }));
+  const leaves: G[] = [];
+  let open = start;
+  while (open.length) {
+    open.sort((a, b) => massTo(b, b.at) - massTo(a, a.at));
+    const g = open.shift()!;
+    if (!g.fork) { leaves.push(g); continue; }
+    const total = open.length + leaves.length + 1;
+    if (total - 1 + g.fork.length > target) { leaves.push({ ...g, fork: null }); continue; }
+    const f = forkOf(g)!;
+    for (const p of f.parts) if (!g.fork.includes(p)) p[1].forEach((x) => aside.add(x));
+    for (const [m, ls] of g.fork) open.push(settle({ lines: ls, at: f.at + 1, path: [...g.path, m], fork: null }));
   }
-  let nI = Math.min(interesting.length, Math.round(target * CRYSTAL.interesting));
-  const nT = Math.min(trunk.length, target - nI);
-  nI = Math.min(interesting.length, target - nT);
-  return { chosen: [...trunk.slice(0, nT), ...interesting.slice(0, nI)].map((x) => x.key), trunk: trunk.map((x) => x.key) };
+  leaves.sort((a, b) => Math.min(...a.lines.map((x) => order.get(x.key)!)) - Math.min(...b.lines.map((x) => order.get(x.key)!)));
+  const branches = leaves.map((g): Branch => {
+    const from = g.path.length ? g.lines[0].line.moves.indexOf(g.path[g.path.length - 1]) : 0;
+    // not through a reply that does not count (unless all are), then the most instructive, then the most likely, then the file's order
+    const clean = g.lines.filter((x) => !x.line.moves.some((m) => x.off.has(m.mid)));
+    const any = clean.length ? clean : g.lines;
+    const top = Math.max(...any.map((x) => x.chance));
+    const pool = any.filter((x) => x.chance >= top * CRYSTAL.repChance);
+    const ranked = [...pool].sort((a, b) => teaching(b, from) - teaching(a, from) || b.chance - a.chance || order.get(a.key)! - order.get(b.key)!);
+    const rep = ranked[0];
+    const rest = g.lines.filter((x) => x !== rep).sort((a, b) => b.chance - a.chance || order.get(a.key)! - order.get(b.key)!);
+    return { path: g.path, lines: [rep, ...rest], mass: massTo(g, g.at), rep: rep.key };
+  });
+  const keep = new Set(branches.flatMap((b) => b.lines));
+  return {
+    chosen: branches.map((b) => b.rep),
+    branches,
+    aside: infos.filter((x) => aside.has(x) && !keep.has(x)).map((x) => x.key),
+  };
 }
 
-/** Where a line leaves the trunk: the index of its first move no trunk line plays (its length if none). */
-export function branchAt(x: LineInfo, inTrunk: Set<string>): number {
-  const i = x.line.moves.findIndex((m) => !inTrunk.has(m.mid));
-  return i < 0 ? x.line.moves.length : i;
-}
-
-/** A line's reasons of its own: about its moves from where it leaves the trunk (the trunk's are the trunk's). */
-export function ownReasons(x: LineInfo, inTrunk: Set<string>): Reason[] {
-  const b = branchAt(x, inTrunk);
-  return x.reasons.filter((r) => r.at >= b);
-}
-
-/** The trunk's moves (to tell an interesting line's own reasons). */
-export const trunkMoves = (infos: LineInfo[], trunk: string[]) => {
-  const keys = new Set(trunk);
-  return new Set(infos.filter((x) => keys.has(x.key)).flatMap((x) => x.line.moves.map((m) => m.mid)));
-};
+/** A branch's name: the rival's replies that make it («5...Be7 · 9...a5»). */
+export const branchName = (b: Pick<Branch, 'path'>) => b.path.map(nodeLabel).join(' · ');
 
 /** The lines kept: the proposal, with what the player put in or took out. */
-export function chosenOf(infos: LineInfo[], proposed: Proposed, pick: Record<string, boolean>): LineInfo[] {
+export function chosenOf(infos: LineInfo[], proposed: Pick<Proposal, 'chosen'>, pick: Record<string, boolean>): LineInfo[] {
   const on = new Set(proposed.chosen);
   for (const [k, v] of Object.entries(pick)) if (v) on.add(k); else on.delete(k);
   return infos.filter((x) => on.has(x.key));
@@ -698,6 +721,48 @@ export function fileNamer(study: Study): (lines: CLine[]) => string | null {
   };
 }
 
+/**
+ * Chapters of the branches kept: the lines go by the first reply of the rival's that tells branches apart («Si juega
+ * 5...Be7»); a chapter with fewer than `CRYSTAL.chapterMin` lines goes to «Otras líneas» at the end, and so do the
+ * smallest while there are more than `max` chapters, and the lines the player took from the set-aside ones. Each line
+ * is titled by the replies that make its branch (after the chapter's own).
+ */
+export function branchChapters(proposal: Proposal, infos: LineInfo[], keep: Set<string>, max: number, base = 'Principal'): CChapter[] {
+  if (max < 1) return [];
+  const groups = new Map<string, { move: Move | null; lines: CLine[]; whole: CLine[] }>();
+  const inBranch = new Set<string>();
+  for (const b of proposal.branches) {
+    const first = b.path[0] ?? null;
+    for (const x of b.lines) {
+      inBranch.add(x.key);
+      if (!keep.has(x.key)) continue;
+      const k = first?.mid ?? '';
+      if (!groups.has(k)) groups.set(k, { move: first, lines: [], whole: [] });
+      const g = groups.get(k)!;
+      g.lines.push({ ...x.line, title: b.path.slice(1).map(nodeLabel).join(' · ') });
+      g.whole.push({ ...x.line, title: branchName(b) });
+    }
+  }
+  const extra = infos.filter((x) => keep.has(x.key) && !inBranch.has(x.key)).map((x) => x.line);
+  let list = [...groups.values()];
+  // room for one chapter only: everything in it
+  if (max === 1) return [{ name: base.slice(0, 80), lines: [...list.flatMap((g) => g.whole), ...extra] }].filter((c) => c.lines.length);
+  // (when every chapter is small, they stay chapters)
+  const anyBig = list.some((g) => g.lines.length >= CRYSTAL.chapterMin);
+  const small = (g: (typeof list)[number]) => anyBig && g.move !== null && g.lines.length < CRYSTAL.chapterMin;
+  let pool: CLine[] = [...list.filter(small).flatMap((g) => g.whole), ...extra];
+  list = list.filter((g) => !small(g));
+  // too many chapters: the smallest go to the last one
+  while (list.length + (pool.length ? 1 : 0) > max && list.length > 0) {
+    const i = list.reduce((m, g, j) => (g.lines.length < list[m].lines.length ? j : m), 0);
+    pool = [...pool, ...list[i].whole];
+    list = list.filter((_, j) => j !== i);
+  }
+  const res: CChapter[] = list.map((g) => ({ name: (g.move ? `Si juega ${nodeLabel(g.move)}` : base).slice(0, 80), lines: g.lines }));
+  if (pool.length) res.push({ name: 'Otras líneas', lines: pool });
+  return res;
+}
+
 /** A cristalised line as a repertoire line: named after its chapter, with the moves where it branches off. */
 export function toLines(chapters: CChapter[], idOf: () => string): { name: string; lines: Line[] }[] {
   // where the lines branch: the positions with more than one move kept
@@ -710,7 +775,7 @@ export function toLines(chapters: CChapter[], idOf: () => string): { name: strin
     name: c.name,
     lines: c.lines.map((l) => {
       // the moves where it branches off, but not those its chapter is named after
-      const devs = l.moves.filter((m) => (below.get(m.from)?.size ?? 0) > 1).map(nodeLabel).filter((x) => !c.name.split(' · ').includes(x));
+      const devs = l.title ? [l.title] : l.moves.filter((m) => (below.get(m.from)?.size ?? 0) > 1).map(nodeLabel).filter((x) => !c.name.split(' · ').includes(x));
       const fen = l.root.fen;
       return {
         id: idOf(),
