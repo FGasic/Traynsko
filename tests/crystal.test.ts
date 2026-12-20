@@ -2,8 +2,8 @@
 import { Chess } from 'chess.js';
 import { NAG, commentText, readStudy, studyLines, nodesOf, type SNode } from '../shared/pgnTree';
 import {
-  CRYSTAL, analyseLines, branchAt, chaptersOf, chosenOf, cleanDecisions, crystalLines, fileNamer, graphOf, guessColor, initDecisions, kindOf, lineUci,
-  ownChoices, ownReasons, propose, refreshChoices, setDrop, toAsk, toLines, trunkMoves, type LineInfo,
+  CRYSTAL, analyseLines, branchChapters, branchName, chosenOf, cleanDecisions, crystalLines, graphOf, guessColor, initDecisions, lineUci,
+  ownChoices, proposeBranches, refreshChoices, setDrop, toAsk, toLines, type LineInfo,
 } from '../shared/crystal';
 import { posKey } from '../shared/repertoire';
 import type { CovAnswer } from '../shared/coverage';
@@ -205,28 +205,39 @@ check(C.reasons[0].kind === 'promised', 'reasons by kind: a Tierra Prometida fir
   check(!!t && /jugada 8/.test(t.text), `masters still playing it deep: very theoretical (${t?.text})`);
 }
 
-/* ---------- the proposal ---------- */
+/* ---------- the proposal: one line for each branch ---------- */
 {
-  const p = propose(infos, 3);
-  check(p.trunk.join() === A.key, 'the trunk: the main lines (here one)');
-  check(p.chosen.join() === [A.key, C.key, B.key].join(), 'the proposal: the trunk, then the interesting ones (the best Tierra Prometida first)');
-  const p2 = propose(infos, 2);
-  check(p2.chosen.join() === [A.key, C.key].join(), 'fewer wanted: the trunk keeps its share, the best interesting one');
-  const trunk = new Set(p.trunk), inT = trunkMoves(infos, p.trunk);
-  check(kindOf(A, trunk, inT) === 'trunk' && kindOf(C, trunk, inT) === 'promised' && kindOf(B, trunk, inT) === 'promised', 'groups: the trunk, and each line by its first reason');
-  check(branchAt(B, inT) === B.line.moves.findIndex((m) => m.san === 'Nb8') && ownReasons(B, inT).every((r) => r.at >= branchAt(B, inT)), 'a line\'s own reasons: from where it leaves the trunk');
-  check(chosenOf(infos, p, { [B.key]: false }).map((x) => x.key).join() === [A.key, C.key].join(), 'a proposed line taken out');
-  check(chosenOf(infos, p2, { [B.key]: true }).length === 3, 'a candidate put in');
-  // two lines with the same reason: one is enough
-  const twin: LineInfo = { ...C, key: 'twin', line: { ...C.line, moves: [...C.line.moves] } };
-  check(propose([...infos, twin], 10).chosen.filter((k) => k === C.key || k === 'twin').length === 1, 'one line for one reason');
-  // many lines that all count: the trunk takes the most likely first and stops at what is barely played
-  const many = Array.from({ length: 6 }, (_, i): LineInfo => {
-    const rep = { ...A.line.moves[1], mid: `r${i}`, side: 'b' as const };
-    return { ...A, key: `m${i}`, main: true, chance: 0.5 ** (i + 1), shares: new Map([[`r${i}`, 0.5 ** (i + 1)]]), reasons: [], line: { root: A.line.root, moves: [A.line.moves[0], rep] } };
-  });
-  const pm = propose(many, 4);
-  check(pm.trunk.join() === 'm0,m1,m2,m3,m4,m5'.split(',').filter((_, i) => 0.5 ** (i + 1) >= CRYSTAL.minMass).join() && pm.chosen.join() === 'm0,m1,m2,m3', `the trunk by how often each reply comes up, cut to the target (${pm.trunk.join()} / ${pm.chosen.join()})`);
+  // with the databases: 6...c5 and 8...Nb8 do not count, so only one branch, and the lines of those replies are set aside
+  const p = proposeBranches(infos, 25);
+  check(p.branches.length === 1 && p.branches[0].path.length === 0 && p.chosen.join() === A.key, 'one reply that counts at each position: one branch, its line');
+  check(p.aside.slice().sort().join() === [B.key, C.key].sort().join(), 'the lines of the replies that do not count are set aside');
+  check(chosenOf(infos, p, { [C.key]: true }).map((x) => x.key).join() === [A.key, C.key].join() && chosenOf(infos, p, { [A.key]: false }).length === 0, 'a line set aside put in; the proposed one taken out');
+}
+{
+  // without them: the file's mistakes (8...Nb8 $6) do not count; 6...c5 does, so two branches by the first reply
+  const bare = analyseLines(s, dec0, new Map());
+  const a0 = bare.find((x) => x.key === A.key)!, b0 = bare.find((x) => x.key === B.key)!, c0 = bare.find((x) => x.key === C.key)!;
+  check(b0.off.size === 1 && [...b0.off][0] === mid(`${P1} Nb8`) && !a0.off.size && !c0.off.size, 'no databases: a reply the file marks as bad does not count');
+  const p = proposeBranches(bare, 25);
+  check(p.branches.length === 2 && p.branches.map((x) => branchName(x)).join('|') === '6...e5|6...c5', `two branches by the rival's reply (${p.branches.map((x) => branchName(x)).join('|')})`);
+  check(p.chosen.join() === [A.key, C.key].join() && p.aside.join() === B.key, 'one line for each; the one through the bad reply set aside');
+  const one = proposeBranches(bare, 1);
+  check(one.branches.length === 1 && one.branches[0].lines.length === 3 && one.chosen.length === 1 && one.chosen[0] === A.key, `target 1: one branch with all its lines (${one.branches[0].lines.length}), the likeliest of them proposed`);
+  // the most instructive line of a branch, not the likeliest: the commented one
+  const two = bare.map((x) => (x.key === c0.key ? { ...x, reasons: [], chance: 0.4 } : x.key === a0.key ? { ...x, reasons: [], chance: 0.5 } : x));
+  const withNote = two.map((x) => (x.key === c0.key ? { ...x, reasons: [{ kind: 'promised' as const, text: 'Partida modelo', score: 3, at: x.line.moves.length - 1 }] } : x));
+  check(proposeBranches(withNote, 1).chosen[0] === c0.key && proposeBranches(two, 1).chosen[0] === a0.key, 'a branch: the most instructive line, else the likeliest');
+  const far = withNote.map((x) => (x.key === c0.key ? { ...x, chance: 0.01 } : x));
+  check(proposeBranches(far, 1).chosen[0] === a0.key, 'an instructive line far less likely than the rest does not stand for the branch');
+  // chapters: by the first reply that tells branches apart
+  const ch = branchChapters(p, bare, new Set(p.chosen), 10);
+  check(ch.map((c) => c.name).join('|') === 'Si juega 6...e5|Si juega 6...c5' && ch.every((c) => c.lines.length === 1), `chapters named after the rival's reply (every chapter small: they stay chapters) (${ch.map((c) => c.name).join('|')})`);
+  check(branchChapters(p, bare, new Set(p.chosen), 1).length === 1 && branchChapters(p, bare, new Set(p.chosen), 1)[0].lines.length === 2, 'room for one chapter: all in it');
+  const picked = branchChapters(p, bare, new Set([...p.chosen, B.key]), 10);
+  check(picked.at(-1)!.name === 'Otras líneas' && picked.at(-1)!.lines.length === 1, 'a line taken from those set aside: «Otras líneas»');
+  check(branchChapters(p, bare, new Set(), 10).length === 0, 'nothing kept: no chapter');
+  const tight = branchChapters(p, bare, new Set([...p.chosen, B.key]), 2);
+  check(tight.length === 2 && tight.at(-1)!.name === 'Otras líneas' && tight.at(-1)!.lines.length === 2, `no room for every chapter: the smallest go to «Otras líneas» (${tight.map((c) => c.name + ':' + c.lines.length).join('|')})`);
 }
 
 {
@@ -258,27 +269,15 @@ check(C.reasons[0].kind === 'promised', 'reasons by kind: a Tierra Prometida fir
   check(left.length === 1 && left[0] === posKey(play(P2)), 'below a reply that does not count (6...c5): nothing asked; elsewhere, yes');
 }
 
-/* ---------- chapters and naming ---------- */
+/* ---------- the lines saved ---------- */
 {
   const ls = crystalLines(s, dec0);
-  check(chaptersOf(ls, 10).length === 1 && chaptersOf(ls, 10)[0].name === 'Principal', 'few lines: one chapter');
-  const keep = { ...CRYSTAL };
-  CRYSTAL.chapterLines = 1; CRYSTAL.chapterMin = 1;
-  const ch = chaptersOf(ls, 10);
-  check(ch.length >= 2 && ch.reduce((a, c) => a + c.lines.length, 0) === ls.length, 'split where they branch: every line in one chapter');
-  check(ch.some((c) => c.name === '6...c5') && ch.some((c) => c.name.startsWith('6...e5 · ')), `chapters named after the move that starts them (${ch.map((c) => c.name).join(' | ')})`);
-  CRYSTAL.chapterMin = 2;
-  const pooled = chaptersOf(ls, 10);
-  check(pooled.at(-1)!.name === 'Otras líneas', 'branches too small for a chapter: «Otras líneas»');
-  check(chaptersOf(ls, 1).length === 1, 'no room: one chapter');
-  CRYSTAL.chapterMin = 1;
-  const named = chaptersOf(ls, 10, 'Principal', fileNamer(s));
-  check(named.some((c) => c.name === 'Contra c5') && named.filter((c) => c.name.startsWith('Contra e5')).length === 2 && new Set(named.map((c) => c.name)).size === named.length, `chapters named after the file's chapters, told apart by their moves (${named.map((c) => c.name).join(' | ')})`);
-  Object.assign(CRYSTAL, keep);
   let i = 0;
   const out = toLines([{ name: 'Contra 6...e5', lines: ls }], () => `id${i++}`);
   check(out[0].lines.length === 3 && out[0].lines.every((l) => l.white === 'Contra 6...e5' && l.event === 'Cristalización' && !l.fen), 'lines named after their chapter, from the start');
   check(out[0].lines.some((l) => l.black.includes('8...Nb8')), 'the subtitle has the moves where the line branches off');
+  const titled = toLines([{ name: 'Si juega 6...e5', lines: ls.map((l) => ({ ...l, title: '8...Nb8 · 9...Be3' })) }], () => 'x');
+  check(titled[0].lines.every((l) => l.black === '8...Nb8 · 9...Be3'), 'a line titled by its branch: that is its subtitle');
 }
 
 console.log(`crystal: ${ok} ok, ${failed} failed`);
