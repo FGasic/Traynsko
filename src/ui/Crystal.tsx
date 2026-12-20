@@ -164,7 +164,7 @@ export function CrystalSheet({ text, fileName, reps, own, explorer, onClose, onS
       <div class="sheet gate xwide import-sheet crystal" role="dialog" aria-label={tr('Cristalizar PGN')}>
         <div class="gate-head add-head">
           <Icon name="book" size={28} />
-          <div class="crystal-title"><span class="eyebrow">{tr('Cristalizar PGN')}</span><h2>{fileName || tr('PGN de trabajo')}</h2></div>
+          <div class="crystal-title"><span class="eyebrow">{tr('Cristalizar PGN')} · {tr('versión demo')}</span><h2>{fileName || tr('PGN de trabajo')}</h2></div>
           <span class="crystal-count" title={step === 'select' ? tr('Líneas elegidas') : tr('Líneas del archivo con lo decidido')}>
             <b>{step === 'select' ? chosen.length : infos.length}</b> {step === 'select' ? (chosen.length === 1 ? tr('elegida') : tr('elegidas')) : (infos.length === 1 ? tr('línea') : tr('líneas'))}
           </span>
