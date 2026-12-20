@@ -375,6 +375,19 @@ function applyPlan(reps: Repertoire[], own: OwnEdit, target: string, gone: Set<s
   return next;
 }
 
+/** «Cristalización» is still a demo: a quiet block at the bottom, never the way in. The traditional import is the main path. */
+function CrystalDemo({ disabled, onClick }: { disabled: boolean; onClick(): void }) {
+  return (
+    <div class="crystal-demo">
+      <span class="cd-text">
+        <span class="cd-tag">{tr('Cristalización · versión demo')}</span>
+        <span>{tr('Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.')}</span>
+      </span>
+      <button type="button" class="btn ghost small" disabled={disabled} onClick={onClick}><Icon name="book" size={16} />{tr('Probar Cristalización (versión demo)')}</button>
+    </div>
+  );
+}
+
 function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
   reps: Repertoire[]; own: OwnEdit; onClose(): void; onSave(next: ChapterDraft[], added: number): Promise<boolean>;
   /** «Cristalizar PGN» with this text (and the file's name) */
@@ -393,7 +406,7 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
   const [drag, setDrag] = useState(false);
 
   // a working PGN with hundreds of variations: reading every one as a line takes long and freezes the page, and no
-  // more than the limit fits anyway; it goes to «Cristalizar» unless the player wants it as it is
+  // more than the limit fits anyway; the player is warned first and then imports it as it is (the traditional way) or tries the demo
   const [big, setBig] = useState<number | null>(null);
   const [analysing, setAnalysing] = useState(false);
   function analyse(src: string, anyway = false) {
@@ -447,11 +460,8 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
             <div class="gaps-progress" role="status"><div class="spinner" /><span>{tr('Leyendo cada variante como una línea… puede tardar un poco.')}</span></div>
           ) : (
             <>
-              <div class="notice gold crystal-offer">
-                <span>{tr('Este PGN tiene unas {0} variantes: es un PGN de trabajo y caben {1} líneas. Cristalízalo: eliges tus jugadas, Lichess dice qué sobra y dónde acaba la teoría, y eliges qué entra.', big ?? '', own.limit ?? '')}</span>
-                <button type="button" class="btn primary small" onClick={() => onCrystal(text, fileName)}><Icon name="book" size={16} />{tr('Cristalizar')}</button>
-              </div>
-              <p class="help">{tx('O {0}: cada variante es una línea (con un archivo así, tarda).', <button type="button" class="link" onClick={() => analyse(text, true)}>{tr('impórtalo tal cual')}</button>)}</p>
+              <p class="notice gold">{tr('Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.', big ?? '', own.limit ?? '')}</p>
+              <CrystalDemo disabled={false} onClick={() => onCrystal(text, fileName)} />
             </>
           )}
         </div>
@@ -466,8 +476,9 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
               onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
           </div>
           <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={tr('[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …')} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setFileName(''); }} />
-          <p class="help">{tx('Cada partida y cada variante es una línea. Los comentarios se ignoran. Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas), mejor {0}.', <b>{tr('Cristalizar')}</b>)}</p>
+          <p class="help">{tr('Cada partida y cada variante es una línea. Los comentarios se ignoran.')}</p>
           {err && <p class="form-error" role="alert">{err}</p>}
+          <CrystalDemo disabled={!text.trim()} onClick={() => onCrystal(text, fileName)} />
         </div>
       ) : (
         <div class="gate-body imp-body">
@@ -479,12 +490,6 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
             </label>
           )}
           <p class="imp-summary">{tx('{0} · el repertorio queda con {1}/{2}', <b>{plural(plan!.adding, 'línea se añade', 'líneas se añaden')}</b>, plan!.total, own.limit)}</p>
-          <div class={`notice ${over > 0 || plan!.items.some((it) => it.state === 'conflict') ? 'gold' : ''} crystal-offer`}>
-            <span>{over > 0 || plan!.items.some((it) => it.state === 'conflict')
-              ? (plan!.items.some((it) => it.state === 'conflict') ? tr('Este PGN parece de trabajo ({0}, con jugadas tuyas que se contradicen). Cristalízalo: eliges tus jugadas, Lichess dice qué sobra y dónde acaba la teoría.', plural(report.lines.length, 'línea', 'líneas')) : tr('Este PGN parece de trabajo ({0}). Cristalízalo: eliges tus jugadas, Lichess dice qué sobra y dónde acaba la teoría.', plural(report.lines.length, 'línea', 'líneas')))
-              : tr('¿Prefieres elegir tus jugadas, podar lo que no se juega y cortar donde acaba la teoría?')}</span>
-            <button type="button" class="btn primary small" onClick={() => onCrystal(text, fileName)}><Icon name="book" size={16} />{tr('Cristalizar')}</button>
-          </div>
           {report.errors.length > 0 && (
             <ul class="notes">{report.errors.slice(0, 3).map((e) => <li class="bad">{tr('«{0}»: {1}. No se importa.', e.name, e.reason)}</li>)}</ul>
           )}
@@ -512,11 +517,12 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
               );
             })}
           </ol>
+          <CrystalDemo disabled={false} onClick={() => onCrystal(text, fileName)} />
         </div>
       )}
       <div class="sheet-foot">
         {!report
-          ? <><button type="button" class="btn ghost" onClick={big ? () => setBig(null) : onClose}>{big ? tr('Volver') : tr('Cancelar')}</button>{!big && <button type="button" class="btn primary" disabled={!text.trim() || analysing} onClick={() => analyse(text)}>{tr('Analizar')}</button>}</>
+          ? <><button type="button" class="btn ghost" onClick={big ? () => setBig(null) : onClose}>{big ? tr('Volver') : tr('Cancelar')}</button>{big ? <button type="button" class="btn primary" onClick={() => analyse(text, true)}>{tr('Importar tal cual')}</button> : <button type="button" class="btn primary" disabled={!text.trim() || analysing} onClick={() => analyse(text)}>{tr('Analizar')}</button>}</>
           : <><button type="button" class="btn ghost" onClick={() => setReport(null)}>{tr('Volver')}</button><button type="button" class="btn primary" disabled={busy || !plan || plan.adding === 0 || over > 0} onClick={save}>{busy ? tr('Guardando…') : plan!.adding ? tr('Añadir {0}', plural(plan!.adding, 'línea', 'líneas')) : tr('Nada que añadir')}</button></>}
       </div>
     </>

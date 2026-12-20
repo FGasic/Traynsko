@@ -1,4 +1,4 @@
-# «Cristalizar PGN» in the browser: a working PGN uploaded to a new repertoire, offered for cristalising; the games
+# «Cristalizar PGN» (demo) in the browser: a working PGN uploaded to a new repertoire, offered for cristalising; the games
 # and colour, the player's moves, Lichess (simulated) and its proposals, sealing into chapters, the lines saved;
 # decisions kept on the device; phones.
 # Run `DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev` first. Optional 2nd argument: another PGN to cristalise
@@ -19,16 +19,16 @@ big = PGN.endswith('contra_KID.pgn')
 
 
 def open_crystal(page, name):
-    """A new repertoire, its PGN uploaded, and «Cristalizar»."""
+    """A new repertoire, its PGN uploaded, and «Probar Cristalización (versión demo)»."""
     page.locator('.new-card').click()
     page.fill('#own-name', name); page.locator('#own-color button', has_text='Blancas').click()
     page.get_by_role('button', name='Crear repertorio').click()
     page.wait_for_selector('#imp-text', timeout=15000)
     page.set_input_files('.import-sheet input[type=file]', PGN)
-    page.wait_for_selector('.crystal-offer', timeout=30000)
+    page.wait_for_selector('.crystal-demo button:not([disabled])', timeout=30000)
     if big:
-        check('variantes' in page.locator('.crystal-offer').inner_text() and page.locator('.imp-list').count() == 0, 'a working PGN this big goes straight to «Cristalizar» (no slow import)')
-    page.locator('.crystal-offer').get_by_role('button', name='Cristalizar').click()
+        check('variantes' in page.locator('.gate-body .notice').inner_text() and page.locator('.imp-list').count() == 0, 'a working PGN this big is warned about before the slow import')
+    page.locator('.crystal-demo').get_by_role('button', name='Probar Cristalización').click()
     page.wait_for_selector('.crystal-game', timeout=60000)
 
 
@@ -91,8 +91,8 @@ with sync_playwright() as p:
     page.locator('.own-actions').get_by_role('button', name='Añadir líneas').click()
     page.wait_for_selector('#imp-text', timeout=10000)
     page.set_input_files('.import-sheet input[type=file]', PGN)
-    page.wait_for_selector('.crystal-offer', timeout=30000)
-    page.locator('.crystal-offer').get_by_role('button', name='Cristalizar').click()
+    page.wait_for_selector('.crystal-demo button:not([disabled])', timeout=30000)
+    page.locator('.crystal-demo').get_by_role('button', name='Probar Cristalización').click()
     page.wait_for_selector('.crystal-game', timeout=60000)
     check(page.locator('.notice', has_text='Sigues donde lo dejaste').count() == 1 and int(page.locator('.crystal-count b').inner_text()) == n2, 'the same file again: where it was left')
 

@@ -1533,8 +1533,9 @@ table.accounts a { color: inherit; text-decoration: none; }
 .add-head { flex-wrap: wrap; }
 
 /* «Cristalizar PGN» */
-.crystal-offer { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
-.crystal-offer span { flex: 1 1 260px; }
+.crystal-demo { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; margin-top: 14px; padding: 10px 14px; border: 1px dashed var(--hair-soft); border-radius: 3px; color: var(--text-dim); font-size: 14px; }
+.crystal-demo .cd-text { flex: 1 1 260px; display: flex; flex-direction: column; gap: 3px; }
+.crystal-demo .cd-tag { font-family: var(--font-display); font-size: 11.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); opacity: 0.85; }
 .crystal .gate-head .crystal-title { min-width: 0; flex: 1; }
 .crystal .gate-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crystal-count { margin-left: auto; color: var(--text-dim); font-size: 14px; white-space: nowrap; }
