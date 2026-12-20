@@ -422,9 +422,12 @@ export function replyCounts(db: CovDb, games: number, tot: number, thin = false)
   return tot >= COVERAGE.refNode && games >= COVERAGE.minMove[db] && games / tot >= COVERAGE.relevant;
 }
 
+/** A move's record in a database: its games, and how they ended. */
+export interface MoveRecord { san: string; games: number; white: number; draws: number; black: number }
+
 /** Each move's games in an answer, by standard UCI, worked out once per answer. */
-const movesCache = new WeakMap<CovDbAnswer, Map<string, { san: string; games: number }>>();
-function movesIn(fen: string, d: CovDbAnswer | null | undefined): Map<string, { san: string; games: number }> {
+const movesCache = new WeakMap<CovDbAnswer, Map<string, MoveRecord>>();
+function movesIn(fen: string, d: CovDbAnswer | null | undefined): Map<string, MoveRecord> {
   if (!d) return new Map();
   let m = movesCache.get(d);
   if (!m) { m = movesOf(new Chess(fen), d); movesCache.set(d, m); }
@@ -436,6 +439,10 @@ export const dbGames = (d: CovDbAnswer | null | undefined) => total(d);
 
 /** One move's games (standard UCI: castling as the king's move) in a database's answer for the position `fen`. */
 export const moveGames = (fen: string, d: CovDbAnswer | null | undefined, uci: string) => movesIn(fen, d).get(uci)?.games ?? 0;
+
+/** One move's record (null: not in the answer), and every move's, by standard UCI. */
+export const moveRecord = (fen: string, d: CovDbAnswer | null | undefined, uci: string): MoveRecord | null => movesIn(fen, d).get(uci) ?? null;
+export const moveRecords = (fen: string, d: CovDbAnswer | null | undefined): Map<string, MoveRecord> => movesIn(fen, d);
 
 /**
  * How likely a position can still turn out to be, from the door: on the best way the lines take to it, the product
@@ -576,15 +583,15 @@ function stdUci(c: Chess, m: { uci: string; san: string }, legal: Legal = c.move
 }
 
 /** Each move's games in one database, by standard UCI. */
-function movesOf(c: Chess, d: CovDbAnswer | null): Map<string, { san: string; games: number }> {
-  const out = new Map<string, { san: string; games: number }>();
+function movesOf(c: Chess, d: CovDbAnswer | null): Map<string, MoveRecord> {
+  const out = new Map<string, MoveRecord>();
   if (!d?.moves.length) return out;
   const legal = c.moves({ verbose: true });   // once for every move of the answer
   for (const m of d.moves) {
     const u = stdUci(c, m, legal);
     if (!u) continue;
     const prev = out.get(u);
-    out.set(u, { san: prev?.san ?? m.san, games: (prev?.games ?? 0) + gamesOf(m) });
+    out.set(u, { san: prev?.san ?? m.san, games: (prev?.games ?? 0) + gamesOf(m), white: (prev?.white ?? 0) + m.white, draws: (prev?.draws ?? 0) + m.draws, black: (prev?.black ?? 0) + m.black });
   }
   return out;
 }

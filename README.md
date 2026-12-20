@@ -65,17 +65,21 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 ## Repertorios propios
 
 - **Nuevo repertorio**: nombre y color. Después, **Añadir líneas** (Biblioteca) desde un PGN subido, arrastrado o pegado: cada partida y **cada variante** es una línea, con nombre automático («Benko · Aceptada · 5.e3»).
-- **Cristalizar PGN** (*Añadir líneas › PGN › Cristalizar*): para un PGN de trabajo (un estudio de Lichess o un archivo de ChessBase, con variantes de más, alternativas propias y líneas muy largas). Un PGN con más de tres veces el límite en variantes va directo aquí (importarlo tal cual sigue siendo posible). El archivo no se cambia; las decisiones quedan en el dispositivo hasta guardar (`prefs.crystal`, por huella del archivo). Cuatro pasos:
+- **Cristalizar PGN** (*Añadir líneas › PGN › Cristalizar*): convierte un PGN de trabajo (un estudio de Lichess o un archivo de ChessBase, con variantes de más, alternativas propias y líneas muy largas) en unas pocas líneas representativas: unas 25 por defecto, no todo lo que tiene el archivo. Un PGN con más de tres veces el límite en variantes va directo aquí (importarlo tal cual sigue siendo posible). El archivo no se cambia; las decisiones quedan en el dispositivo hasta guardar (`prefs.crystal`, por huella del archivo). Tres pasos:
   1. **Material**: qué partidas del archivo entran y con qué color juegas (se adivina: el bando que menos ramifica).
   2. **Tus jugadas**: en cada posición (transposiciones unidas) donde el archivo tiene varias jugadas tuyas, queda la principal del archivo, nunca una marcada con ? o ?!. Se puede cambiar.
-  3. **Frecuencia y teoría**: se consulta a Lichess por rondas, una jugada más profundo cada vez y como mucho 1.200 posiciones por consulta, con la misma caché y cuota que la Depuración. Se proponen dos cosas:
-     - quitar las respuestas del rival que no cuentan (las reglas de *Variantes no consideradas*);
-     - cortar tras tu jugada donde Maestros y Online tienen menos de 8 partidas.
-
-     Las propuestas se aceptan por defecto, salvo las protegidas: un comentario, un ! o una partida modelo por debajo. Esas esperan tu decisión, y lo que hay dentro de ellas se pregunta después.
-  4. **Sellar**: líneas terminadas en tu jugada, sin repetidas ni contenidas.
-     - Si no caben todas, entran las más probables y, por delante, las que tienen un comentario o un ! propio.
-     - *Descartar* quita una variante a mano.
+  3. **Selección**: la app propone y tú apruebas. Se consulta a Maestros y Lichess por rondas, una jugada más profundo cada vez y como mucho 1.200 posiciones por consulta, con la misma caché y cuota que la Depuración. Sin consultar, la propuesta sigue las jugadas principales del archivo.
+     - **Tronco**: la línea más probable y, después, la más probable por cada respuesta del rival que cuenta (las reglas de *Variantes no consideradas*), mientras sale en al menos el 1 % de las partidas.
+     - **Líneas interesantes** (hasta el 40 % del objetivo), cada una con su motivo, contando solo lo que tiene desde donde se separa del tronco. Se toman por turnos, un tipo cada vez, para que estén todos los que tiene el archivo:
+       - *Tierras Prometidas*: termina en una partida modelo, en una valoración del archivo a favor (⩲, ±, +-), en un comentario, o en una posición donde puntúas al menos 60 % en Lichess.
+       - *Errores del rival que se juegan*: una respuesta marcada con ? o ?! con partidas en Lichess, o una con al menos 30 partidas tras la que puntúas 60 % o más y 8 puntos más que en el resto de la posición.
+       - *Donde tu bando suele fallar*: en Lichess, al menos el 20 % juega otra cosa en tu lugar y puntúa 7 puntos menos que tu jugada.
+       - *Tácticas*: una jugada tuya con ! o !!.
+       - *Planes humanos del rival*: una respuesta que no cuenta en Maestros y sí se juega en Lichess (10 % o más).
+       - *Muy teóricas*: los maestros la siguen jugando pasada la jugada 12.
+     - Como mucho dos líneas interesantes salen del tronco en el mismo punto, y una por motivo (una partida modelo, un error).
+     - Las líneas llegan hasta donde llega el análisis y terminan en tu jugada; la cola de una partida modelo se corta 10 jugadas después de separarse del resto del archivo.
+     - Se marca o desmarca cada línea; *Más candidatas* muestra el resto por tipo. *Descartar* quita una variante del árbol desde donde se separa de las demás (se puede recuperar). El objetivo se cambia de 5 en 5.
      - Los capítulos (hasta los que quedan de 10) se reparten donde las líneas se ramifican, con el nombre del capítulo del archivo que más tiene; las ramas sueltas van a «Otras líneas».
      - Lo que ya está en el repertorio o lo contradice no se guarda, y la Depuración corre sola en la primera vez.
 
@@ -201,7 +205,7 @@ python3 qa_flow.py   /tmp/qa   # «Comenzar partida», engranaje, color contrari
 python3 qa_sharing.py /tmp/qa  # compartir: solo Lichess, invitar, «Nuevo», copiar, exportar, quitar, salir, claves, Sala
 python3 qa_library.py /tmp/qa  # Biblioteca: conjuntos, arrastrar (ratón y dedo), búsqueda por jugada, solo estas, otro dispositivo
 python3 qa_order.py  /tmp/qa   # líneas al azar o en orden: engranaje, Biblioteca, saltar, recargar, vuelta completa
-python3 qa_crystal.py /tmp/qa [otro.pgn]  # Cristalizar PGN: material, tus jugadas, Lichess simulado, sellar, retomar, móviles
+python3 qa_crystal.py /tmp/qa [otro.pgn]  # Cristalizar PGN: material, tus jugadas, selección (Lichess simulado), retomar, guardar, móviles
 python3 qa_viewer.py /tmp/qa   # visor de líneas de la Biblioteca y constructor con cursor
 python3 qa_trayner.py /tmp/qa  # Trayner: carga de la red, jugadas humanas, tiempo variable, ajustes antiguos, sin red
 npx esbuild tests/harness/maia-probe.ts --bundle --format=iife --outfile=.dev/maia-probe.js
