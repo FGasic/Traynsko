@@ -2,7 +2,7 @@
 import { Chess } from 'chess.js';
 import { NAG, commentText, readStudy, studyLines, nodesOf, type SNode } from '../shared/pgnTree';
 import {
-  CRYSTAL, analyseLines, branchChapters, branchName, chaptersOf, chosenOf, cleanDecisions, crystalLines, fileNamer, graphOf, guessColor, initDecisions, lineUci,
+  CRYSTAL, analyseLines, branchChapters, branchName, chosenOf, cleanDecisions, crystalLines, graphOf, guessColor, initDecisions, lineUci,
   ownChoices, proposeBranches, refreshChoices, setDrop, toAsk, toLines, type LineInfo,
 } from '../shared/crystal';
 import { posKey } from '../shared/repertoire';
@@ -236,6 +236,8 @@ check(C.reasons[0].kind === 'promised', 'reasons by kind: a Tierra Prometida fir
   const picked = branchChapters(p, bare, new Set([...p.chosen, B.key]), 10);
   check(picked.at(-1)!.name === 'Otras líneas' && picked.at(-1)!.lines.length === 1, 'a line taken from those set aside: «Otras líneas»');
   check(branchChapters(p, bare, new Set(), 10).length === 0, 'nothing kept: no chapter');
+  const tight = branchChapters(p, bare, new Set([...p.chosen, B.key]), 2);
+  check(tight.length === 2 && tight.at(-1)!.name === 'Otras líneas' && tight.at(-1)!.lines.length === 2, `no room for every chapter: the smallest go to «Otras líneas» (${tight.map((c) => c.name + ':' + c.lines.length).join('|')})`);
 }
 
 {
@@ -267,27 +269,15 @@ check(C.reasons[0].kind === 'promised', 'reasons by kind: a Tierra Prometida fir
   check(left.length === 1 && left[0] === posKey(play(P2)), 'below a reply that does not count (6...c5): nothing asked; elsewhere, yes');
 }
 
-/* ---------- chapters and naming ---------- */
+/* ---------- the lines saved ---------- */
 {
   const ls = crystalLines(s, dec0);
-  check(chaptersOf(ls, 10).length === 1 && chaptersOf(ls, 10)[0].name === 'Principal', 'few lines: one chapter');
-  const keep = { ...CRYSTAL };
-  CRYSTAL.chapterLines = 1; CRYSTAL.chapterMin = 1;
-  const ch = chaptersOf(ls, 10);
-  check(ch.length >= 2 && ch.reduce((a, c) => a + c.lines.length, 0) === ls.length, 'split where they branch: every line in one chapter');
-  check(ch.some((c) => c.name === '6...c5') && ch.some((c) => c.name.startsWith('6...e5 · ')), `chapters named after the move that starts them (${ch.map((c) => c.name).join(' | ')})`);
-  CRYSTAL.chapterMin = 2;
-  const pooled = chaptersOf(ls, 10);
-  check(pooled.at(-1)!.name === 'Otras líneas', 'branches too small for a chapter: «Otras líneas»');
-  check(chaptersOf(ls, 1).length === 1, 'no room: one chapter');
-  CRYSTAL.chapterMin = 1;
-  const named = chaptersOf(ls, 10, 'Principal', fileNamer(s));
-  check(named.some((c) => c.name === 'Contra c5') && named.filter((c) => c.name.startsWith('Contra e5')).length === 2 && new Set(named.map((c) => c.name)).size === named.length, `chapters named after the file's chapters, told apart by their moves (${named.map((c) => c.name).join(' | ')})`);
-  Object.assign(CRYSTAL, keep);
   let i = 0;
   const out = toLines([{ name: 'Contra 6...e5', lines: ls }], () => `id${i++}`);
   check(out[0].lines.length === 3 && out[0].lines.every((l) => l.white === 'Contra 6...e5' && l.event === 'Cristalización' && !l.fen), 'lines named after their chapter, from the start');
   check(out[0].lines.some((l) => l.black.includes('8...Nb8')), 'the subtitle has the moves where the line branches off');
+  const titled = toLines([{ name: 'Si juega 6...e5', lines: ls.map((l) => ({ ...l, title: '8...Nb8 · 9...Be3' })) }], () => 'x');
+  check(titled[0].lines.every((l) => l.black === '8...Nb8 · 9...Be3'), 'a line titled by its branch: that is its subtitle');
 }
 
 console.log(`crystal: ${ok} ok, ${failed} failed`);

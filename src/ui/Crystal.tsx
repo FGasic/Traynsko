@@ -40,6 +40,13 @@ function textHash(s: string): string {
 }
 
 const labels = (path: Move[]) => path.map(nodeLabel);
+/** A line as the row shows it: from where its branch starts, its first moves and its last ones («… 8...Nc6 9.a5 … 18.Bxc1 Nxd7 19.Nc3»). */
+function rowPath(moves: Move[], from: number): string {
+  const shown = moves.slice(from);
+  const lead = from > 0 ? '… ' : '';
+  if (shown.length <= 10) return lead + pathText(labels(shown), 10);
+  return `${lead}${pathText(labels(shown.slice(0, 5)), 5)} … ${pathText(labels(shown.slice(-5)), 5)}`;
+}
 /** a share of the games: «6%», «0,4%», «<0,1%» */
 const share = (x: number) => (x >= 0.095 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${fixed(x * 100, 1)}%` : `<${fixed(0.1, 1)}%`);
 const lineId = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-5);
@@ -388,13 +395,14 @@ function SelectStep({ infos, proposed, chosen, saving, dec, chapters, chapterRoo
 function BranchCard({ b, on, known, ...h }: { b: Branch; on: Set<string>; known: boolean } & Handlers) {
   const [shown, setShown] = useState(10);
   const rep = b.lines[0], alts = b.lines.slice(1);
+  // where its rival's last reply of the path is played (the line is shown from there)
   const from = Math.max(0, b.path.length ? rep.line.moves.indexOf(b.path[b.path.length - 1]) : 0);
   const exact = b.path.every((m) => rep.known.has(m.mid) || !rep.shares.has(m.mid));
   const used = b.lines.filter((x) => on.has(x.key)).length;
   return (
     <section class={`crystal-branch ${used ? 'on' : ''}`}>
       <h3 class="section-title">
-        {b.path.length ? tr('Si juega {0}', branchName(b)) : tr('Línea principal')}
+        {b.path.length ? tx('Si juega {0}', <span class="mv">{branchName(b)}</span>) : tr('Línea principal')}
         <span class="hint-text">{plural(b.lines.length, 'línea', 'líneas')}{known && exact ? tr(' · {0} de las partidas', share(b.mass)) : ''}</span>
       </h3>
       <ol class="crystal-list"><LineRow x={rep} on={on.has(rep.key)} known={known} from={from} plain={alts.length > 0} {...h} /></ol>
@@ -415,7 +423,7 @@ function AsideList({ lines, on, known, ...h }: { lines: LineInfo[]; on: Set<stri
   return (
     <details class="crystal-more crystal-aside">
       <summary>{tr('Respuestas poco probables o dudosas del rival')} <span class="hint-text">{lines.length}</span></summary>
-      <ol class="crystal-list">{lines.slice(0, shown).map((x) => <LineRow x={x} on={on.has(x.key)} known={known} from={0} {...h} />)}</ol>
+      <ol class="crystal-list">{lines.slice(0, shown).map((x) => <LineRow x={x} on={on.has(x.key)} known={known} from={Math.max(0, x.line.moves.findIndex((m) => x.off.has(m.mid)))} {...h} />)}</ol>
       {lines.length > shown && <button type="button" class="btn ghost small" onClick={() => setShown(shown + 20)}>{tr('Mostrar {0} más', Math.min(20, lines.length - shown))}</button>}
     </details>
   );
@@ -433,7 +441,7 @@ function LineRow({ x, on, known, from, plain, onPick, onDiscard, forks }: {
     <li class={`crystal-line ${on ? 'on' : ''}`}>
       <input type="checkbox" checked={on} aria-label={on ? tr('Quitar {0}', pathText(labels(moves), 4)) : tr('Elegir {0}', pathText(labels(moves), 4))} onChange={() => onPick(x.key, !on)} />
       <span class="crystal-line-main">
-        <span class="crystal-path">{pathText(labels(moves), 9)}</span>
+        <span class="crystal-path">{rowPath(moves, from)}</span>
         <span class="hint-text">{plural(Math.ceil(moves.length / 2), 'jugada', 'jugadas')}{known ? tr(' · {0} de las partidas', share(x.chance)) : ''}</span>
         {(reasons.length > 0 || plain) && (
           <span class="crystal-reasons">

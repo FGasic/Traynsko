@@ -14,7 +14,7 @@ import { tr } from './tr';
 import { COVERAGE, dbGames, moveRecord, moveRecords, refOf, replyCounts, type CovAnswer, type CovDb, type MoveRecord } from './coverage';
 import type { Line } from './types';
 import { START_FEN } from './repertoire';
-import { faulted, nodeLabel, nodesOf, praised, type SNode, type Study, type StudyGame, type StudyRoot } from './pgnTree';
+import { faulted, nodeLabel, nodesOf, praised, type SNode, type Study, type StudyRoot } from './pgnTree';
 
 export type Color = 'w' | 'b';
 
@@ -23,10 +23,6 @@ export const CRYSTAL = {
   askMax: 1200,
   /** positions asked per round (a round goes one move deeper) */
   askRound: 60,
-  /** chapters are split while the biggest has more lines than this */
-  chapterLines: 8,
-  /** a branch with fewer lines than this makes no chapter of its own (it goes to «Otras líneas») */
-  chapterMin: 3,
   /** branches (one line each) proposed at most, by default (a full repertoire against one defence has 20 to 30) */
   target: 15,
   /** the line proposed for a branch is one of those at least this part as likely as the likeliest of them */
@@ -651,81 +647,10 @@ export function chosenOf(infos: LineInfo[], proposed: Pick<Proposal, 'chosen'>, 
 export interface CChapter { name: string; lines: CLine[] }
 
 /**
- * Chapters: the lines split where they branch, the biggest group first, while it has more than
- * `CRYSTAL.chapterLines` lines and there is room (`max`). Each chapter is named after the move that starts it (with
- * the one before it, when it comes from a split of a split): «1...g6», «1...Nf6 · 6...e5». Branches with fewer than
- * `CRYSTAL.chapterMin` lines make no chapter of their own: they go to one chapter «Otras líneas», at the end.
- */
-export function chaptersOf(lines: CLine[], max: number, base = 'Principal', namer?: (lines: CLine[]) => string | null): CChapter[] {
-  if (!lines.length || max < 1) return [];
-  type G = { lines: CLine[]; from: number; names: string[]; done: boolean };
-  let groups: G[] = [];
-  const pool: CLine[] = [];
-  for (const r of new Set(lines.map((l) => l.root))) groups.push({ lines: lines.filter((l) => l.root === r), from: 0, names: [], done: false });
-  const count = () => groups.length + (pool.length ? 1 : 0);
-  /** where the group's lines first differ, and the lines by the move each plays there */
-  const splitOf = (g: G): { at: number; parts: [Move, CLine[]][] } | null => {
-    let at = g.from;
-    for (;;) {
-      const first = g.lines[0].moves[at];
-      if (!first) return null;
-      if (g.lines.some((l) => l.moves[at] !== first)) break;
-      at++;
-    }
-    const parts = new Map<Move, CLine[]>();
-    for (const l of g.lines) { const k = l.moves[at]; if (!k) return null; parts.set(k, [...(parts.get(k) ?? []), l]); }
-    return { at, parts: [...parts.entries()].sort((x, y) => x[0].seen - y[0].seen) };
-  };
-  while (count() < max) {
-    const g = groups.filter((x) => !x.done && x.lines.length > CRYSTAL.chapterLines).sort((a, b) => b.lines.length - a.lines.length)[0];
-    if (!g) break;
-    const sp = splitOf(g);
-    if (!sp) { g.done = true; continue; }
-    const big = sp.parts.filter(([, ls]) => ls.length >= CRYSTAL.chapterMin);
-    // every branch too small for a chapter: the group stays one chapter (not scattered into «Otras líneas»)
-    if (!big.length) { g.done = true; continue; }
-    const small = sp.parts.filter(([, ls]) => ls.length < CRYSTAL.chapterMin).flatMap(([, ls]) => ls);
-    const after = groups.length - 1 + big.length + (pool.length || small.length ? 1 : 0);
-    if (after > max) { g.done = true; continue; }
-    pool.push(...small);
-    const parts: G[] = big.length === 1
-      ? [{ lines: big[0][1], from: sp.at + 1, names: g.names, done: false }]
-      : big.map(([m, ls]) => ({ lines: ls, from: sp.at + 1, names: [...g.names, nodeLabel(m)], done: false }));
-    groups = groups.flatMap((x) => (x === g ? parts : [x]));
-  }
-  const byMoves = (g: G) => (g.names.length ? g.names.slice(-2).join(' · ') : base);
-  const out = groups.map((g) => ({ name: namer?.(g.lines) ?? byMoves(g), lines: g.lines, g }));
-  // two chapters with the same name from the file: the moves tell them apart
-  for (const c of out) if (out.filter((x) => x.name === c.name).length > 1 && c.g.names.length) c.name = `${c.name} · ${byMoves(c.g)}`;
-  const res = out.map((c) => ({ name: c.name.slice(0, 80), lines: c.lines }));
-  if (pool.length) res.push({ name: 'Otras líneas', lines: pool });
-  return res;
-}
-
-/**
- * A chapter's name from the file: the game (a chapter of the study) where most of its lines end, the most specific
- * one (fewest lines) on a tie; null when none has half of them (the moves name it then).
- */
-export function fileNamer(study: Study): (lines: CLine[]) => string | null {
-  return (lines) => {
-    const count = new Map<number, number>();
-    for (const l of lines) for (const g of l.moves[l.moves.length - 1].games) count.set(g, (count.get(g) ?? 0) + 1);
-    let best: StudyGame | null = null, n = 0;
-    for (const [i, c] of count) {
-      const game = study.games[i];
-      if (!game || game.model) continue;
-      if (c > n || (c === n && best && game.lines < best.lines)) { best = game; n = c; }
-    }
-    if (!best || n * 2 < lines.length) return null;
-    return best.sub ? `${best.name} · ${best.sub}` : best.name;
-  };
-}
-
-/**
  * Chapters of the branches kept: the lines go by the first reply of the rival's that tells branches apart («Si juega
- * 5...Be7»); a chapter with fewer than `CRYSTAL.chapterMin` lines goes to «Otras líneas» at the end, and so do the
- * smallest while there are more than `max` chapters, and the lines the player took from the set-aside ones. Each line
- * is titled by the replies that make its branch (after the chapter's own).
+ * 5...Be7»). While there are more than `max` chapters the smallest go to «Otras líneas», at the end, where the lines
+ * the player took from the set-aside ones go too. Each line is titled by the replies that make its branch (after the
+ * chapter's own).
  */
 export function branchChapters(proposal: Proposal, infos: LineInfo[], keep: Set<string>, max: number, base = 'Principal'): CChapter[] {
   if (max < 1) return [];
@@ -747,11 +672,7 @@ export function branchChapters(proposal: Proposal, infos: LineInfo[], keep: Set<
   let list = [...groups.values()];
   // room for one chapter only: everything in it
   if (max === 1) return [{ name: base.slice(0, 80), lines: [...list.flatMap((g) => g.whole), ...extra] }].filter((c) => c.lines.length);
-  // (when every chapter is small, they stay chapters)
-  const anyBig = list.some((g) => g.lines.length >= CRYSTAL.chapterMin);
-  const small = (g: (typeof list)[number]) => anyBig && g.move !== null && g.lines.length < CRYSTAL.chapterMin;
-  let pool: CLine[] = [...list.filter(small).flatMap((g) => g.whole), ...extra];
-  list = list.filter((g) => !small(g));
+  let pool: CLine[] = [...extra];
   // too many chapters: the smallest go to the last one
   while (list.length + (pool.length ? 1 : 0) > max && list.length > 0) {
     const i = list.reduce((m, g, j) => (g.lines.length < list[m].lines.length ? j : m), 0);
