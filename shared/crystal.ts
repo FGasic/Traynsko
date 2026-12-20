@@ -1,13 +1,16 @@
 /**
- * Cristalización: from a working PGN (the merged tree of `shared/pgnTree.ts`) to a repertoire in Traynsko's form:
- * one move of the player's in each position, lines that end with the player's move and where the theory ends, the
- * replies nobody plays taken out, no more than the repertoire's limit. It organises what the player decided and asks
- * where a decision is missing; it never proposes moves of its own.
+ * Cristalización: from a working PGN (the merged tree of `shared/pgnTree.ts`) to a repertoire in Traynsko's form —
+ * one move of the player's in each position, lines that end with the player's move, as far as the file's analysis
+ * goes — and, of all the lines the file holds, a few representative ones (`select`): a trunk that covers the
+ * rival's replies that count (masters and Lichess), and the file's analyses worth having, each with its reason
+ * (a Tierra Prometida, a rival's mistake that is played, the player's side's typical mistake, a tactic, a human
+ * plan, a very theoretical line). It organises what the file holds and proposes; the player decides; it never
+ * proposes moves of its own.
  *
  * Everything here is pure. The decisions (`Decisions`) are plain data, kept on the device while the player works.
- * What the file marks (a comment, a !, a model game) is never taken out or cut without asking (`guard`).
  */
-import { COVERAGE, dbGames, moveGames, refOf, replyCounts, type CovAnswer, type CovDb } from './coverage';
+import { tl, tr } from './tr';
+import { COVERAGE, dbGames, moveRecord, moveRecords, refOf, replyCounts, type CovAnswer, type CovDb, type MoveRecord } from './coverage';
 import type { Line } from './types';
 import { START_FEN } from './repertoire';
 import { faulted, nodeLabel, nodesOf, praised, type SNode, type Study, type StudyGame, type StudyRoot } from './pgnTree';
@@ -23,6 +26,33 @@ export const CRYSTAL = {
   chapterLines: 8,
   /** a branch with fewer lines than this makes no chapter of its own (it goes to «Otras líneas») */
   chapterMin: 3,
+  /** lines proposed by default (Franco's full Sveshnikov has 50; a system against one defence, 20 to 30) */
+  target: 25,
+  /** at most this part of the target goes to the interesting lines; the rest is the trunk */
+  interesting: 0.4,
+  /** a reply below this part of the games (from the start) gets no line of its own in the trunk */
+  minMass: 0.01,
+  /** a rival's reply that is played (in Lichess this many games at least) after which the player scores this much, and
+   *  this much more than in the position as a whole (a reply worse than the others, not a good position) */
+  errorGames: 30,
+  errorScore: 0.6,
+  errorGap: 0.08,
+  /** a human plan: this part of the Lichess games (and this many) for a reply that does not count among masters */
+  humanShare: 0.1,
+  humanGames: 50,
+  /** the player's side's typical mistake: a move this popular in Lichess (and this many games) scoring this much less */
+  failShare: 0.2,
+  failGames: 50,
+  failGap: 0.07,
+  /** a line's end that works in practice: this many Lichess games, scoring this much */
+  practiceGames: 20,
+  practiceScore: 0.6,
+  /** a very theoretical line: masters still have `COVERAGE.refNode` games this deep (half-moves) */
+  theoryPly: 24,
+  /** a line only a model game goes on with ends this many half-moves after it leaves the analysis */
+  modelTail: 20,
+  /** at most this many interesting lines leave the trunk at the same reply */
+  perSplit: 2,
 };
 
 export interface Decisions {
@@ -32,12 +62,26 @@ export interface Decisions {
   skip: number[];
   /** the move kept where the file has several of the player's (position key → UCI) */
   own: Record<string, string>;
-  /** moves taken out (`Move.mid`), and all that follows them: by hand, or a frequency proposal accepted */
-  drop: Record<string, 'hand' | 'freq'>;
-  /** lines ended right after these moves of the player's (`Move.mid`) */
-  cut: Record<string, true>;
-  /** proposals the player turned down (`Move.mid`): they are not accepted again by default */
-  kept: Record<string, true>;
+  /** moves taken out by hand (`Move.mid`), and all that follows them */
+  drop: Record<string, true>;
+  /** lines the player put in or took out of the proposal (by `LineInfo.key`) */
+  pick: Record<string, boolean>;
+  /** lines wanted */
+  target: number;
+}
+
+/** Decisions kept on the device by an older version (or damaged), made usable: what is not understood goes. */
+export function cleanDecisions(raw: any): Decisions | null {
+  if (!raw || (raw.color !== 'w' && raw.color !== 'b')) return null;
+  const obj = (v: unknown) => (v && typeof v === 'object' ? v as Record<string, unknown> : {});
+  const drop: Record<string, true> = {};
+  for (const [k, v] of Object.entries(obj(raw.drop))) if (v === true || v === 'hand') drop[k] = true;
+  const pick: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(obj(raw.pick))) if (typeof v === 'boolean') pick[k] = v;
+  const own: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj(raw.own))) if (typeof v === 'string') own[k] = v;
+  const target = Number.isInteger(raw.target) && raw.target >= 1 && raw.target <= 200 ? raw.target : CRYSTAL.target;
+  return { color: raw.color, skip: Array.isArray(raw.skip) ? raw.skip.filter((x: unknown) => Number.isInteger(x)) : [], own, drop, pick, target };
 }
 
 /* ---------------- the position graph ---------------- */
@@ -118,39 +162,6 @@ export function guessColor(study: Study): Color {
   return multi.w / Math.max(1, all.w) <= multi.b / Math.max(1, all.b) ? 'w' : 'b';
 }
 
-/* ---------------- what the file marks ---------------- */
-
-/** Why a move or what follows it is marked in the file (null: nothing). */
-export type Mark = 'comentario' | '!' | 'partida modelo';
-
-const ownMark = (m: Move, models: Set<number>): Mark | null =>
-  m.note ? 'comentario' : praised(m.nags) ? '!' : m.games.length && m.games.every((g) => models.has(g)) ? 'partida modelo' : null;
-
-/** For each move, the first mark found in it or in what can follow it (computed once per study). */
-export function marksOf(study: Study): Map<string, Mark | null> {
-  const g = graphOf(study);
-  const out = new Map<string, Mark | null>();
-  const below = new Map<string, Mark | null>();   // by position
-  const going = new Set<string>();
-  const at = (key: string): Mark | null => {
-    if (below.has(key)) return below.get(key)!;
-    if (going.has(key)) return null;               // a repetition in the file
-    going.add(key);
-    let mark: Mark | null = null;
-    for (const m of g.out.get(key) ?? []) {
-      const sub = at(m.to);                         // every position below gets its mark, even past a marked move
-      const x = ownMark(m, g.models) ?? sub;
-      out.set(m.mid, x);
-      mark ??= x;
-    }
-    going.delete(key);
-    below.set(key, mark);
-    return mark;
-  };
-  for (const r of g.roots) at(r.key);
-  return out;
-}
-
 /* ---------------- the player's moves ---------------- */
 
 export interface OwnOption {
@@ -190,9 +201,9 @@ export function defaultPick(opts: OwnOption[]): string {
   return [...pool].sort((a, b) => b.main - a.main || Number(b.praised) - Number(a.praised) || a.seen - b.seen)[0].uci;
 }
 
-/** The moves kept from a position, as decided (`proposals`: the frequency proposals accepted and the cuts left aside). */
-function kept(g: Graph, key: string, dec: Decisions, alive: (m: Move) => boolean, proposalsOnly = false): Move[] {
-  let out = (g.out.get(key) ?? []).filter((m) => alive(m) && !(dec.drop[m.mid] === 'hand' || (!proposalsOnly && dec.drop[m.mid] === 'freq')));
+/** The moves kept from a position, as decided. */
+function kept(g: Graph, key: string, dec: Decisions, alive: (m: Move) => boolean): Move[] {
+  let out = (g.out.get(key) ?? []).filter((m) => alive(m) && !dec.drop[m.mid]);
   if (out.length > 1 && out[0].side === dec.color) {
     const pick = dec.own[key];
     const one = pick ? out.find((m) => m.uci === pick) : undefined;
@@ -203,19 +214,19 @@ function kept(g: Graph, key: string, dec: Decisions, alive: (m: Move) => boolean
 
 /**
  * The positions as decided, the nearest first: the way each one is reached first (its «home»). Another way to it
- * transposes: its line ends there. Nothing is reached past a cut (unless `proposalsOnly`).
+ * transposes: its line ends there.
  */
-function homes(g: Graph, dec: Decisions, alive: (m: Move) => boolean, proposalsOnly = false): Map<string, Move | null> {
+function homes(g: Graph, dec: Decisions, alive: (m: Move) => boolean): Map<string, Move | null> {
   const home = new Map<string, Move | null>();
   let level: string[] = [];
   for (const r of g.roots) if (!home.has(r.key)) { home.set(r.key, null); level.push(r.key); }
   while (level.length) {
     const next: string[] = [];
     for (const key of level) {
-      for (const m of kept(g, key, dec, alive, proposalsOnly)) {
+      for (const m of kept(g, key, dec, alive)) {
         if (home.has(m.to)) continue;
         home.set(m.to, m);
-        if (proposalsOnly || !dec.cut[m.mid]) next.push(m.to);
+        next.push(m.to);
       }
     }
     level = next;
@@ -259,7 +270,7 @@ export function ownChoices(study: Study, dec: Pick<Decisions, 'color' | 'skip'>)
 
 /** The decisions a file starts with: its colour guessed, every game in, the default move in each choice. */
 export function initDecisions(study: Study, color: Color = guessColor(study)): Decisions {
-  const dec: Decisions = { color, skip: [], own: {}, drop: {}, cut: {}, kept: {} };
+  const dec: Decisions = { color, skip: [], own: {}, drop: {}, pick: {}, target: CRYSTAL.target };
   for (const c of ownChoices(study, dec)) dec.own[c.key] = c.pick;
   return dec;
 }
@@ -280,8 +291,8 @@ export const lineUci = (l: CLine) => l.moves.map((m) => m.uci).join(' ');
 
 /**
  * The lines as decided: one move of the player's in each position, what was taken out left out, each line ended where
- * it was cut, where the file ends or where it transposes to a position reached before, and then back to the
- * player's last move. Repeated lines and lines inside a longer one go.
+ * the file ends or where it transposes to a position reached before, and then back to the player's last move.
+ * Repeated lines and lines inside a longer one go.
  */
 export function crystalLines(study: Study, dec: Decisions): CLine[] {
   const g = graphOf(study);
@@ -301,7 +312,7 @@ export function crystalLines(study: Study, dec: Decisions): CLine[] {
       if (!next.length) { end(); return; }
       for (const m of next) {
         path.push(m);
-        if (dec.cut[m.mid] || home.get(m.to) !== m) end();
+        if (home.get(m.to) !== m) end();
         else go(m.to);
         path.pop();
       }
@@ -320,159 +331,54 @@ export function crystalLines(study: Study, dec: Decisions): CLine[] {
   });
 }
 
-/* ---------------- what Lichess says: proposals ---------------- */
-
-export interface Proposal {
-  /** prune: take out a reply of the rival's that is barely played; cut: end the lines after a move of the player's, where the theory thins out */
-  kind: 'prune' | 'cut';
-  move: Move;
-  root: StudyRoot;
-  /** the moves to it */
-  path: Move[];
-  /** prune: the reply's games and its share of the position's, in the database that judges the position */
-  games?: number;
-  share?: number;
-  db?: CovDb;
-  /** the position is judged with few games («pocas partidas») */
-  thin?: boolean;
-  /** cut: the games of the position after the player's move, in both databases */
-  left?: { masters: number; lichess: number };
-  /** lines it takes out or shortens */
-  lines: number;
-  /** what the file marks in it: it is not accepted without the player's say */
-  guard: Mark | null;
-  /** inside a guarded proposal still waiting for the player (its \`mid\`): it only matters if that one is turned down */
-  inside: string | null;
-}
-
-/**
- * What the databases suggest, with the player's moves and what was taken out by hand already applied: replies of
- * the rival's that do not count (`replyCounts`, the rules of «Variantes no consideradas») and moves of the player's
- * after which both databases have fewer than `COVERAGE.thinNode` games (the theory ends there). Below a proposal
- * accepted, nothing more is proposed.
- */
-export function proposals(study: Study, dec: Decisions, answers: Map<string, CovAnswer>, marks = marksOf(study)): Proposal[] {
-  const g = graphOf(study);
-  const alive = aliveIn(dec);
-  const home = homes(g, dec, alive, true);
-  const out: Proposal[] = [];
-  const path: Move[] = [];
-  let inside: string | null = null;
-  const waits = (guard: Mark | null, taken: boolean, mid: string) => !!guard && !taken && !dec.kept[mid];
-  /** lines below a position, as now decided; `count`: only count them (below a proposal accepted) */
-  const go = (key: string, count: boolean): number => {
-    const next = kept(g, key, dec, alive, true);
-    if (!next.length) return 1;
-    let lines = 0;
-    for (const m of next) {
-      path.push(m);
-      const below = () => (home.get(m.to) === m ? go(m.to, count) : 1);
-      if (count) { lines += below(); path.pop(); continue; }
-      if (m.side !== dec.color) {
-        const a = answers.get(m.from);
-        const ref = refOf(a);
-        if (ref && a) {
-          const d = a[ref.db];
-          const tot = dbGames(d), games = moveGames(m.fromFen, d, m.uci);
-          if (!replyCounts(ref.db, games, tot, ref.thin)) {
-            const taken = dec.drop[m.mid] === 'freq';
-            const guard = marks.get(m.mid) ?? null;
-            const p: Proposal = { kind: 'prune', move: m, root: rootOf(g, path), path: [...path], games, share: tot ? games / tot : 0, db: ref.db, thin: ref.thin, lines: 0, guard, inside };
-            out.push(p);
-            const was = inside;
-            if (waits(guard, taken, m.mid)) inside ??= m.mid;
-            const n = home.get(m.to) === m ? go(m.to, taken) : 1;
-            inside = was;
-            p.lines = n;
-            if (!taken) lines += n;
-            path.pop();
-            continue;
-          }
-        }
-        lines += below();
-        path.pop();
-        continue;
-      }
-      // a move of the player's: is there theory after it?
-      const a = answers.get(m.to);
-      const rest = home.get(m.to) === m ? kept(g, m.to, dec, alive, true) : [];
-      if (a && rest.length) {
-        const ms = dbGames(a.masters), ls = dbGames(a.lichess);
-        if (ms < COVERAGE.thinNode && ls < COVERAGE.thinNode) {
-          const taken = !!dec.cut[m.mid];
-          const guard = rest.map((r) => marks.get(r.mid) ?? null).find(Boolean) ?? null;
-          const p: Proposal = { kind: 'cut', move: m, root: rootOf(g, path), path: [...path], left: { masters: ms, lichess: ls }, lines: 0, guard, inside };
-          out.push(p);
-          const was = inside;
-          if (waits(guard, taken, m.mid)) inside ??= m.mid;
-          const n = go(m.to, taken);
-          inside = was;
-          p.lines = n;
-          lines += taken ? 1 : n;
-          path.pop();
-          continue;
-        }
-      }
-      lines += dec.cut[m.mid] ? 1 : below();
-      path.pop();
-    }
-    // every reply taken out: the line ends here
-    return lines || 1;
-  };
-  for (const r of g.roots) if (home.get(r.key) === null) go(r.key, false);
-  return out;
-}
-
-const rootOf = (g: Graph, path: Move[]) => g.roots.find((r) => r.key === path[0]?.from) ?? g.roots[0];
-
-/** The proposals not guarded and not turned down, accepted (the rest stays as the player left it). */
-export function acceptDefaults(dec: Decisions, props: Proposal[]): Decisions {
-  const drop = { ...dec.drop }, cut = { ...dec.cut };
-  for (const p of props) {
-    if (p.guard || dec.kept[p.move.mid]) continue;
-    if (p.kind === 'prune' && !drop[p.move.mid]) drop[p.move.mid] = 'freq';
-    if (p.kind === 'cut') cut[p.move.mid] = true;
-  }
-  return { ...dec, drop, cut };
-}
-
-/** Accept or turn down one proposal. */
-export function setProposal(dec: Decisions, p: Proposal, on: boolean): Decisions {
-  const drop = { ...dec.drop }, cut = { ...dec.cut }, keptIds = { ...dec.kept };
-  const id = p.move.mid;
-  if (on) { delete keptIds[id]; if (p.kind === 'prune') drop[id] = 'freq'; else cut[id] = true; }
-  else { keptIds[id] = true; if (p.kind === 'prune') { if (drop[id] === 'freq') delete drop[id]; } else delete cut[id]; }
-  return { ...dec, drop, cut, kept: keptIds };
-}
-
 /** Take a move (and all that follows it) out by hand, or put it back. */
 export function setDrop(dec: Decisions, mid: string, on: boolean): Decisions {
   const drop = { ...dec.drop };
-  if (on) drop[mid] = 'hand'; else delete drop[mid];
+  if (on) drop[mid] = true; else delete drop[mid];
   return { ...dec, drop };
 }
 
+/* ---------------- what masters and Lichess say ---------------- */
+
+/** The player's score in a record (wins and half the draws). */
+export const scoreOf = (r: Pick<MoveRecord, 'white' | 'draws' | 'black'>, color: Color) => {
+  const n = r.white + r.draws + r.black;
+  return n ? ((color === 'w' ? r.white : r.black) + r.draws / 2) / n : 0;
+};
+
+/** Whether a rival's reply counts in its position (the rules of «Variantes no consideradas»); null: not known. */
+function counts(m: Move, answers: Map<string, CovAnswer>): { counts: boolean; share: number; db: CovDb } | null {
+  const a = answers.get(m.from);
+  const ref = refOf(a);
+  if (!ref || !a) return null;
+  const d = a[ref.db], tot = dbGames(d), rec = moveRecord(m.fromFen, d, m.uci);
+  const games = rec?.games ?? 0;
+  return { counts: replyCounts(ref.db, games, tot, ref.thin), share: tot ? games / tot : 0, db: ref.db };
+}
+
 /**
- * The positions to ask the databases about next: after each move of the player's (and at a root where the rival
- * moves first) as decided, the nearest first, not below a position not answered yet (each round goes a move deeper,
- * and what it takes out is not asked).
+ * The positions to ask the databases about next: along the lines as decided, the nearest first, every position on
+ * the way of the replies that count (the player's positions too: they show where the player's side goes wrong), not
+ * below a position not answered yet nor one the databases barely know (each round goes a move deeper).
  */
 export function toAsk(study: Study, dec: Decisions, answers: Map<string, CovAnswer>, max: number = CRYSTAL.askRound): { key: string; fen: string }[] {
   const g = graphOf(study);
   const alive = aliveIn(dec);
   const out: { key: string; fen: string }[] = [];
   const done = new Set<string>();
-  type P = { key: string; fen: string; ask: boolean };
-  let level: P[] = g.roots.map((r) => ({ key: r.key, fen: r.fen, ask: (g.out.get(r.key) ?? [])[0]?.side !== dec.color && !!g.out.get(r.key)?.length }));
+  let level: { key: string; fen: string }[] = g.roots.map((r) => ({ key: r.key, fen: r.fen }));
   while (level.length && out.length < max) {
-    const next: P[] = [];
+    const next: typeof level = [];
     for (const p of level) {
       if (done.has(p.key)) continue;
       done.add(p.key);
-      if (p.ask && !answers.has(p.key)) { out.push({ key: p.key, fen: p.fen }); continue; }
+      const a = answers.get(p.key);
+      if (!a) { out.push(p); continue; }
+      if (!refOf(a)) continue;                       // the databases barely know it: nothing to learn below
       for (const m of kept(g, p.key, dec, alive)) {
-        if (dec.cut[m.mid] || done.has(m.to)) continue;
-        next.push({ key: m.to, fen: m.toFen, ask: m.side === dec.color && kept(g, m.to, dec, alive).length > 0 });
+        if (done.has(m.to)) continue;
+        if (m.side !== dec.color && counts(m, answers)?.counts === false) continue;
+        next.push({ key: m.to, fen: m.toFen });
       }
     }
     level = next;
@@ -480,38 +386,244 @@ export function toAsk(study: Study, dec: Decisions, answers: Map<string, CovAnsw
   return out.slice(0, max);
 }
 
-/* ---------------- sealing ---------------- */
+/* ---------------- the lines, with their reasons ---------------- */
 
-/** How likely a line is to come up: the shares of the rival's replies on it, where the databases know them (else 1). */
-export function lineChance(l: CLine, answers: Map<string, CovAnswer>, color: Color): number {
-  let p = 1;
-  for (const m of l.moves) {
-    if (m.side === color) continue;
-    const a = answers.get(m.from);
-    const ref = refOf(a);
-    if (!ref || !a) continue;
-    const d = a[ref.db], tot = dbGames(d);
-    if (tot) p *= moveGames(m.fromFen, d, m.uci) / tot;
-  }
-  return p;
+export type ReasonKind = 'promised' | 'error' | 'fail' | 'tactic' | 'human' | 'theory';
+
+/** Why a line is worth having, in the player's words; `at`: the move it is about (its index in the line). */
+export interface Reason { kind: ReasonKind; text: string; score: number; at: number }
+
+/** The groups the proposal shows, in order (the trunk first). */
+export const KINDS: { id: 'trunk' | ReasonKind | 'other'; label: string }[] = [
+  { id: 'trunk', label: tl('Tronco: las respuestas que cuentan') },
+  { id: 'promised', label: tl('Tierras Prometidas') },
+  { id: 'error', label: tl('Errores del rival que se juegan') },
+  { id: 'fail', label: tl('Donde tu bando suele fallar') },
+  { id: 'tactic', label: tl('Tácticas') },
+  { id: 'human', label: tl('Planes humanos del rival') },
+  { id: 'theory', label: tl('Muy teóricas') },
+  { id: 'other', label: tl('Otras') },
+];
+const RANK: Record<ReasonKind, number> = { promised: 0, error: 1, fail: 2, tactic: 3, human: 4, theory: 5 };
+
+export interface LineInfo {
+  line: CLine;
+  /** the line's identity in the decisions: its last move */
+  key: string;
+  /** how likely it is to come up: the share of each rival's reply on it (the file's main moves where the databases do not know) */
+  chance: number;
+  /** every rival's reply on it counts (where the databases know) */
+  main: boolean;
+  /** the first rival's reply on it that does not count */
+  split: Move | null;
+  /** each rival's reply's share on it (its chance is their product) */
+  shares: Map<string, number>;
+  reasons: Reason[];
+}
+
+const pctText = (x: number) => `${Math.round(x * 100)}%`;
+const OUR_EVAL: Record<Color, number[]> = { w: [14, 16, 18], b: [15, 17, 19] };
+const EVAL_TEXT: Record<number, string> = { 14: '⩲', 15: '⩱', 16: '±', 17: '∓', 18: '+-', 19: '-+' };
+
+/** The file's share of a rival's reply among the replies it gives there (when the databases do not know). */
+function fileShare(g: Graph, m: Move, alive: (m: Move) => boolean): number {
+  const sib = (g.out.get(m.from) ?? []).filter(alive);
+  const tot = sib.reduce((a, x) => a + x.main + 1, 0);
+  return tot ? (m.main + 1) / tot : 1;
 }
 
 /**
- * What the file marks on each line of its own (a comment, a !), from where it branches off the others: such a line
- * goes first when they do not all fit. A mark before that is the others' too, so it tells nothing about this one.
+ * Every line as decided, with what makes it worth having. A line only a model game goes on with ends
+ * `CRYSTAL.modelTail` half-moves after it leaves the rest of the file.
  */
-export function lineMarks(lines: CLine[]): Map<CLine, Mark | null> {
-  const per = new Map<string, Set<string>>();
-  for (const l of lines) for (const m of l.moves) { if (!per.has(m.from)) per.set(m.from, new Set()); per.get(m.from)!.add(m.uci); }
-  const out = new Map<CLine, Mark | null>();
-  for (const l of lines) {
-    let from = 0;
-    l.moves.forEach((m, i) => { if (per.get(m.from)!.size > 1) from = i; });
-    const own = l.moves.slice(from);
-    out.set(l, own.some((m) => m.note) ? 'comentario' : own.some((m) => praised(m.nags)) ? '!' : null);
+export function analyseLines(study: Study, dec: Decisions, answers: Map<string, CovAnswer>): LineInfo[] {
+  const g = graphOf(study);
+  const alive = aliveIn(dec);
+  const color = dec.color;
+  const modelOnly = (m: Move) => m.games.length > 0 && m.games.every((x) => g.models.has(x));
+  const seen = new Set<string>();
+  const out: LineInfo[] = [];
+  for (const raw of crystalLines(study, dec)) {
+    // a model game's tail, shortened
+    let moves = raw.moves;
+    const from = moves.findIndex(modelOnly);
+    if (from >= 0 && moves.length - from > CRYSTAL.modelTail) {
+      let n = from + CRYSTAL.modelTail;
+      while (n > 0 && moves[n - 1].side !== color) n--;
+      moves = moves.slice(0, n);
+    }
+    if (!moves.length) continue;
+    const key = moves[moves.length - 1].mid;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const line: CLine = { root: raw.root, moves };
+    const reasons: Reason[] = [];
+    let chance = 1, main = true, split: Move | null = null;
+    const shares = new Map<string, number>();
+    let deepTheory = 0;
+    moves.forEach((m, i) => {
+      const a = answers.get(m.from);
+      // masters still know it, this deep
+      if (a && dbGames(a.masters) >= COVERAGE.refNode && i >= CRYSTAL.theoryPly) deepTheory = m.no;
+      if (m.side === color) {
+        if (praised(m.nags)) reasons.push({ kind: 'tactic', text: tr('Táctica: {0}', `${nodeLabel(m)}${m.nags.includes(3) ? '!!' : '!'}`), score: m.nags.includes(3) ? 2 : 1, at: i });
+        // the player's side's typical mistake here: a popular move that scores less than the file's
+        const recs = moveRecords(m.fromFen, a?.lichess);
+        const tot = dbGames(a?.lichess);
+        const mine = recs.get(m.uci);
+        let top: [string, MoveRecord] | null = null;
+        for (const e of recs) if (!top || e[1].games > top[1].games) top = e;
+        if (top && mine && top[0] !== m.uci && tot && top[1].games >= CRYSTAL.failGames && top[1].games / tot >= CRYSTAL.failShare) {
+          const gap = scoreOf(mine, color) - scoreOf(top[1], color);
+          if (gap >= CRYSTAL.failGap) reasons.push({ kind: 'fail', text: tr('Aquí el {0} juega {1} y puntúa {2} puntos menos que {3}', pctText(top[1].games / tot), top[1].san, Math.round(gap * 100), nodeLabel(m)), score: gap * (top[1].games / tot) * 10, at: i });
+        }
+        return;
+      }
+      // a rival's reply
+      const c = counts(m, answers);
+      const sh = c ? c.share : fileShare(g, m, alive);
+      shares.set(m.mid, sh);
+      chance *= sh;
+      if (c && !c.counts) { main = false; split ??= m; }
+      const rec = a ? moveRecord(m.fromFen, a.lichess, m.uci) : null;
+      if (rec) {
+        const sc = scoreOf(rec, color), base = a?.lichess ? scoreOf(a.lichess, color) : 0.5;
+        if ((faulted(m.nags) && rec.games >= 10) || (rec.games >= CRYSTAL.errorGames && sc >= CRYSTAL.errorScore && sc - base >= CRYSTAL.errorGap)) {
+          reasons.push({ kind: 'error', text: tr('{0} se juega: {1} partidas en Lichess y puntúas {2}', `${nodeLabel(m)}${faulted(m.nags) ? '?' : ''}`, rec.games, pctText(sc)), score: Math.log10(rec.games) * (sc - base + 0.5), at: i });
+        }
+        const lt = dbGames(a?.lichess);
+        if (c && !c.counts && c.db === 'masters' && lt && rec.games >= CRYSTAL.humanGames && rec.games / lt >= CRYSTAL.humanShare) {
+          reasons.push({ kind: 'human', text: tr('Plan humano: {0} ({1} en Lichess, {2} en Maestros)', nodeLabel(m), pctText(rec.games / lt), pctText(c.share)), score: rec.games / lt, at: i });
+        }
+      } else if (faulted(m.nags)) {
+        reasons.push({ kind: 'error', text: tr('{0}? (error según el archivo)', nodeLabel(m)), score: 0.5, at: i });
+      }
+    });
+    // where it ends: a model game, the file's verdict, how it goes in practice, a comment
+    const last = moves[moves.length - 1], end = moves.length - 1;
+    const model = study.games.find((x) => last.games.includes(x.index) && x.model);
+    if (model && modelOnly(last)) reasons.push({ kind: 'promised', text: tr('Partida modelo: {0}', `${model.name}${model.sub ? ` – ${model.sub}` : ''}`), score: 3, at: end });
+    const verdict = moves.slice(-3).flatMap((m) => m.nags).find((n) => OUR_EVAL[color].includes(n));
+    if (verdict) reasons.push({ kind: 'promised', text: tr('El archivo la valora {0}', EVAL_TEXT[verdict]), score: 2 + (verdict >= 18 ? 0.5 : 0), at: end });
+    const endA = answers.get(last.to);
+    if (endA?.lichess && dbGames(endA.lichess) >= CRYSTAL.practiceGames) {
+      const sc = scoreOf(endA.lichess, color);
+      if (sc >= CRYSTAL.practiceScore) reasons.push({ kind: 'promised', text: tr('En la práctica puntúas {0} ({1} partidas en Lichess)', pctText(sc), dbGames(endA.lichess)), score: 1 + sc, at: end });
+    }
+    if (last.note) reasons.push({ kind: 'promised', text: tr('Comentada en el archivo: «{0}»', last.note.length > 80 ? last.note.slice(0, 79) + '…' : last.note), score: 1, at: end });
+    if (deepTheory) reasons.push({ kind: 'theory', text: tr('Muy teórica: los maestros la juegan hasta la jugada {0}', deepTheory), score: deepTheory / 10, at: end });
+    reasons.sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.score - a.score);
+    out.push({ line, key, chance, main, split, shares, reasons });
   }
   return out;
 }
+
+/** A line's group in the proposal: the trunk, or its first reason of its own. */
+export const kindOf = (x: LineInfo, trunk: Set<string>, inTrunk: Set<string>): (typeof KINDS)[number]['id'] => (trunk.has(x.key) ? 'trunk' : ownReasons(x, inTrunk)[0]?.kind ?? 'other');
+
+export interface Proposed {
+  /** the lines proposed, the trunk first (in the order they were chosen) */
+  chosen: string[];
+  /** the trunk's lines (proposed or not, in order) */
+  trunk: string[];
+}
+
+/**
+ * What to keep, for `target` lines. The trunk: the most likely line, and then, again and again, the most likely
+ * line through the most played reply not covered yet, while there is room and the reply is played at all
+ * (`CRYSTAL.minMass`). Then the interesting ones, a kind of reason at a time (a Tierra Prometida first), at most
+ * `CRYSTAL.perSplit` leaving the trunk at the same reply and one for each reason, up to `CRYSTAL.interesting` of the target (more if the
+ * trunk has fewer).
+ */
+export function propose(infos: LineInfo[], target: number): Proposed {
+  const trunk: LineInfo[] = [];
+  const covered = new Set<string>();
+  // the lines where every reply counts (if the databases know none, the file's lines in its order: its main line first)
+  const mains = (infos.some((x) => x.main) ? infos.filter((x) => x.main) : [...infos]).sort((a, b) => b.chance - a.chance);
+  // the most likely line through each reply of the rival's (the first, by chance), and how likely the reply is from
+  // the start (each position is reached one way only, so it is the same on every line through it)
+  const through = new Map<string, { mass: number; best: LineInfo }>();
+  for (const x of mains) {
+    let mass = 1;
+    for (const m of x.line.moves) {
+      const sh = x.shares.get(m.mid);
+      if (sh === undefined) continue;
+      mass *= sh;
+      if (!through.has(m.mid)) through.set(m.mid, { mass, best: x });
+    }
+  }
+  const add = (x: LineInfo) => { trunk.push(x); for (const m of x.line.moves) covered.add(m.mid); };
+  if (mains.length) add(mains[0]);
+  for (const [mid, t] of [...through.entries()].sort((a, b) => b[1].mass - a[1].mass)) {
+    if (t.mass < CRYSTAL.minMass) break;
+    if (covered.has(mid) || trunk.includes(t.best)) continue;
+    add(t.best);
+  }
+  const trunkKeys = new Set(trunk.map((x) => x.key));
+  const inTrunk = new Set(trunk.flatMap((t) => t.line.moves.map((m) => m.mid)));
+  // the candidates of each kind, the best first; taken in turns (a Tierra Prometida, a rival's error, … and again),
+  // so that every kind the file has is there: one line for one reason (the same model game, the same error), and a
+  // few leaving the trunk at one place
+  const buckets = new Map<ReasonKind, LineInfo[]>();
+  infos
+    .filter((x) => !trunkKeys.has(x.key))
+    .map((x) => ({ x, own: ownReasons(x, inTrunk) }))
+    .filter((y) => y.own.length)
+    .sort((a, b) => b.own[0].score - a.own[0].score || b.x.chance - a.x.chance)
+    .forEach(({ x, own }) => { const k = own[0].kind; if (!buckets.has(k)) buckets.set(k, []); buckets.get(k)!.push(x); });
+  const order = (Object.keys(RANK) as ReasonKind[]).filter((k) => buckets.has(k));
+  const perSplit = new Map<string, number>();
+  const told = new Set<string>();
+  const interesting: LineInfo[] = [];
+  for (let more = true; more;) {
+    more = false;
+    for (const k of order) {
+      const list = buckets.get(k)!;
+      while (list.length) {
+        const x = list.shift()!;
+        const text = ownReasons(x, inTrunk)[0].text;
+        const at = x.line.moves[branchAt(x, inTrunk)]?.mid ?? x.key;
+        if (told.has(text) || (perSplit.get(at) ?? 0) >= CRYSTAL.perSplit) continue;
+        told.add(text);
+        perSplit.set(at, (perSplit.get(at) ?? 0) + 1);
+        interesting.push(x);
+        more = true;
+        break;
+      }
+    }
+  }
+  let nI = Math.min(interesting.length, Math.round(target * CRYSTAL.interesting));
+  const nT = Math.min(trunk.length, target - nI);
+  nI = Math.min(interesting.length, target - nT);
+  return { chosen: [...trunk.slice(0, nT), ...interesting.slice(0, nI)].map((x) => x.key), trunk: trunk.map((x) => x.key) };
+}
+
+/** Where a line leaves the trunk: the index of its first move no trunk line plays (its length if none). */
+export function branchAt(x: LineInfo, inTrunk: Set<string>): number {
+  const i = x.line.moves.findIndex((m) => !inTrunk.has(m.mid));
+  return i < 0 ? x.line.moves.length : i;
+}
+
+/** A line's reasons of its own: about its moves from where it leaves the trunk (the trunk's are the trunk's). */
+export function ownReasons(x: LineInfo, inTrunk: Set<string>): Reason[] {
+  const b = branchAt(x, inTrunk);
+  return x.reasons.filter((r) => r.at >= b);
+}
+
+/** The trunk's moves (to tell an interesting line's own reasons). */
+export const trunkMoves = (infos: LineInfo[], trunk: string[]) => {
+  const keys = new Set(trunk);
+  return new Set(infos.filter((x) => keys.has(x.key)).flatMap((x) => x.line.moves.map((m) => m.mid)));
+};
+
+/** The lines kept: the proposal, with what the player put in or took out. */
+export function chosenOf(infos: LineInfo[], proposed: Proposed, pick: Record<string, boolean>): LineInfo[] {
+  const on = new Set(proposed.chosen);
+  for (const [k, v] of Object.entries(pick)) if (v) on.add(k); else on.delete(k);
+  return infos.filter((x) => on.has(x.key));
+}
+
+/* ---------------- sealing ---------------- */
 
 export interface CChapter { name: string; lines: CLine[] }
 
@@ -547,6 +659,8 @@ export function chaptersOf(lines: CLine[], max: number, base = 'Principal', name
     const sp = splitOf(g);
     if (!sp) { g.done = true; continue; }
     const big = sp.parts.filter(([, ls]) => ls.length >= CRYSTAL.chapterMin);
+    // every branch too small for a chapter: the group stays one chapter (not scattered into «Otras líneas»)
+    if (!big.length) { g.done = true; continue; }
     const small = sp.parts.filter(([, ls]) => ls.length < CRYSTAL.chapterMin).flatMap(([, ls]) => ls);
     const after = groups.length - 1 + big.length + (pool.length || small.length ? 1 : 0);
     if (after > max) { g.done = true; continue; }
