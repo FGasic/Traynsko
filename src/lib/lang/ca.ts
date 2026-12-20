@@ -1407,6 +1407,13 @@ const d: Record<string, string> = {
   "Máximo 40 capítulos por repertorio.": "Màxim 40 capítols per repertori.",
   " y ": " i ",
   " guardada": " desada",
+  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Cada partida i cada variant és una línia. Els comentaris s'ignoren.",
+  "Cristalización · versión demo": "Cristal·lització · versió demo",
+  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Per a un PGN de treball (variants de més, alternatives teves, línies molt llargues): tries les teves jugades i què hi entra, amb l'ajuda de Lichess.",
+  "Probar Cristalización (versión demo)": "Prova la Cristal·lització (versió demo)",
+  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Aquest PGN té unes {0} variants i hi caben {1} línies. Importar-lo tal qual llegeix cada variant com una línia: amb un arxiu així, tarda.",
+  "Importar tal cual": "Importa tal qual",
+  "versión demo": "versió demo",
   "Selección": "Selecció",
   "Líneas elegidas": "Línies triades",
   "Líneas del archivo con lo decidido": "Línies del fitxer amb el que has decidit",
@@ -1454,13 +1461,6 @@ const d: Record<string, string> = {
   "variantes parecidas": "variants semblants",
   "Respuestas poco probables o dudosas del rival": "Respostes poc probables o dubtoses del rival",
   "La más probable de su rama": "La més probable de la seva branca",
-  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Cada partida i cada variant és una línia. Els comentaris s'ignoren.",
-  "Cristalización · versión demo": "Cristal·lització · versió demo",
-  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Per a un PGN de treball (variants de més, alternatives teves, línies molt llargues): tries les teves jugades i què hi entra, amb l'ajuda de Lichess.",
-  "Probar Cristalización (versión demo)": "Prova la Cristal·lització (versió demo)",
-  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Aquest PGN té unes {0} variants i hi caben {1} línies. Importar-lo tal qual llegeix cada variant com una línia: amb un arxiu així, tarda.",
-  "Importar tal cual": "Importa tal qual",
-  "versión demo": "versió demo",
 };
 
 export default d;

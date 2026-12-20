@@ -1407,6 +1407,13 @@ const d: Record<string, string> = {
   "Máximo 40 capítulos por repertorio.": "Maximum 40 chapters per repertoire.",
   " y ": " and ",
   " guardada": " saved",
+  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Each game and each variation is a line. Comments are ignored.",
+  "Cristalización · versión demo": "Crystallisation · demo version",
+  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "For a working PGN (extra variations, alternatives of your own, very long lines): you choose your moves and what goes in, with help from Lichess.",
+  "Probar Cristalización (versión demo)": "Try Crystallisation (demo version)",
+  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "This PGN has about {0} variations and {1} lines fit. Importing it as is reads each variation as a line: with a file like this, it takes a while.",
+  "Importar tal cual": "Import as is",
+  "versión demo": "demo version",
   "Selección": "Selection",
   "Líneas elegidas": "Lines chosen",
   "Líneas del archivo con lo decidido": "Lines from the file with what you decided",
@@ -1454,13 +1461,6 @@ const d: Record<string, string> = {
   "variantes parecidas": "similar variations",
   "Respuestas poco probables o dudosas del rival": "Unlikely or dubious opponent replies",
   "La más probable de su rama": "The most likely in its branch",
-  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Each game and each variation is a line. Comments are ignored.",
-  "Cristalización · versión demo": "Crystallisation · demo version",
-  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "For a working PGN (extra variations, alternatives of your own, very long lines): you choose your moves and what goes in, with help from Lichess.",
-  "Probar Cristalización (versión demo)": "Try Crystallisation (demo version)",
-  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "This PGN has about {0} variations and {1} lines fit. Importing it as is reads each variation as a line: with a file like this, it takes a while.",
-  "Importar tal cual": "Import as is",
-  "versión demo": "demo version",
 };
 
 export default d;

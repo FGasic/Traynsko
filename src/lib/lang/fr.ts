@@ -1407,6 +1407,13 @@ const d: Record<string, string> = {
   "Máximo 40 capítulos por repertorio.": "40 chapitres maximum par répertoire.",
   " y ": " et ",
   " guardada": " enregistrée",
+  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Chaque partie et chaque variante est une ligne. Les commentaires sont ignorés.",
+  "Cristalización · versión demo": "Cristallisation · version démo",
+  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Pour un PGN de travail (variantes en trop, alternatives de votre cru, lignes très longues) : vous choisissez vos coups et ce qui est retenu, avec l'aide de Lichess.",
+  "Probar Cristalización (versión demo)": "Essayer la Cristallisation (version démo)",
+  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Ce PGN compte environ {0} variantes et le répertoire accepte {1} lignes. L'importer tel quel lit chaque variante comme une ligne : avec un tel fichier, cela prend du temps.",
+  "Importar tal cual": "Importer tel quel",
+  "versión demo": "version démo",
   "Selección": "Sélection",
   "Líneas elegidas": "Lignes choisies",
   "Líneas del archivo con lo decidido": "Lignes du fichier avec vos décisions",
@@ -1454,13 +1461,6 @@ const d: Record<string, string> = {
   "variantes parecidas": "variantes voisines",
   "Respuestas poco probables o dudosas del rival": "Réponses peu probables ou douteuses de l'adversaire",
   "La más probable de su rama": "La plus probable de sa branche",
-  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Chaque partie et chaque variante est une ligne. Les commentaires sont ignorés.",
-  "Cristalización · versión demo": "Cristallisation · version démo",
-  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Pour un PGN de travail (variantes en trop, alternatives de votre cru, lignes très longues) : vous choisissez vos coups et ce qui est retenu, avec l'aide de Lichess.",
-  "Probar Cristalización (versión demo)": "Essayer la Cristallisation (version démo)",
-  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Ce PGN compte environ {0} variantes et le répertoire accepte {1} lignes. L'importer tel quel lit chaque variante comme une ligne : avec un tel fichier, cela prend du temps.",
-  "Importar tal cual": "Importer tel quel",
-  "versión demo": "version démo",
 };
 
 export default d;

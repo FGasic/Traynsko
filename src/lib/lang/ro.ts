@@ -1407,6 +1407,13 @@ const d: Record<string, string> = {
   "Máximo 40 capítulos por repertorio.": "Maximum 40 de capitole per repertoriu.",
   " y ": " și ",
   " guardada": " salvată",
+  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Fiecare partidă și fiecare ramură este o variantă. Comentariile sunt ignorate.",
+  "Cristalización · versión demo": "Cristalizare · versiune demo",
+  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Pentru un PGN de lucru (ramuri în plus, alternative proprii, variante foarte lungi): îți alegi mutările și ce intră, cu ajutorul Lichess.",
+  "Probar Cristalización (versión demo)": "Încearcă Cristalizarea (versiune demo)",
+  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Acest PGN are aproximativ {0|ramuri} și încap {1|variante}. Importat ca atare, se citește fiecare ramură ca o variantă: cu un fișier ca acesta durează.",
+  "Importar tal cual": "Importă ca atare",
+  "versión demo": "versiune demo",
   "Selección": "Selecție",
   "Líneas elegidas": "Variante alese",
   "Líneas del archivo con lo decidido": "Variantele fișierului cu ce ai decis",
@@ -1454,13 +1461,6 @@ const d: Record<string, string> = {
   "variantes parecidas": "variante asemănătoare",
   "Respuestas poco probables o dudosas del rival": "Răspunsuri ale adversarului puțin probabile sau îndoielnice",
   "La más probable de su rama": "Cea mai probabilă din ramura ei",
-  "Cada partida y cada variante es una línea. Los comentarios se ignoran.": "Fiecare partidă și fiecare ramură este o variantă. Comentariile sunt ignorate.",
-  "Cristalización · versión demo": "Cristalizare · versiune demo",
-  "Para un PGN de trabajo (variantes de más, alternativas tuyas, líneas muy largas): eliges tus jugadas y qué entra, con ayuda de Lichess.": "Pentru un PGN de lucru (ramuri în plus, alternative proprii, variante foarte lungi): îți alegi mutările și ce intră, cu ajutorul Lichess.",
-  "Probar Cristalización (versión demo)": "Încearcă Cristalizarea (versiune demo)",
-  "Este PGN tiene unas {0} variantes y caben {1} líneas. Importarlo tal cual lee cada variante como una línea: con un archivo así, tarda.": "Acest PGN are aproximativ {0|ramuri} și încap {1|variante}. Importat ca atare, se citește fiecare ramură ca o variantă: cu un fișier ca acesta durează.",
-  "Importar tal cual": "Importă ca atare",
-  "versión demo": "versiune demo",
 };
 
 export default d;
