@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { OrderAltFn } from '../../shared/order';
+import type { ForkFn } from '../../shared/tourney';
 import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { Square } from 'chess.js';
@@ -62,6 +63,11 @@ interface Props {
   onBusy(busy: boolean): void;
   /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
   orderAlt: OrderAltFn | null;
+  /** «Preparación de torneo»: the moves of the repertoire's other lines are not mistakes */
+  fork: ForkFn | null;
+  /** «Preparación de torneo»: the game starts where the line ends (undefined: any other repertoire) */
+  fromPosition?: boolean;
+  onFromPosition(v: boolean): void;
   /** today's Campaign is still to be played (a discreet reminder before starting) */
   campaignPending?: boolean;
 }
@@ -207,6 +213,8 @@ export function TrainScreen(p: Props) {
         line, userColor, bot, elo: settings.elo, baseMs: settings.baseMin * 60_000, incMs: settings.incSec * 1000, botMoveMs: settings.botMoveSec * 1000, startMove,
         // only with the repertoire's colour: the other side's moves are repeated as they come
         orderAlt: userColor === rep.color ? p.orderAlt : null,
+        fork: userColor === rep.color ? p.fork : null,
+        preplayLine: !!p.fromPosition,
       },
       engine,
       {
@@ -227,9 +235,16 @@ export function TrainScreen(p: Props) {
           setBanner(tr('✓ Orden indistinto. {0}', a.text));
           setTimeout(() => setBanner((b) => (b?.startsWith('✓ Orden indistinto') ? null : b)), 3200);
         },
+        fork(san) {
+          setTimeout(() => sync(), 260);
+          const text = tr('Esa es otra de tus líneas. En esta juegas {0}.', san);
+          setBanner(text);
+          setTimeout(() => setBanner((b) => (b === text ? null : b)), 3200);
+        },
         phase() {
           sound.phase();
           const b = meta.current?.bot;
+          if (pRef.current.fromPosition) return;   // the line was on the board already
           const perfect = lineDone();
           const head = perfect === 'new' ? tr('Línea perfecta: emblema nuevo.') : perfect === 'again' ? tr('Línea perfecta: emblema revalidado.') : tr('Línea completada.');
           setBanner(tr('{0} Ahora juegas contra {1}.', head, b ? b.name : tr('el bot')));
@@ -302,7 +317,7 @@ export function TrainScreen(p: Props) {
     if (!p.linesLoaded) return;
     const se = sess.current;
     if (!se || !se.started) prepare(!!se);
-  }, [p.linesLoaded, pool, settings.baseMin, settings.incSec, settings.startMode, settings.startMove, settings.randomMax, settings.elo, settings.botMoveSec, settings.enabledBots.join(','), settings.colorMode, settings.lineOrder, p.order, p.orderAt]);
+  }, [p.linesLoaded, pool, settings.baseMin, settings.incSec, settings.startMode, settings.startMove, settings.randomMax, settings.elo, settings.botMoveSec, settings.enabledBots.join(','), settings.colorMode, settings.lineOrder, p.order, p.orderAt, p.fromPosition]);
 
   useEffect(() => () => { sess.current?.destroy(); releaseWake(); }, []);
   // read-only hook for automated board checks
@@ -331,6 +346,7 @@ export function TrainScreen(p: Props) {
   function lineDone(): 'new' | 'again' | null {
     const se = sess.current, m = meta.current;
     if (!se || !m || medalDone.current) return null;
+    if (se.cfg.preplayLine) return null;   // the line was not played
     medalDone.current = true;
     if (se.cfg.userColor !== m.rep.color) return null;   // the other side of the line earns no emblem
     if (se.mistakes > 0 || se.hints > 0) return null;
@@ -479,6 +495,9 @@ export function TrainScreen(p: Props) {
                   <button type="button" class="ready-pick" onClick={() => p.goTo('library')} title={tr('Elegir las líneas en la Biblioteca')}>
                     {pool.length === 1 ? tr('1 línea elegida') : tr('{0} de {1} líneas', pool.length, totalLines)}
                   </button>
+                )}
+                {p.fromPosition !== undefined && (
+                  <Segmented id="tn-start" value={p.fromPosition ? 'position' : 'line'} options={[{ value: 'line', label: tr('Con la línea') }, { value: 'position', label: tr('Desde la posición') }]} onChange={(v) => p.onFromPosition(v === 'position')} />
                 )}
                 {p.campaignPending && (
                   <button type="button" class="ready-pick camp-pick" onClick={() => p.goTo('netero')} title={tr('La Campaña de hoy está en la pestaña Netero')}>

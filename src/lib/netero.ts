@@ -20,6 +20,7 @@ import { lineKey } from '../../shared/picks';
 import { NETERO, neteroScore, scopeFingerprint, scopeLines, type NeteroDevice, type NeteroMode, type NeteroScope, type NeteroSummary, type Score } from '../../shared/netero';
 import { START_FEN } from './pgn';
 import type { OrderAlt, OrderAltFn } from '../../shared/order';
+import type { ForkFn } from '../../shared/tourney';
 import { FORJA } from '../../shared/forja';
 import { fixed } from './i18n';
 
@@ -176,6 +177,8 @@ export type MoveResult =
   /** `alt`: the player played one of their later moves first (an accepted «orden indistinto») */
   | { kind: 'ok'; move: Move; end?: LineEnd; alt?: OrderAlt }
   | { kind: 'wrong'; uci: string }
+  /** another line of a tournament repertoire plays it here: taken back, and not a fail */
+  | { kind: 'fork'; uci: string; expected: string }
   | { kind: 'ignored' };
 
 /** What is kept on the device after each move, to resume after closing the app (v1: before the autopilot). */
@@ -281,6 +284,8 @@ export class NeteroRun {
   private passK = NETERO.pauseMin;
   /** «Orden indistinto»: which early moves training accepts (set by the screen; none: only the line's order) */
   orderAlt: OrderAltFn | null = null;
+  /** «Preparación de torneo»: the moves of the repertoire's other lines (set by the screen; none: they are fails) */
+  fork: ForkFn | null = null;
   /**
    * The last accepted early move of this pass: from ply `at`, the line goes on in the player's order, and each of
    * the player's moves in the window keeps the node it has in the repertoire's order (for the score and the review).
@@ -438,6 +443,14 @@ export class NeteroRun {
     if (uci !== exp) {
       // only legal moves count (the board offers no others)
       try { playedSan = new Chess(fen).move(uciObj(uci)).san; } catch { return { kind: 'ignored' }; }
+    }
+    if (uci !== exp && this.fork?.(fen, uci)) {
+      // the player could not know which of their defences this line is: neither a fail nor their time
+      let expected = exp;
+      try { expected = new Chess(fen).move(uciObj(exp)).san; } catch { /* keep uci */ }
+      if (this.attempts === 0) this.nodeMs = 0;
+      this.segStart = this.now() + WRONG_MS;
+      return { kind: 'fork', uci, expected };
     }
     const t = this.now();
     if (this.segStart !== null) this.nodeMs += Math.max(0, t - this.segStart);

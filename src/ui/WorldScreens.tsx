@@ -131,7 +131,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
     <div class="page-inner">
       <header class="page-head">
         <div>
-          <span class="eyebrow">{own?.creator ? tr('Tu repertorio') : share ? tr('De {0}', share.ownerName) : tr('Repertorio abierto')}</span>
+          <span class="eyebrow">{world.tournament ? tr('Preparación de torneo') : own?.creator ? tr('Tu repertorio') : share ? tr('De {0}', share.ownerName) : tr('Repertorio abierto')}</span>
           <h1>{tr('Biblioteca')}</h1>
           <p class="lede">{tr('Elige qué líneas entrenas y ordénalas en tus propios conjuntos.')}{own ? (own.creator ? tr(' Aquí también lo editas y lo compartes.') : tr(' Colaboras en él: aquí también lo editas.')) : ''}</p>
         </div>
@@ -163,11 +163,12 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
           own ? null : <p class="help">{isMaster ? tr('Aún no hay capítulos: sube un PGN desde la Sala del maestro.') : tr('Todavía no hay líneas en este repertorio.')}</p>
         ) : (
           <LineManager worldId={world.id} reps={reps} picks={picks} onChange={onPicks} toast={toast} lineOrder={lineOrder} orderAt={orderAt} onLineOrder={onLineOrder} onRestartOrder={onRestartOrder}
-            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} stats={dep?.stats ?? null} attempts={attempts}
+            onEditLine={own ? (action, v) => setEdit({ action, repId: v.rep.id, lineId: v.line.id }) : undefined} canMove={reps.length > 1} canRank={!world.tournament} stats={dep?.stats ?? null} attempts={attempts}
             onOpenLine={(v, ply) => setViewer({ repId: v.rep.id, lineId: v.line.id, ply })} />
         )}
       </section>
-      {coverage && loaded && hasLines && painted && (
+      {/* a tournament's preparation is what the player chose for their rivals: its gaps are on purpose */}
+      {coverage && loaded && hasLines && painted && !world.tournament && (
         <>
           <DepurationBar reps={reps} settings={coverage} dep={dep} job={job} onDepurate={onDepurate} />
           <GapsPanel reps={reps} settings={coverage} dep={dep} onSettings={onCoverage}
@@ -176,7 +177,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         </>
       )}
       {viewer && loaded && hasLines && (
-        <LineViewer reps={reps} start={viewer} boardTheme={boardTheme} coords={coords} active={!edit && !answer && !sharing} attempts={attempts}
+        <LineViewer reps={reps} free={!!world.tournament} start={viewer} boardTheme={boardTheme} coords={coords} active={!edit && !answer && !sharing} attempts={attempts}
           onEdit={own ? (action, repId, lineId, at) => setEdit({ action, repId, lineId, at }) : undefined} onClose={() => setViewer(null)} />
       )}
       {answer && answerRep && own && (
@@ -187,7 +188,7 @@ export function LibraryScreen({ world, reps, loaded, picks, onPicks, toast, line
         <LineBoardSheet mode={{ kind: edit.action, rep: editRep, line: editLine, at: edit.at }} reps={reps} own={own} onClose={() => setEdit(null)} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} />
       )}
       {edit && editRep && editLine && edit.action !== 'extend' && edit.action !== 'branch' && (
-        <LineEditSheet action={edit.action} rep={editRep} line={editLine} at={edit.at} reps={reps} onClose={() => setEdit(null)} onSaveAll={onSaveAll}
+        <LineEditSheet free={!!world.tournament} action={edit.action} rep={editRep} line={editLine} at={edit.at} reps={reps} onClose={() => setEdit(null)} onSaveAll={onSaveAll}
           onDeleted={(r, before, title) => setUndo({ repId: r.id, lines: before, title })} />
       )}
       {sharing && own?.creator && (

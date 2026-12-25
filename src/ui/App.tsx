@@ -28,6 +28,7 @@ import { playerKey, type AccountStatus, type CoverageSettings, type Line, type O
 import { OWN, traceLine } from '../../shared/repertoire';
 import { DEFAULT_ORDER, orderRules, primeOrder, type OrderAltFn, type OrderSettings } from '../../shared/order';
 import { idleTasks } from '../lib/idle';
+import { forkRule } from '../../shared/tourney';
 import { doorFrom, needsDepuration, type Depuration } from '../../shared/coverage';
 import { covLinesOf } from '../lib/coverage';
 import { depJob, depProgress, startDepuration, type DepJob } from '../lib/depuration';
@@ -422,6 +423,7 @@ export function App() {
       const r = await refreshContent();
       loadMine();
       const last = dep?.world === session.world.id ? dep.dep : undefined;
+      if (session.world.tournament) return true;   // its gaps are on purpose: nothing to depurate
       if (r && r.coverage?.canEdit && last === null && !depJob.running()) {
         // a repertoire never depurated: its first save depurates it, in the background
         if (depurateWith(r.reps.filter((x) => x.lines.length > 0), r.coverage, r.order ?? DEFAULT_ORDER, null)) toast(tr('Depurando el repertorio en segundo plano: puedes seguir usando Traynsko.'));
@@ -438,10 +440,10 @@ export function App() {
       return false;
     }
   }
-  async function createOwn(name: string, color: 'w' | 'b'): Promise<boolean> {
+  async function createOwn(name: string, color: 'w' | 'b', tournament: boolean): Promise<boolean> {
     if (!user) return false;
     try {
-      const w = await api.mine.create(name, color);
+      const w = await api.mine.create(name, color, tournament);
       loadMine();
       const r = await api.mine.enter(w.id);
       guard(() => { enterWorld(r.token, r.world, user.name); setTab('library'); setAutoImport(true); }, tr('Abrir «{0}»', w.name));
@@ -710,6 +712,9 @@ export function App() {
       () => (orderAlt as OrderAltFn & { warm?: () => void }).warm?.(),
     ]);
   }, [orderAlt]);
+  // «Preparación de torneo»: the move of another of its lines is not a mistake
+  const tournament = !!session?.world.tournament;
+  const fork = useMemo(() => (tournament ? forkRule(covLinesOf(reps0)) : null), [reps0, tournament]);
   // With a repertoire open, the cover is drawn over it: the game below keeps its place and its clock.
   const inWorld = !!session && view !== 'room';
   const portal = (
@@ -784,6 +789,9 @@ export function App() {
                 <TrainScreen
                   key={session.world.id}
                   orderAlt={orderAlt}
+                  fork={fork}
+                  fromPosition={tournament ? !!settings.fromPosition[session.world.id] : undefined}
+                  onFromPosition={(v) => updateSettings({ fromPosition: { ...settings.fromPosition, [session.world.id]: v } })}
                   active={tab === 'train' && view === 'world'}
                   settings={settings}
                   reps={reps0}
@@ -814,6 +822,7 @@ export function App() {
                 <NeteroScreen
                   key={session.world.id}
                   orderAlt={orderAlt}
+                  fork={fork}
                   active={tab === 'netero' && view === 'world'}
                   worldId={session.world.id}
                   worldName={session.world.name}

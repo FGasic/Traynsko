@@ -143,7 +143,7 @@ export const api = {
   mine: {
     /** Own repertoires, those shared with the account, and until when the old keys still work (null: no longer). */
     list: () => call<{ worlds: OwnWorld[]; shared: SharedWorld[]; limit: number; keysUntil: string | null }>('GET', 'mine'),
-    create: (name: string, color: 'w' | 'b') => call<{ world: OwnWorld }>('POST', 'mine', { name, color }).then((r) => r.world),
+    create: (name: string, color: 'w' | 'b', tournament = false) => call<{ world: OwnWorld }>('POST', 'mine', { name, color, tournament }).then((r) => r.world),
     rename: (id: string, name: string) => call<{ world: OwnWorld }>('PATCH', 'mine/' + id, { name }).then((r) => r.world),
     remove: (id: string) => call('DELETE', 'mine/' + id),
     /** One chapter as it should be (`rep` = 'new' for the first one). Refused with `stale` if `ver` is not the latest. */

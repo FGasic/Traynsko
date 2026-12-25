@@ -137,6 +137,19 @@ const BENKO = `[Event "Benko"]
   const clash = { id: 'clash1', event: '', white: 'Choque', black: '', uci: uciOf('d4 Nf6 c4 e6') };
   r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, clash] }, undefined, ana.token);
   check(r.status === 400 && (r.body as any).error === 'invalid_lines' && (r.body as any).message.includes('2...e6'), 'edit: a contradiction is refused, with the moves');
+  // «Preparación de torneo»: several defences to the same moves live together
+  {
+    let q = await call('POST', '/api/mine', { name: 'Cerrado', color: 'b', tournament: true }, undefined, ana.token);
+    const t = (q.body as any).world; check(q.status === 200 && t.tournament === true, 'tournament: created as such');
+    const two = (ver: number) => ({ ver, reps: [{ id: 'new1', name: 'Volga', color: 'b', lines }, { id: 'new2', name: 'Nimzoindia', color: 'b', lines: [clash] }] });
+    q = await call('PUT', `/api/mine/${t.id}`, two(0), undefined, ana.token);
+    check(q.status === 200 && (q.body as any).reps.length === 2, 'tournament: two defences to the same moves, one repertoire');
+    const n = ((await call('POST', '/api/mine', { name: 'Normal', color: 'b' }, undefined, ana.token)).body as any).world;
+    q = await call('PUT', `/api/mine/${n.id}`, two(0), undefined, ana.token);
+    check(!n.tournament && q.status === 400 && (q.body as any).error === 'invalid_lines', 'tournament: a normal one still refuses them');
+    await call('DELETE', `/api/mine/${n.id}`, {}, undefined, ana.token);
+    q = await call('DELETE', `/api/mine/${t.id}`, {}, undefined, ana.token); check(q.status === 200, 'tournament: deleted');
+  }
   const inside = { id: 'in1', event: '', white: 'Dentro', black: '', uci: uciOf('d4 Nf6 c4 c5') };
   r = await call('PUT', `/api/mine/${mine}/reps/${chap}`, { ver: 1, lines: [...lines, inside] }, undefined, ana.token);
   check(r.status === 400 && (r.body as any).message.includes('contenida'), 'edit: a line inside another is refused');

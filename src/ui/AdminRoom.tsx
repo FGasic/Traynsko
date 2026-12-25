@@ -443,7 +443,7 @@ function DepurateAll({ worlds, token, lichessToken }: { worlds: AdminWorld[]; to
   const [job, setJob] = useState<DepJob | null>(depJob.get());
   useEffect(() => depBatch.subscribe(setB), []);
   useEffect(() => depJob.subscribe(setJob), []);
-  const list = worlds.filter((w) => !w.deletedAt && w.lineCount > 0);
+  const list = worlds.filter((w) => !w.deletedAt && w.lineCount > 0 && !w.tournament);
   const n = (x: number, one: string, many: string) => `${x} ${x === 1 ? one : many}`;
   const summary = (x: DepBatch) => {
     const parts = [

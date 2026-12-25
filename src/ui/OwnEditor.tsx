@@ -9,6 +9,7 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { AccountStatus, Line, OwnEdit, OwnWorld, Repertoire } from '../../shared/types';
 import { CrystalSheet } from './Crystal';
+import { TourneySheet } from './Tourney';
 import { OWN, START_FEN, lineTitleOf, moveLabel, planImport, posKey, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
 import { parseLines, type TreeReport } from '../lib/pgn';
 import { linesToPgn } from '../lib/pgnOut';
@@ -117,6 +118,7 @@ export function MyRepertoires({ worlds, limit, currentId, onOpen, onNew }: {
               <span class="wc-text">
                 <span class="wc-name">{w.name}</span>
                 <span class="wc-meta"><PieceDot color={w.color} /> {w.color === 'w' ? tr('Blancas') : tr('Negras')} · {plural(w.lineCount, 'línea', 'líneas')}</span>
+                {w.tournament && <span class="wc-tourney">{tr('Preparación de torneo')}</span>}
                 {!!w.gaps && <span class="wc-gaps" title={tr('Variantes no consideradas: respuestas del rival muy jugadas que tu repertorio no cubre')}>{plural(w.gaps, 'brecha', 'brechas')}</span>}
                 <span class="wc-enter">{w.id === currentId ? tr('Continuar') : tr('Entrar')}</span>
               </span>
@@ -140,8 +142,9 @@ export function MyRepertoires({ worlds, limit, currentId, onOpen, onNew }: {
   );
 }
 
-export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onCreate(name: string, color: 'w' | 'b'): Promise<boolean> }) {
+export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onCreate(name: string, color: 'w' | 'b', tournament: boolean): Promise<boolean> }) {
   const [name, setName] = useState('');
+  const [kind, setKind] = useState<'normal' | 'tournament'>('normal');
   const [color, setColor] = useState<'w' | 'b' | ''>('');
   const [busy, setBusy] = useState(false);
   useEscape(onClose);
@@ -152,15 +155,19 @@ export function NewRepertoireSheet({ onClose, onCreate }: { onClose(): void; onC
         e.preventDefault();
         if (!ok || busy) return;
         setBusy(true);
-        if (!(await onCreate(name.trim(), color as 'w' | 'b'))) setBusy(false);
+        if (!(await onCreate(name.trim(), color as 'w' | 'b', kind === 'tournament'))) setBusy(false);
       }}>
         <div class="gate-head"><span class="new-plus" aria-hidden="true"><Icon name="plus" size={26} /></span><div><span class="eyebrow">{tr('Nuevo repertorio')}</span><h2>{name.trim() || tr('Sin nombre')}</h2></div></div>
         <div class="gate-body">
+          <span class="field-label">{tr('Tipo')}</span>
+          <Segmented id="own-kind" value={kind} options={[{ value: 'normal', label: tr('Repertorio') }, { value: 'tournament', label: tr('Preparación de torneo') }]} onChange={(v) => setKind(v as 'normal' | 'tournament')} />
           <label class="field-label" for="own-name">{tr('Nombre')}</label>
-          <input id="own-name" class="input" value={name} maxLength={OWN.name} placeholder={tr('Mi Benko, Negras contra 1.e4…')} autoFocus onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <input id="own-name" class="input" value={name} maxLength={OWN.name} placeholder={kind === 'tournament' ? tr('Cerrado de MI, diciembre…') : tr('Mi Benko, Negras contra 1.e4…')} autoFocus onInput={(e) => setName((e.target as HTMLInputElement).value)} />
           <span class="field-label">{tr('Juegas con')}</span>
           <Segmented id="own-color" value={color as any} options={[{ value: 'w', label: tr('Blancas') }, { value: 'b', label: tr('Negras') }]} onChange={(v) => setColor(v as 'w' | 'b')} />
-          <p class="help">{tr('Después añades sus líneas desde un PGN: cada partida y cada variante es una línea. Hasta {0} líneas.', OWN.lines)}</p>
+          <p class="help">{kind === 'tournament'
+            ? tr('Para practicar antes de una ronda: varias defensas juntas, sin contradicciones que resolver. Subes un PGN con lo que juegan tus rivales y de cada partida queda una línea corta, desde la que juegas la posición.')
+            : tr('Después añades sus líneas desde un PGN: cada partida y cada variante es una línea. Hasta {0} líneas.', OWN.lines)}</p>
         </div>
         <div class="sheet-foot">
           <button type="button" class="btn ghost" onClick={onClose}>{tr('Cancelar')}</button>
@@ -197,7 +204,7 @@ export function OwnTools({ worldName, reps, own, autoImport, onAutoImportDone, o
       {total === 0 && (
         <div class="own-empty">
           <p>{tr('Tu repertorio aún no tiene líneas.')}</p>
-          <p class="help">{tr('Súbelas desde un PGN (cada partida y cada variante es una línea) o juégalas en el tablero. Antes de guardar verás cuáles entran.')}</p>
+          <p class="help">{own.tournament ? tr('Sube un PGN con una partida por cada cosa que juegan tus rivales: de cada una queda una línea corta. Antes de guardar las verás todas.') : tr('Súbelas desde un PGN (cada partida y cada variante es una línea) o juégalas en el tablero. Antes de guardar verás cuáles entran.')}</p>
         </div>
       )}
       {adding && (
@@ -333,6 +340,7 @@ function AddLinesSheet({ tab, onTab, reps, own, onClose, onSaveAll, toast, board
   boardTheme: string; coords: boolean; explorer: { token: string | null; session: string };
 }) {
   const [crystal, setCrystal] = useState<{ text: string; name: string } | null>(null);
+  if (crystal && own.tournament) return <TourneySheet text={crystal.text} fileName={crystal.name} reps={reps} own={own} onClose={onClose} onSaveAll={onSaveAll} toast={toast} />;
   if (crystal) return <CrystalSheet text={crystal.text} fileName={crystal.name} reps={reps} own={own} explorer={explorer} onClose={onClose} onSaveAll={onSaveAll} toast={toast} />;
   return <AddLinesBody tab={tab} onTab={onTab} reps={reps} own={own} onClose={onClose} onSaveAll={onSaveAll} toast={toast} boardTheme={boardTheme} coords={coords} onCrystal={(text, name) => setCrystal({ text, name })} />;
 }
@@ -422,7 +430,8 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
     setErr(null); setOn(new Set()); setOff(new Set()); setPrefer([]);
     setReport(r);
   }
-  const readFile = async (f: File) => { const t = await f.text(); setText(t); setFileName(f.name); analyse(t); };
+  // a tournament's preparation has its own sheet: a line for each game, cut where the rival's variation has its shape
+  const readFile = async (f: File) => { const t = await f.text(); if (own.tournament) { onCrystal(t, f.name); return; } setText(t); setFileName(f.name); analyse(t); };
 
   // a chapter that no longer exists (or the first one, created by the first line saved here): the first chapter
   useEffect(() => { if (!reps.some((r) => r.id === target) && reps[0]) setTarget(reps[0].id); }, [reps]);
@@ -476,9 +485,9 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
               onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
           </div>
           <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={tr('[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …')} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setFileName(''); }} />
-          <p class="help">{tr('Cada partida y cada variante es una línea. Los comentarios se ignoran.')}</p>
+          <p class="help">{own.tournament ? tr('Cada partida es una carpeta: su línea principal entra, cortada a tiempo, y sus variantes se ofrecen aparte.') : tr('Cada partida y cada variante es una línea. Los comentarios se ignoran.')}</p>
           {err && <p class="form-error" role="alert">{err}</p>}
-          <CrystalDemo disabled={!text.trim()} onClick={() => onCrystal(text, fileName)} />
+          {!own.tournament && <CrystalDemo disabled={!text.trim()} onClick={() => onCrystal(text, fileName)} />}
         </div>
       ) : (
         <div class="gate-body imp-body">
@@ -522,7 +531,7 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
       )}
       <div class="sheet-foot">
         {!report
-          ? <><button type="button" class="btn ghost" onClick={big ? () => setBig(null) : onClose}>{big ? tr('Volver') : tr('Cancelar')}</button>{big ? <button type="button" class="btn primary" onClick={() => analyse(text, true)}>{tr('Importar tal cual')}</button> : <button type="button" class="btn primary" disabled={!text.trim() || analysing} onClick={() => analyse(text)}>{tr('Analizar')}</button>}</>
+          ? <><button type="button" class="btn ghost" onClick={big ? () => setBig(null) : onClose}>{big ? tr('Volver') : tr('Cancelar')}</button>{big ? <button type="button" class="btn primary" onClick={() => analyse(text, true)}>{tr('Importar tal cual')}</button> : <button type="button" class="btn primary" disabled={!text.trim() || analysing} onClick={() => (own.tournament ? onCrystal(text, fileName) : analyse(text))}>{own.tournament ? tr('Preparar') : tr('Analizar')}</button>}</>
           : <><button type="button" class="btn ghost" onClick={() => setReport(null)}>{tr('Volver')}</button><button type="button" class="btn primary" disabled={busy || !plan || plan.adding === 0 || over > 0} onClick={save}>{busy ? tr('Guardando…') : plan!.adding ? tr('Añadir {0}', plural(plan!.adding, 'línea', 'líneas')) : tr('Nada que añadir')}</button></>}
       </div>
     </>
@@ -622,7 +631,7 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   }, [saved, moves, mode.kind, getLang()]);
 
   const candidate: Line = { id: 'cand', event: '', white: (name ?? suggestion.white).trim() || 'Línea nueva', black: suggestion.black, ...(base?.line.fen ? { fen: base.line.fen } : {}), uci: moves.join(' ') };
-  const plan = useMemo(() => (moves.length ? planImport(saved, [candidate], color, own.limit) : null), [saved, moves.join(' '), color, own.limit, getLang()]);
+  const plan = useMemo(() => (moves.length ? planImport(saved, [candidate], color, own.limit, {}, !!own.tournament) : null), [saved, moves.join(' '), color, own.limit, getLang()]);
   const item = plan?.items[0];
   const titleOf = (id: string) => { const e = saved.find((x) => x.id === id); return e ? lineTitleOf(e.line) : ''; };
   // an answer needs at least one move of yours after the opponent's reply
@@ -811,7 +820,9 @@ export function LineBoardSheet({ mode, reps, own, onClose, onSaveAll, toast, boa
 
 export type LineAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineEditSheet({ action, rep, line, reps, onClose, onSaveAll, onDeleted, at }: {
+export function LineEditSheet({ action, rep, line, reps, free, onClose, onSaveAll, onDeleted, at }: {
+  /** «Preparación de torneo»: several moves of the player's in a position are fine */
+  free: boolean;
   action: 'rename' | 'trim' | 'delete' | 'move'; rep: Repertoire; line: Line; reps: Repertoire[]; onClose(): void; onSaveAll: SaveAll;
   /** trimming from the viewer: the line ends after this many moves */
   at?: number;
@@ -830,7 +841,7 @@ export function LineEditSheet({ action, rep, line, reps, onClose, onSaveAll, onD
   const trimIssue = useMemo(() => {
     if (action !== 'trim' || cut === plies.length - 1) return null;
     const entries = entriesOf(reps.map((r) => (r.id === rep.id ? { ...r, lines: replaced(trimmed) } : r)));
-    return problems(entries).find((p) => p.ids.includes(`${rep.id}:${line.id}`))?.message ?? null;
+    return problems(entries, free).find((p) => p.ids.includes(`${rep.id}:${line.id}`))?.message ?? null;
   }, [action, cut, reps, getLang()]);
 
   async function run(next: ChapterDraft[]) {

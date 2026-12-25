@@ -48,6 +48,8 @@ interface Props {
   canMove?: boolean;
   /** each line's chance and score from the last «Depuración» (by fingerprint), for «Más probable» and «Más fuerte» */
   stats?: Record<string, LineStat> | null;
+  /** false in a tournament's preparation, which is never depurated: only the player's order */
+  canRank?: boolean;
   /** Progreso's attempts by line (account only): the Forja's embers */
   attempts?: AttemptLog | null;
   /** the viewer: a line on the board (at `ply`, e.g. the first move a search found) */
@@ -59,7 +61,7 @@ type Sort = 'mine' | 'prob' | 'eval';
 
 type LineEditAction = 'rename' | 'trim' | 'delete' | 'extend' | 'branch' | 'move';
 
-export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, attempts, onOpenLine }: Props) {
+export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, orderAt, onLineOrder, onRestartOrder, onEditLine, canMove, stats, canRank = true, attempts, onOpenLine }: Props) {
   // Forja: each line's heat, from Progreso's attempts (nothing without an account)
   const heats = useMemo(() => new Map(Object.entries(attempts ?? {}).map(([k, a]) => [k, heatOf(a)])), [attempts, getLang()]);
   const heatFor = (k: string) => heats.get(k);
@@ -84,7 +86,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
   }, [q, allViews, getLang()]);
   const hitKeys = useMemo(() => (hits ? [...new Set([...hits.keys()].map((k) => k.slice(k.indexOf(':') + 1)))] : []), [hits, getLang()]);
   // «Más probable» / «Más fuerte»: one list of every line (or the search's), ranked; lines without data go last
-  const [sort, setSortState] = useState<Sort>(() => prefs.libSort(worldId) ?? 'mine');
+  const [sort, setSortState] = useState<Sort>(() => (canRank ? prefs.libSort(worldId) : null) ?? 'mine');
   const setSort = (v: Sort) => { setSortState(v); prefs.saveLibSort(worldId, v); };
   const statOf = useMemo(() => {
     const m = new Map<LineView, LineStat | undefined>();
@@ -181,7 +183,7 @@ export function LineManager({ worldId, reps, picks, onChange, toast, lineOrder, 
       </div>
 
       <div class="lm-sort" role="group" aria-label={tr('Ordenar las líneas')}>
-        <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: tr('Mi orden') }, { value: 'prob', label: tr('Más probable') }, { value: 'eval', label: tr('Más fuerte') }]} onChange={(v) => setSort(v as Sort)} />
+        {canRank && <Segmented id="lm-sort" value={sort} options={[{ value: 'mine', label: tr('Mi orden') }, { value: 'prob', label: tr('Más probable') }, { value: 'eval', label: tr('Más fuerte') }]} onChange={(v) => setSort(v as Sort)} />}
         {sort !== 'mine' && (
           <p class="lm-order-text">
             {sort === 'prob' ? tr('Primero las que el rival más juega: el peso de cada línea en el repertorio (entre todas suman el 100 %).') : tr('Primero las más fuertes del rival: las que peor acaban para ti según Stockfish, las más críticas.')}

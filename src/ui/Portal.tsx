@@ -30,7 +30,7 @@ interface Props {
   /** the account's own repertoires, those shared with it, and until when old keys still work (approved accounts) */
   mine: { worlds: OwnWorld[]; shared: SharedWorld[]; limit: number; keysUntil: string | null } | null;
   onOpenOwn(w: OwnWorld | SharedWorld): void;
-  onCreateOwn(name: string, color: 'w' | 'b'): Promise<boolean>;
+  onCreateOwn(name: string, color: 'w' | 'b', tournament: boolean): Promise<boolean>;
 }
 
 const fmtUntil = (iso: string) => new Date(iso).toLocaleDateString(locale(), { day: 'numeric', month: 'long' });
@@ -92,7 +92,7 @@ export function Portal({ currentId, notice, onBack, onEntered, onKeysRetired, on
 
       <footer class="portal-foot">{tr('Stockfish 19 se ejecuta en tu dispositivo · Traynsko beta')}</footer>
 
-      {creating && <NewRepertoireSheet onClose={() => setCreating(false)} onCreate={async (n, c) => { const ok = await onCreateOwn(n, c); if (ok) setCreating(false); return ok; }} />}
+      {creating && <NewRepertoireSheet onClose={() => setCreating(false)} onCreate={async (n, c, t) => { const ok = await onCreateOwn(n, c, t); if (ok) setCreating(false); return ok; }} />}
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { addAttempts, localDay, notaText, recordFor, sessionAttempts, topKey, ty
 import { FORJA, forjaChange, heatOf, temperedToday } from '../../shared/forja';
 import { Embers } from './LineManager';
 import { lineTitleOf } from '../../shared/repertoire';
+import type { ForkFn } from '../../shared/tourney';
 import { CAMPAIGN, type CampaignFinish, type CampaignOutcome, type CampaignView } from '../../shared/campaign';
 import { lineKey } from '../../shared/picks';
 import { CampaignCard, CampaignGame, CampaignResultSheet, type GameEnd } from './Campaign';
@@ -70,6 +71,8 @@ interface Props {
   maia: () => Maia;
   /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
   orderAlt: OrderAltFn | null;
+  /** «Preparación de torneo»: the moves of the repertoire's other lines are not fails */
+  fork: ForkFn | null;
   /** «Repasar» from the Atlas: these lines, once (`id` tells one request from the next) */
   review: { id: number; keys: string[] } | null;
   onReviewTaken(): void;
@@ -481,6 +484,7 @@ export function NeteroScreen(p: Props) {
     const x = run.current;
     if (!x) return;
     x.orderAlt = pRef.current.orderAlt;
+    x.fork = pRef.current.fork;
     const res = x.userMove(uci);
     if (res.kind === 'wrong') {
       sound.wrong();
@@ -492,6 +496,12 @@ export function NeteroScreen(p: Props) {
       }
       persist();
       bump();
+      return;
+    }
+    if (res.kind === 'fork') {
+      showBanner({ text: tr('Esa es otra de tus líneas. En esta juegas {0}.', res.expected), kind: 'good' }, 2800);
+      setTimeout(() => sync(), 260);
+      persist();
       return;
     }
     if (res.kind === 'ignored') { sync(); return; }

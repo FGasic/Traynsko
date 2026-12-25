@@ -24,6 +24,8 @@ export interface Settings {
   lineOrder: 'random' | 'ordered';
   /** In order: the last line started or skipped, per repertoire (`chapter:line`). */
   orderAt: Record<string, string>;
+  /** tournament repertoires (by id) whose games start where the line ends, with the line already on the board */
+  fromPosition: Record<string, boolean>;
   lastLineId?: string;
   /** chapters switched off, per world: superseded by the selection of lines (read once, to carry it over) */
   disabledReps: Record<string, string[]>;
@@ -45,6 +47,7 @@ export const DEFAULT_SETTINGS: Settings = {
   colorMode: 'rep',
   lineOrder: 'random',
   orderAt: {},
+  fromPosition: {},
   disabledReps: {},
 };
 
