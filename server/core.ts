@@ -1,7 +1,7 @@
 import type { KV } from './kv';
 import { decrypt, deriveKeys, encrypt, newId, normPassword, readToken, sameText, signToken, verifySecret } from './crypto';
 import type { AccountInfo, AccountStatus, AdminWorld, CoverageSettings, Emblem, GameRecord, GameSummary, Line, Member, MemberList, OwnEdit, OwnWorld, PlayerStats, PublicWorld, RepMeta, Role, ShareInfo, SharedWorld } from '../shared/types';
-import { OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
+import { NOTES, OWN, containedIn, lineText, lineTitleOf, problems, type Entry } from '../shared/repertoire';
 import { playerKey } from '../shared/types';
 import { ACCOUNT_PREFIX, accountKey, lineFingerprint, type Medal, type UserInfo } from '../shared/atlas';
 import { Chess } from 'chess.js';
@@ -578,6 +578,14 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
   /** Lines a repertoire may hold now: `OWN.lines`, or what it has if the master gave it with more. */
   const lineLimit = (w: WorldDoc) => Math.max(OWN.lines, w.reps.reduce((n, r) => n + r.lineCount, 0));
 
+  /** A line's comments as sent: only those after its moves, and not too long. */
+  function cleanNotes(raw: unknown, uci: string): Line['notes'] {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const plies = uci.trim().split(/\s+/).length;
+    const kept = Object.entries(raw).filter(([k, v]) => /^[1-9]\d{0,2}$/.test(k) && Number(k) <= plies && typeof v === 'string' && v.trim()).slice(0, NOTES.count);
+    return kept.length ? Object.fromEntries(kept.map(([k, v]) => [k, (v as string).trim().slice(0, NOTES.length)])) : undefined;
+  }
+
   /** Lines sent by an owner: shape only (moves are checked by `problems`). */
   function cleanLines(raw: unknown): Line[] {
     if (!Array.isArray(raw)) fail(400, 'invalid', 'Líneas no válidas.');
@@ -591,6 +599,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       if (!UCI_LINE.test(uci)) fail(400, 'invalid', `La línea ${i + 1} tiene jugadas no válidas.`);
       const line: Line = { id, event: str(l?.event, 200, 'Event', false), white: str(l?.white, 200, 'el nombre', false), black: str(l?.black, 200, 'Black', false), uci };
       if (l?.fen) line.fen = str(l.fen, 100, 'FEN');
+      const notes = cleanNotes(l?.notes, uci);
+      if (notes) line.notes = notes;
       return line;
     });
   }
@@ -679,6 +689,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         uci,
       };
       if (l?.fen) line.fen = str(l.fen, 100, 'FEN');
+      const notes = cleanNotes(l?.notes, uci);
+      if (notes) line.notes = notes;
       return line;
     });
   }

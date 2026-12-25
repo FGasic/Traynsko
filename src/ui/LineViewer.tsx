@@ -178,6 +178,7 @@ export function LineViewer({ reps, free, start, boardTheme, coords, active, atte
                     </button>
                   ))}
                 </p>
+                {at > 0 && line.notes?.[at] && <p class="vl-note" aria-label={tr('Comentario del PGN')}>{line.notes[at]}</p>}
                 <PositionPanel node={node} own={own} theirs={theirs} clash={clash} nextUci={next?.uci} lineId={line.id} onOpen={openLine} />
                 {onEdit && (
                   <div class="vl-edit" role="group" aria-label={tr('Editar la línea')}>

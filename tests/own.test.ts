@@ -148,6 +148,13 @@ const BENKO = `[Event "Benko"]
     q = await call('PUT', `/api/mine/${n.id}`, two(0), undefined, ana.token);
     check(!n.tournament && q.status === 400 && (q.body as any).error === 'invalid_lines', 'tournament: a normal one still refuses them');
     await call('DELETE', `/api/mine/${n.id}`, {}, undefined, ana.token);
+    // the PGN's comments travel with the line, within bounds
+    const noted = { ...clash, notes: { '4': ' La idea ', '99': 'fuera', x: 'no', '2': 7, '1': 'a'.repeat(5000) } };
+    q = await call('PUT', `/api/mine/${t.id}`, { ver: 1, reps: [{ id: 'new1', name: 'Nimzoindia', color: 'b', lines: [noted] }] }, undefined, ana.token);
+    check(q.status === 200, 'notes: saved');
+    const nt = ((await call('POST', '/api/enter', { world: t.id }, undefined, ana.token)).body as any).token;
+    const kept = ((await call('GET', '/api/content', {}, nt, ana.token)).body as any).reps[0].lines[0].notes;
+    check(kept?.['4'] === 'La idea' && kept['1'].length === 800 && Object.keys(kept).length === 2, `notes: only those of its moves, and not too long (${Object.keys(kept ?? {}).join()})`);
     q = await call('DELETE', `/api/mine/${t.id}`, {}, undefined, ana.token); check(q.status === 200, 'tournament: deleted');
   }
   const inside = { id: 'in1', event: '', white: 'Dentro', black: '', uci: uciOf('d4 Nf6 c4 c5') };

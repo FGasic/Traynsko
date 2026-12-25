@@ -9,7 +9,7 @@
  */
 import { Chess, type Square } from 'chess.js';
 import { faulted, headers, praised, readStudyAsync, studyGames, nodeLabel, type SNode, type StudyError } from './pgnTree';
-import { START_FEN, posKey, traceLine } from './repertoire';
+import { NOTES, START_FEN, posKey, traceLine } from './repertoire';
 import { loose } from './order';
 import type { Line } from './types';
 
@@ -39,6 +39,8 @@ export interface Folder {
   sub: string;
   event: string;
   fen: string;
+  /** the game's first moves, with all that follows */
+  root: SNode[];
   /** the game's main line, whole */
   main: SNode[];
   /** half-moves of it that make the line (the player's move is the last one) */
@@ -70,7 +72,7 @@ const NAMED = /(\d{1,3})\s*(\.{3}|…|\.)\s*(O-O-O|O-O|0-0-0|0-0|000|00|[A-Za-z]
 export function namedPly(main: SNode[], ...titles: string[]): number { return named(main, titles).shape; }
 
 /** The same, and the last of the rival's moves named with its number («9.Ad2»): what makes the folder that variation. */
-function named(main: SNode[], titles: string[], color?: Color): { shape: number; rival: number } {
+export function named(main: SNode[], titles: string[], color?: Color): { shape: number; rival: number } {
   let at = 0, rival = 0;
   for (const title of titles) {
     for (const m of title.matchAll(NAMED)) {
@@ -90,7 +92,7 @@ function named(main: SNode[], titles: string[], color?: Color): { shape: number;
 /* ---------------- where to cut ---------------- */
 
 /** Nothing is pending after this half-move: no check, no recapture and no piece of either side to be won (pawns apart). */
-function settled(n: SNode): boolean {
+export function settled(n: SNode): boolean {
   const c = new Chess(n.fen);
   if (n.san.includes('x') && c.attackers(n.uci.slice(2, 4) as Square, c.turn()).length) return false;
   return !c.isCheck() && loose(c, 'w', false) === 0 && loose(c, 'b', false) === 0;
@@ -98,17 +100,17 @@ function settled(n: SNode): boolean {
 
 /**
  * How many half-moves of `path` make the line: up to the player's reply to half-move `shape` (where the variation
- * already has its shape), not before `TOURNEY.minMove`, and a little further while something hangs. It stops short
+ * already has its shape), not before move `minMove`, and a little further while something hangs. It stops short
  * of a rival's move the file calls a mistake: what a good rival would not play is left to the game.
  */
-export function proposeCut(path: SNode[], color: Color, shape: number): number {
+export function proposeCut(path: SNode[], color: Color, shape: number, minMove = TOURNEY.minMove): number {
   const own: number[] = [];
   for (let i = 0; i < path.length; i++) {
     if (i >= shape && path[i].side !== color && faulted(path[i].nags)) break;
     if (path[i].side === color) own.push(i + 1);
   }
   if (!own.length) return 0;
-  let k = own.findIndex((p) => p >= shape && path[p - 1].no >= TOURNEY.minMove);
+  let k = own.findIndex((p) => p >= shape && path[p - 1].no >= minMove);
   if (k < 0) return own[own.length - 1];
   for (let extra = 0; extra < TOURNEY.settle && k + 1 < own.length && !settled(path[own[k] - 1]); extra++) k++;
   return own[k];
@@ -144,7 +146,7 @@ export async function readFolders(text: string, onProgress?: (done: number, tota
       for (let at = root.kids; at.length; at = at[0].kids) main.push(at[0]);
       const ok = (v?: string) => (v ?? '').trim().replace(/^\?$/, '');
       out.raw += s.games[0].lines;
-      out.folders.push({ index, name: ok(h.White) || ok(h.Event), sub: ok(h.Black), event: ok(h.Event), fen: root.fen, main, cut: 0, alts: [] });
+      out.folders.push({ index, name: ok(h.White) || ok(h.Event), sub: ok(h.Black), event: ok(h.Event), fen: root.fen, root: root.kids, main, cut: 0, alts: [] });
     }
     if (Date.now() - t > 40) { onProgress?.(index + 1, games.length); await new Promise((r) => setTimeout(r, 0)); t = Date.now(); }
   }
@@ -200,11 +202,22 @@ function altsOf(f: Folder, from: number, cut: number, color: Color, seen: Set<st
 /** One line to save: a folder's, or one of its other ways. */
 export interface Pick { folder: Folder; path: SNode[]; cut: number; label?: string }
 
+/** engine output and games' results are not ideas to keep */
+const NOISE = /^\s*(stockfish|sf\s*\+|sf\d|lc0|leela|komodo|houdini|new engine|1-0|0-1|½-½|1\/2-1\/2)|\{?\[%eval/i;
+
+/** What the file says after each half-move of the line (its comments), to read in the viewer. */
+export function notesOf(path: SNode[]): Line['notes'] {
+  const out: Record<string, string> = {};
+  path.forEach((n, i) => { if (n.note && !NOISE.test(n.note)) out[i + 1] = n.note.slice(0, NOTES.length); });
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function lineOf(p: Pick, id: string): Line {
-  const { folder: f } = p;
+  const { folder: f } = p, notes = notesOf(p.path.slice(0, p.cut));
   return {
     id, event: f.event, white: f.name || nodeLabel(p.path[p.cut - 1]), black: [f.sub, p.label].filter(Boolean).join(' · '),
     ...(f.fen === START_FEN ? {} : { fen: f.fen }), uci: p.path.slice(0, p.cut).map((n) => n.uci).join(' '),
+    ...(notes ? { notes } : {}),
   };
 }
 

@@ -52,6 +52,18 @@ export function posKey(c: Chess): string {
   return `${place} ${turn} ${castle} ${usable ? ep : '-'}`;
 }
 
+/** A line's comments: how many are kept, and how long each may be. */
+export const NOTES = { count: 40, length: 800 };
+/** The comments of a line that still hold for `uci`: those after moves both have. */
+export function keptNotes(line: Pick<Line, 'uci' | 'notes'>, uci: string): Line['notes'] {
+  if (!line.notes) return undefined;
+  const a = line.uci.split(' '), b = uci.split(' ');
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n++;
+  const kept = Object.entries(line.notes).filter(([ply]) => Number(ply) <= n);
+  return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
 export const moveLabel = (moveNo: number, turn: 'w' | 'b', san: string) => `${moveNo}${turn === 'w' ? '.' : '...'}${san}`;
 
 /** A line played out: the position before each move (key and FEN), the move, and where it ends. */
