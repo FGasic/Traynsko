@@ -1,0 +1,34 @@
+[Event "Asalto (Da5)"]
+[White "Volga 5.e3 8.Cc3"]
+[Black "?"]
+[Result "*"]
+
+{[%evp 0,3]} 1. d4 Nf6 2. c4 c5 3. d5 b5 4. cxb5 a6 5. e3 e6 6. Nc3 (6. dxe6 fxe6) 6... exd5 7. Nxd5 Bb7 8. Nc3 (8. Nxf6+ Qxf6) 8... Be7 9. Nf3 O-O 10. Be2 (10. Bd3 $1 axb5 11. Bxb5 d5 12. O-O Nc6) (10. b6 $6 Qxb6) (10. a4 $1 d5 11. Be2 Nc6) 10... axb5 11. Bxb5 d5 12. O-O Nc6 13. b3 Qb8 14. Bb2 Rd8 *
+
+[Event "?"]
+[White "Grünfeld"]
+[Black "7.Ae3 8...Da5"]
+[Result "*"]
+
+1. d4 Nf6 2. c4 g6 3. Nc3 d5 4. cxd5 Nxd5 5. e4 Nxc3 6. bxc3 Bg7 7. Be3 c5 8. Qd2 Qa5 9. Rc1 (9. Rb1 a6 (9... b6 10. Bb5+ Bd7) 10. Nf3 Nc6 (10... cxd4 11. cxd4)) 9... cxd4 10. cxd4 Qxd2+ 11. Bxd2 O-O 12. Nf3 Bg4 13. Be3 Nc6 *
+
+[Event "?"]
+[White "Escandinava 3.Cf3"]
+[Black "?"]
+[Result "*"]
+
+1. e4 d5 2. exd5 Nf6 3. Nf3 Nxd5 4. d4 Bf5 5. Bd3 Bxd3 6. Qxd3 e6 7. O-O c5 8. c4 Nb6 9. Nc3 cxd4 10. Nxd4 Nc6 11. Rd1 Nxd4 12. Qxd4 Qxd4 *
+
+[Event "?"]
+[White "7.Cd5 12.h4"]
+[Black "13.Ad3 Pobre Feliz"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 e5 6. Ndb5 d6 7. Nd5 Nxd5 8. exd5 Ne7 9. c4 Ng6 10. Qa4 Bd7 11. Qb4 Qb8 12. h4 h5 13. Bd3 a6 (13... Be7 $1 14. Bg5 O-O) 14. Nc3 f5 15. Be3 Be7 16. O-O-O O-O *
+
+[Event "?"]
+[White "7.Cd5 12.h4"]
+[Black "13.Ag5 Rey"]
+[Result "*"]
+
+1. e4 c5 2. Nf3 Nc6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 e5 6. Ndb5 d6 7. Nd5 Nxd5 8. exd5 Ne7 9. c4 Ng6 10. Qa4 Bd7 11. Qb4 Qb8 12. h4 h5 13. Bg5 Be7 14. Bxe7 Kxe7 15. a4 Rc8 *

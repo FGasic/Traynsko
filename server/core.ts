@@ -45,6 +45,8 @@ interface WorldDoc {
   reps: RepMeta[];
   /** Lichess id of the person it belongs to: they can edit it (and enter without a key when it has none) */
   owner?: string;
+  /** «Preparación de torneo»: its lines may play different moves in the same position (set when it is created) */
+  tournament?: boolean;
   /** colour for its first chapter (repertoires built by their owner) */
   color?: 'w' | 'b';
   /** deleted by its owner: hidden from everyone but the master, purged after OWN.keepDeletedDays */
@@ -260,6 +262,7 @@ function toPublic(w: WorldDoc): PublicWorld {
   return {
     id: w.id, name: w.name, subtitle: w.subtitle, emblem: w.emblem, hue: w.hue,
     repCount: w.reps.length, lineCount: w.reps.reduce((n, r) => n + r.lineCount, 0),
+    ...(w.tournament ? { tournament: true } : {}),
   };
 }
 
@@ -615,7 +618,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     if (after.length > OWN.lines && after.length > before.length) fail(400, 'too_many_lines', `Un repertorio tiene como máximo ${OWN.lines} líneas.`);
     const old = new Map(before.map((e) => [e.id, e]));
     const changed = new Set(after.filter((e) => { const o = old.get(e.id); return !o || o.color !== e.color || lineText(o.line) !== lineText(e.line); }).map((e) => e.id));
-    const issues = changed.size ? problems(after).filter((p) => p.ids.some((id) => changed.has(id))) : [];
+    const issues = changed.size ? problems(after, !!w.tournament).filter((p) => p.ids.some((id) => changed.has(id))) : [];
     if (issues.length) fail(400, 'invalid_lines', issues[0].message);
     const prevById = new Map(prev.map((c) => [c.id, c]));
     for (const c of next) {
@@ -1430,7 +1433,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const reps = w.reps.map((r, i) => ({ ...r, lines: docs[i]?.lines ?? [] }));
       // its owner and its collaborators edit it here; the master does it from the Sala
       const own: OwnEdit | undefined = wa.access === 'owner' || wa.access === 'collab'
-        ? { creator: wa.access === 'owner', ver: w.ver ?? 0, color: w.color ?? w.reps[0]?.color ?? 'w', limit: lineLimit(w), copyable: !!w.copyable }
+        ? { creator: wa.access === 'owner', ver: w.ver ?? 0, color: w.color ?? w.reps[0]?.color ?? 'w', limit: lineLimit(w), copyable: !!w.copyable, ...(w.tournament ? { tournament: true } : {}) }
         : undefined;
       let share: ShareInfo | undefined;
       if (wa.access === 'collab' || wa.access === 'viewer') {
@@ -1506,11 +1509,11 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     if (a === 'mine') {
       const u = await userOf(kv, req, true);
       /** A new repertoire of the account's own (members may copy it unless the owner says otherwise). */
-      const createOwn = async (name: string, color: 'w' | 'b', count: number): Promise<WorldDoc> => {
+      const createOwn = async (name: string, color: 'w' | 'b', count: number, tournament = false): Promise<WorldDoc> => {
         const w: WorldDoc = {
           id: newId(), name, subtitle: '', emblem: OWN_EMBLEMS[count % OWN_EMBLEMS.length], hue: OWN_HUES[count % OWN_HUES.length],
           pw: '', pwv: 1, active: true, listed: false, accountOnly: true, createdAt: new Date().toISOString(), reps: [],
-          owner: u.id, color, ver: 0, copyable: true,
+          owner: u.id, color, ver: 0, copyable: true, ...(tournament ? { tournament: true } : {}),
         };
         await kv.set(K.world(w.id), w);
         const ids = (await kv.get<string[]>(K.worlds)) ?? [];
@@ -1556,8 +1559,8 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         const n = await roomFor();
         const name = str(req.body?.name, OWN.name, 'el nombre');
         const color = req.body?.color === 'w' || req.body?.color === 'b' ? req.body.color as 'w' | 'b' : fail(400, 'invalid', 'Elige con qué color juegas.');
-        const w = await createOwn(name, color as 'w' | 'b', n);
-        await logEvents(kv, w.id, u, [`Creó el repertorio «${w.name}» (${colorWord(w.color!)})`]);
+        const w = await createOwn(name, color as 'w' | 'b', n, req.body?.tournament === true);
+        await logEvents(kv, w.id, u, [`Creó ${w.tournament ? 'la preparación de torneo' : 'el repertorio'} «${w.name}» (${colorWord(w.color!)})`]);
         return { status: 200, body: { world: ownView(w) } };
       }
       if (b === 'positions' && !c && M === 'GET') {
@@ -1605,7 +1608,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         if (!total) fail(400, 'invalid', 'Elige al menos una línea.');
         if (total > OWN.lines) fail(400, 'too_many_lines', `Un repertorio tiene como máximo ${OWN.lines} líneas: elige menos.`);
         const name = str(req.body?.name, OWN.name, 'el nombre');
-        const w = await createOwn(name, chapters[0].color, n);
+        const w = await createOwn(name, chapters[0].color, n, !!src.tournament);
         w.reps = [];
         for (const ch of chapters) {
           const id = newId();

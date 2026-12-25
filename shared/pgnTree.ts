@@ -170,7 +170,7 @@ function gameTree(toks: Tok[]): GNode {
   return root;
 }
 
-function headers(game: string): Record<string, string> {
+export function headers(game: string): Record<string, string> {
   const h: Record<string, string> = {};
   const re = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\s*\]\s*$/gm;
   let m: RegExpExecArray | null;

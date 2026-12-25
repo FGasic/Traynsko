@@ -31,6 +31,8 @@ export interface PublicWorld {
   hue: number;
   repCount: number;
   lineCount: number;
+  /** «Preparación de torneo»: several defences in one repertoire, short lines, nothing counts as a contradiction */
+  tournament?: boolean;
 }
 
 export interface PlayerStats {
@@ -82,6 +84,8 @@ export interface OwnEdit {
   color: 'w' | 'b';
   /** most lines this repertoire may hold now (`OWN.lines`, or more for one the master gave with more) */
   limit: number;
+  /** «Preparación de torneo» */
+  tournament?: boolean;
 }
 
 /** An account as the master sees it. */

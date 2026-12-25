@@ -176,8 +176,9 @@ export interface Problem {
 /**
  * Everything that makes a set of lines untrainable. Entries of both colours may be mixed
  * (chapters of one repertoire): a move only counts as the player's own when it is their colour's turn.
+ * `free` («Preparación de torneo»): several moves of the player's in a position are several defences, not a problem.
  */
-export function problems(entries: Entry[]): Problem[] {
+export function problems(entries: Entry[], free = false): Problem[] {
   const out: Problem[] = [];
   const walked: { e: Entry; plies: Ply[] }[] = [];
   for (const e of entries) {
@@ -194,6 +195,7 @@ export function problems(entries: Entry[]): Problem[] {
       out.push({ kind: 'contained', ids: [a.w.e.id, b.w.e.id], message: b.t === a.t ? tr('«{0}» está repetida.', lineTitleOf(a.w.e.line)) : tr('«{0}» ya está contenida en «{1}».', lineTitleOf(a.w.e.line), lineTitleOf(b.w.e.line)) });
     }
   }
+  if (free) return out;
   // contradictions: one move of yours per position (or another order of the same moves: «orden indistinto»)
   type Seen = { id: string; uci: string; label: string; line: Line; start: string; moves: string[]; p: number };
   const own = new Map<string, Map<string, Seen[]>>();
@@ -255,9 +257,9 @@ export interface ImportPlan {
 /**
  * What saving would do. `saved` are the repertoire's lines now (every chapter, with its colour); `incoming`
  * the lines found in the PGN, played with `color`. `choice` holds the player's decisions: indices they
- * switched on or off, and contradicting lines they picked over the saved or imported ones.
+ * switched on or off, and contradicting lines they picked over the saved or imported ones. `free`: as in `problems`.
  */
-export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', limit: number, choice: { on?: Set<number>; off?: Set<number>; prefer?: number[] } = {}): ImportPlan {
+export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', limit: number, choice: { on?: Set<number>; off?: Set<number>; prefer?: number[] } = {}, free = false): ImportPlan {
   const walkedIn = incoming.map((l) => walk(l));
   const items: ImportItem[] = incoming.map((line, i) => ({ line, state: 'new', on: false, replaces: [] }));
   // fixed states: illegal, no move of yours, already there (in the repertoire or in a longer imported line)
@@ -279,6 +281,7 @@ export function planImport(saved: Entry[], incoming: Line[], color: 'w' | 'b', l
   const savedPlies = new Map(saved.map((s) => [s.id, walk(s.line) ?? []]));
   /** where two lines play different moves of yours in the same position (another order of the same moves is fine) */
   const clash = (a: Ply[], ca: 'w' | 'b', la: Line, b: Ply[], cb: 'w' | 'b', lb: Line) => {
+    if (free) return null;
     const m = new Map(own(b, cb).map((p) => [p.key, p]));
     const ma = a.map((x) => x.uci), mb = b.map((x) => x.uci);
     for (const p of own(a, ca)) {

@@ -7,6 +7,7 @@ import { traynerMove } from './trayner';
 import { START_FEN, type Line } from './pgn';
 import { botAcceptsDraw, botOffersDraw, EQUAL_CP } from './draws';
 import type { OrderAlt, OrderAltFn } from '../../shared/order';
+import type { ForkFn } from '../../shared/tourney';
 import { tl } from '../../shared/tr';
 
 export type Phase = 'line' | 'bot' | 'over';
@@ -28,6 +29,8 @@ export interface SessionConfig {
   preplayLine?: boolean;
   /** «Orden indistinto»: one of the player's later moves of the line played first, when accepted */
   orderAlt?: OrderAltFn | null;
+  /** «Preparación de torneo»: the moves of the repertoire's other lines, which are not mistakes */
+  fork?: ForkFn | null;
 }
 
 /** A game in progress, as kept on the device: the moves after the line and both clocks. */
@@ -44,6 +47,8 @@ export interface SessionEvents {
   draw(kind: 'declined' | 'offered'): void;
   /** The player played one of their later moves first and it is the same plan: the line goes on in their order. */
   alt?(a: OrderAlt): void;
+  /** The player played the move of another of their lines: this one goes on with `san`. */
+  fork?(san: string): void;
 }
 
 export interface PlayedMove { san: string; uci: string; by: MoveBy; clock: number }
@@ -178,7 +183,7 @@ export class Session {
   }
 
   /** User move. Returns 'ok', or 'wrong' when it doesn't match the repertoire line. */
-  userMove(uci: string): 'ok' | 'wrong' | 'illegal' {
+  userMove(uci: string): 'ok' | 'wrong' | 'fork' | 'illegal' {
     if (!this.userTurn) return 'illegal';
     if (this.phase === 'line') {
       let exp = this.expected!;
@@ -191,6 +196,10 @@ export class Session {
           exp = uci;
           this.ev.alt?.(alt);
         }
+      }
+      if (uci !== exp && this.cfg.fork?.(this.chess.fen(), uci)) {
+        this.ev.fork?.(new Chess(this.chess.fen()).move(this.uciObj(exp)).san);
+        return 'fork';
       }
       if (uci !== exp) {
         // illegal moves never reach here (board only offers legal ones)

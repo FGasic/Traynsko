@@ -110,12 +110,12 @@ const swapOk = (key: string, fen: string, orig: string[]) => swapOf(key, fen, or
 /** Piece values, to tell a piece that can be won (a king never captures a defended piece). */
 const VALUE: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
 
-/** How many of `side`'s pieces the other side can win now: attacked and undefended, or attacked by a cheaper piece. */
-function loose(c: Chess, side: 'w' | 'b'): number {
+/** How many of `side`'s pieces the other side can win now: attacked and undefended, or attacked by a cheaper piece (`pawns`: they count too). */
+export function loose(c: Chess, side: 'w' | 'b', pawns = true): number {
   const other = side === 'w' ? 'b' : 'w';
   let n = 0;
   for (const row of c.board()) for (const x of row) {
-    if (!x || x.color !== side || x.type === 'k') continue;
+    if (!x || x.color !== side || x.type === 'k' || (!pawns && x.type === 'p')) continue;
     const by = c.attackers(x.square, other);
     if (!by.length) continue;
     const cheapest = Math.min(...by.map((s) => VALUE[c.get(s)?.type ?? 'k']));

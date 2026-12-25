@@ -25,6 +25,8 @@ export interface ViewerStart { repId: string; lineId: string; ply?: number }
 
 interface Props {
   reps: Repertoire[];
+  /** «Preparación de torneo»: two moves of the player's in a position are two defences, not a contradiction */
+  free: boolean;
   start: ViewerStart;
   boardTheme: string;
   coords: boolean;
@@ -40,7 +42,7 @@ interface Props {
 const refTitle = (r: LineRef) => lineTitleOf(r.line);
 const sideOf = (fen: string) => (fen.split(' ')[1] === 'b' ? 'b' : 'w');
 
-export function LineViewer({ reps, start, boardTheme, coords, active, attempts, onEdit, onClose }: Props) {
+export function LineViewer({ reps, free, start, boardTheme, coords, active, attempts, onEdit, onClose }: Props) {
   // the line shown (it survives edits: if it disappears, the one now in its place) and the cursor
   const [cur, setCur] = useState<{ repId: string; lineId: string; index: number }>(() => {
     const r = reps.find((x) => x.id === start.repId);
@@ -132,7 +134,7 @@ export function LineViewer({ reps, start, boardTheme, coords, active, attempts, 
   const heat = attempts ? heatOf(attempts[lineKey(line)]) : null;
   const own = (node?.moves ?? []).filter((m) => m.own);
   const theirs = (node?.moves ?? []).filter((m) => !m.own);
-  const clash = own.length > 1;
+  const clash = own.length > 1 && !free;
 
   return (
     <div class="sheet-backdrop" onClick={(e) => e.target === e.currentTarget && active && onClose()}>

@@ -95,6 +95,16 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - Borrar un repertorio lo quita de inmediato; el maestro puede **restaurarlo** durante 30 días.
 - **Sala del maestro**: *Solicitudes* (aprobar o rechazar; «Invitado por X» si lo invitó un alumno), *Cuentas* (estado, repertorios propios y su límite, suspender o reactivar), y en cada repertorio su **actividad** (quién cambió qué y cuándo: líneas añadidas, alargadas, recortadas, movidas o borradas, capítulos, dueño, invitaciones, quitar, salir, borrado; los últimos 500 cambios) y su **dueño**: el maestro puede dar a un alumno un repertorio que ya existía para que lo edite y lo comparta él (quien ya lo tenía lo conserva) o devolverlo al maestro. Los repertorios nuevos del maestro se crean sin clave. Si una cuenta se borra, sus repertorios pasan al maestro.
 
+## Preparación de torneo
+
+Un tipo de repertorio (*Nuevo repertorio › Tipo*; `tournament` en el repertorio, se fija al crearlo) para practicar antes de una ronda, no para construir teoría:
+
+- **Varias defensas juntas**: dos respuestas tuyas a la misma posición no son una contradicción, ni al importar, ni en el editor, ni en el servidor (`problems(…, free)`). Las líneas repetidas o contenidas en otra se siguen quitando. No hay Depuración, ni variantes no consideradas, ni orden indistinto, ni orden por probabilidad.
+- **Una línea por carpeta** (`shared/tourney.ts`, `src/ui/Tourney.tsx`): cada partida del PGN es una carpeta. Entra su línea principal, **cortada cuando ya tiene la forma que nombra el título** (la última jugada nombrada, en español o inglés) y tu respuesta, no antes de la jugada 10 (salvo que el archivo acabe antes o siga un error del rival) y sin dejar un jaque, una recaptura o una pieza colgando a medias; si varias carpetas comparten el tronco, llega hasta lo que las distingue. Con − y + se mueve el corte. Los umbrales están en `TOURNEY`.
+- **Lo dudoso se ofrece aparte** (*Añadir también*): otras jugadas del rival dentro de la carpeta que no estén marcadas como error ni las cubra otra carpeta, y una jugada tuya con «!» cuando la principal no lo tiene. Por defecto no entra ninguna. Un capítulo por apertura (máximo 10), con nombre editable.
+- **Al entrenar y en el Netero**, la jugada de otra de tus líneas en esa posición no es un fallo: se devuelve y se avisa (`forkRule`). El tiempo pensado hasta ahí no cuenta.
+- **Desde la posición** (en la tarjeta de *Comenzar partida*): la partida contra el bot empieza donde acaba la línea, sin repetirla. Se recuerda por repertorio en el dispositivo (`prefs.fromPosition`).
+
 ## Depuración del repertorio
 
 Las dos revisiones de abajo (*Variantes no consideradas* y *Orden indistinto*) no corren al editar: corren al pulsar **Depuración del repertorio** en la Biblioteca, cuando se termina de subir o cambiar líneas.
