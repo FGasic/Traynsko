@@ -1496,6 +1496,7 @@ table.students .access-switch .segmented button { padding: 4px 8px; font-size: 1
 .vl-move.clash { border-color: rgba(226, 80, 70, 0.75); }
 .vl-clash { margin: 0; padding: 8px 10px; border-radius: 3px; background: rgba(226, 80, 70, 0.12); border: 1px solid rgba(226, 80, 70, 0.45); color: #f6b7ae; font-size: 14px; }
 .vl-clash b { color: #ffd1ca; }
+.vl-note { margin: 0; padding: 8px 12px; border-left: 2px solid var(--gold-lo); font-size: 15px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; max-height: 11em; overflow-y: auto; }
 .vl-end { margin: 0; font-size: 13.5px; color: var(--text-dim); }
 .vl-edit { display: flex; flex-direction: column; gap: 6px; }
 .vl-edit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1597,6 +1598,10 @@ table.accounts a { color: inherit; text-decoration: none; }
 }
 /* «Preparación de torneo» */
 .tn-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.tn-words { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.35); }
+.tn-words.closed { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.tn-words.closed > span { flex: 1 1 260px; }
+.tn-told { display: flex; flex-direction: column; gap: 8px; }
 .tn-group .tn-name { flex: 0 1 280px; min-width: 0; font-family: var(--font-display); color: var(--gold-hi); }
 .tn-folder { align-items: flex-start; }
 .tn-folder:not(.on) > .mini-board, .tn-folder:not(.on) .tn-title { opacity: 0.55; }

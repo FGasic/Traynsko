@@ -15,6 +15,13 @@ def check(cond, what):
     if not cond: fails.append(what)
 TAG = ''.join(random.choices(string.ascii_uppercase, k=5))
 
+WORDS = '''PRIORIDAD 2. Volga
+1.d4 Cf6 2.c4 c5 3.d5 b5 4.cxb5 a6 5.e3 e6:
+- Breve: 6.Cc3 exd5 7.Cxd5 Ab7 8.Cc3.
+PRIORIDAD 1. Siciliana (Rival A)
+1.e4 c5 2.Cf3 Cc6 3.d4 cxd4 4.Cxd4 Cf6 5.Cc3 e5 6.Cdb5 d6 7.Cd5 Cxd5 8.exd5 Ce7 9.c4 Cg6 10.Da4 Ad7 11.Db4 Db8 12.h4 h5:
+- A fondo: 13.Ad3 y 13.Ag5.
+- Breve: 13.Ae2.'''
 
 def new_tournament(page, name):
     page.locator('.new-card').click()
@@ -100,6 +107,26 @@ with sync_playwright() as p:
     page.wait_for_function(f"() => window.__traynskoFen() !== '{fen}'", timeout=60000)
     check(True, 'training: the rival plays from there')
 
+    # the «Texto Cristalizador»: the words decide the lines and the chapters, and what cannot be done is said
+    page = new_context(b, 1280, 900).new_page()
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    sign_in(page, f'Txt{TAG}')
+    new_tournament(page, 'Con texto')
+    page.get_by_role('button', name='Añadir texto').click()
+    page.fill('#tn-words', WORDS)
+    page.get_by_role('button', name='Aplicar el texto').click()
+    page.wait_for_selector('.tn-told', timeout=30000)
+    names = page.locator('.tn-name').evaluate_all('e => e.map((x) => x.value)')
+    check(names == ['Siciliana (Rival A)', 'Volga'], f'text: its sections are the chapters ({names})')
+    told = page.locator('.tn-told').inner_text()
+    check('por revisar' in told and '13.Ae2' in told and 'Grünfeld' in told, 'text: what the PGN lacks, and the folders not used')
+    check(page.locator('.tn-folder').count() == 3 and page.locator('.tourney .sheet-foot .btn.primary').inner_text().lower() == 'guardar 3 líneas', 'text: only its lines')
+    page.screenshot(path=f'{SHOTS}/t06-text.png')
+    page.locator('.tourney .sheet-foot .btn.primary').click()
+    page.wait_for_selector('.tourney', state='detached', timeout=15000); page.wait_for_timeout(500)
+    lib = page.locator('body').inner_text()
+    check('Siciliana (Rival A)'.lower() in lib.lower() and '3/70' in lib, 'text: saved')
+
     # a phone
     phone = new_context(b, 390, 844).new_page()
     phone.on('pageerror', lambda e: errors.append(str(e)))
@@ -108,6 +135,11 @@ with sync_playwright() as p:
     wide = phone.evaluate("() => { const s = document.querySelector('.crystal-body'); return [s.scrollWidth, s.clientWidth]; }")
     check(wide[0] <= wide[1] + 1, f'phone: nothing overflows ({wide})')
     phone.screenshot(path=f'{SHOTS}/t05-phone.png')
+    phone.get_by_role('button', name='Añadir texto').click(); phone.fill('#tn-words', WORDS); phone.get_by_role('button', name='Aplicar el texto').click()
+    phone.wait_for_selector('.tn-told', timeout=30000); phone.wait_for_timeout(300)
+    wide = phone.evaluate("() => { const s = document.querySelector('.crystal-body'); return [s.scrollWidth, s.clientWidth]; }")
+    check(wide[0] <= wide[1] + 1, f'phone: nor with the text ({wide})')
+    phone.screenshot(path=f'{SHOTS}/t07-phone-text.png')
     check(not errors, f'no page errors {errors}')
     b.close()
 print('\n' + ('ALL OK' if not fails else f'{len(fails)} FAILED: ' + '; '.join(fails)))

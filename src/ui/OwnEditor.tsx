@@ -10,7 +10,7 @@ import type { Key } from 'chessground/types';
 import type { AccountStatus, Line, OwnEdit, OwnWorld, Repertoire } from '../../shared/types';
 import { CrystalSheet } from './Crystal';
 import { TourneySheet } from './Tourney';
-import { OWN, START_FEN, lineTitleOf, moveLabel, planImport, posKey, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
+import { OWN, START_FEN, keptNotes, lineTitleOf, moveLabel, planImport, posKey, problems, walk, type Entry, type ImportItem } from '../../shared/repertoire';
 import { parseLines, type TreeReport } from '../lib/pgn';
 import { linesToPgn } from '../lib/pgnOut';
 import { lineSub, lineTitle } from '../lib/picks';
@@ -485,7 +485,7 @@ function PgnImport({ reps, own, onClose, onSave, onCrystal }: {
               onChange={(e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) readFile(f); (e.target as HTMLInputElement).value = ''; }} />
           </div>
           <textarea id="imp-text" class="textarea" rows={8} value={text} placeholder={tr('[White "Benko"]\n\n1. d4 Nf6 2. c4 c5 3. d5 b5 (3... e6) …')} onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); setFileName(''); }} />
-          <p class="help">{own.tournament ? tr('Cada partida es una carpeta: su línea principal entra, cortada a tiempo, y sus variantes se ofrecen aparte.') : tr('Cada partida y cada variante es una línea. Los comentarios se ignoran.')}</p>
+          <p class="help">{own.tournament ? tr('Cada partida es una carpeta: su línea principal entra, cortada a tiempo, y sus variantes se ofrecen aparte. En el paso siguiente puedes añadir un Texto Cristalizador que diga qué conservar.') : tr('Cada partida y cada variante es una línea. Los comentarios se ignoran.')}</p>
           {err && <p class="form-error" role="alert">{err}</p>}
           {!own.tournament && <CrystalDemo disabled={!text.trim()} onClick={() => onCrystal(text, fileName)} />}
         </div>
@@ -631,6 +631,8 @@ export function LineBuilder({ reps, own, mode, onSaveAll, toast, onDone, boardTh
   }, [saved, moves, mode.kind, getLang()]);
 
   const candidate: Line = { id: 'cand', event: '', white: (name ?? suggestion.white).trim() || 'Línea nueva', black: suggestion.black, ...(base?.line.fen ? { fen: base.line.fen } : {}), uci: moves.join(' ') };
+  const notes = base && keptNotes(base.line, candidate.uci);
+  if (notes) candidate.notes = notes;
   const plan = useMemo(() => (moves.length ? planImport(saved, [candidate], color, own.limit, {}, !!own.tournament) : null), [saved, moves.join(' '), color, own.limit, getLang()]);
   const item = plan?.items[0];
   const titleOf = (id: string) => { const e = saved.find((x) => x.id === id); return e ? lineTitleOf(e.line) : ''; };
@@ -837,7 +839,8 @@ export function LineEditSheet({ action, rep, line, reps, free, onClose, onSaveAl
   useEscape(onClose);
 
   const replaced = (l: Line) => rep.lines.map((x) => (x.id === line.id ? l : x));
-  const trimmed: Line = { ...line, uci: plies.slice(0, cut + 1).map((p) => p.uci).join(' ') };
+  const cutTo = plies.slice(0, cut + 1).map((p) => p.uci).join(' ');
+  const trimmed: Line = { ...line, uci: cutTo, notes: keptNotes(line, cutTo) };
   const trimIssue = useMemo(() => {
     if (action !== 'trim' || cut === plies.length - 1) return null;
     const entries = entriesOf(reps.map((r) => (r.id === rep.id ? { ...r, lines: replaced(trimmed) } : r)));

@@ -7,6 +7,8 @@ export interface Line {
   black: string;
   fen?: string;
   uci: string;
+  /** the PGN's comments, by the half-move they follow («14») */
+  notes?: Record<string, string>;
 }
 
 export interface RepMeta {

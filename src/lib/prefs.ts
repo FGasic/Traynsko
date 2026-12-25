@@ -116,6 +116,9 @@ export const prefs = {
   /** «Cristalizar PGN»: the decisions on the last file worked on (its fingerprint), until its lines are saved */
   crystal: () => get<{ hash: string; dec: import('../../shared/crystal').Decisions; at: number } | null>('crystal', null),
   saveCrystal: (c: { hash: string; dec: import('../../shared/crystal').Decisions; at: number } | null) => put('crystal', c),
+  /** the last «Texto Cristalizador» written, and the file it was for */
+  crystalText: () => get<{ hash: string; text: string } | null>('crystalText', null),
+  saveCrystalText: (v: { hash: string; text: string }) => put('crystalText', v),
   campaign: (worldId: string) => get<CampaignLocal | null>('campaign:' + worldId, null),
   saveCampaign: (worldId: string, c: CampaignLocal | null) => put('campaign:' + worldId, c),
   lastName: () => get<string>('name', ''),
