@@ -95,6 +95,21 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - Borrar un repertorio lo quita de inmediato; el maestro puede **restaurarlo** durante 30 días.
 - **Sala del maestro**: *Solicitudes* (aprobar o rechazar; «Invitado por X» si lo invitó un alumno), *Cuentas* (estado, repertorios propios y su límite, suspender o reactivar), y en cada repertorio su **actividad** (quién cambió qué y cuándo: líneas añadidas, alargadas, recortadas, movidas o borradas, capítulos, dueño, invitaciones, quitar, salir, borrado; los últimos 500 cambios) y su **dueño**: el maestro puede dar a un alumno un repertorio que ya existía para que lo edite y lo comparta él (quien ya lo tenía lo conserva) o devolverlo al maestro. Los repertorios nuevos del maestro se crean sin clave. Si una cuenta se borra, sus repertorios pasan al maestro.
 
+## Finales
+
+Torre y peón contra torre, para jugar y no para leer. Cada final es un **mapa con niebla**: se coloca una pieza en una casilla, se apuesta si el negro aguanta y se **demuestra contra Trayner**. Si se demuestra, la casilla se abre; junto a la frontera (donde el resultado cambia) se despeja más. Al abrir el mapa entero sale la regla en una frase.
+
+- **Diecisiete mapas** en cinco grupos, ordenados por lo que más se falla: los dos lados, el corte, peón de torre, el rey delante y a un paso. El orden sale de 18.178 finales entre jugadores de 2400 o más (bases públicas, 1971–2026) revisados con tablas exactas: en cada grupo se dice en cuántas de cada 100 partidas alguien se equivoca.
+- **Cada regla se cumple en todas las casillas de su mapa**: un mapa solo entra si su frontera cabe en una frase, y `tests/finales.test.ts` lo comprueba casilla por casilla.
+- **Fallo** es la jugada que cambia el resultado, nunca «no es la del libro». Se dice en qué jugada fue y cuáles lo mantenían, y se vuelve a ella. La regla de las 50 jugadas no se cuenta.
+- **Niveles**: *Fácil* (Trayner no suelta el resultado, pero no aprieta), *Medio* (deja siempre las menos salidas) y *Difícil* (como Medio, pero el fallo se dice al final).
+- **Academia**: al completar un mapa se abren la regla y el plan de cada bando. Los textos son propios, no de libros.
+- **Partidas reales**: tres por mapa (51), en el momento en que uno de los dos dejó escapar el resultado. Se muestran con el peón blanco y en la mitad izquierda, y se avisa si el tablero está girado respecto a la partida.
+- **Relámpago**: ocho posiciones de los mapas ya completos, solo «aguanta» o «cae», con reloj.
+- **Progreso**: se guarda en el dispositivo y, con cuenta, en el servidor (`GET`/`PUT /api/endings`, `tr:end:<cuenta>`); dos dispositivos se juntan quedándose con lo mejor de cada uno. Se borra con la cuenta. No depende del repertorio abierto.
+
+**Cómo está hecho.** `shared/rookEnding.ts` es el árbitro (reglas, valor de cada posición y respuesta de Trayner); `shared/endingsData.ts`, los mapas y las partidas; `shared/endings.ts`, el progreso. Las tablas están en `assets/finales/` (5,2 MB, un archivo por casilla de peón, comprimidos): cada mapa descarga solo las casillas que necesita y quedan en la caché del navegador. Guardan el valor con el turno del negro; con el turno del blanco se deduce mirando una jugada más. Los peones van en las columnas a–d; el otro lado se refleja.
+
 ## Preparación de torneo
 
 Un tipo de repertorio (*Nuevo repertorio › Tipo*; `tournament` en el repertorio, se fija al crearlo) para practicar antes de una ronda, no para construir teoría:
@@ -234,6 +249,7 @@ Modo Netero y Campaña, con Lichess simulado (el código devuelto se toma como n
 DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
 python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas, tarjeta y sesión), visor, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
+python3 tests/qa_finales.py /tmp/qa   # Finales: los 17 mapas jugados con los dos bandos y los tres niveles, partidas reales, Relámpago, otro dispositivo, 12 tamaños (`--quick`: 3 mapas)
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
 ```
 

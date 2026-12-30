@@ -119,6 +119,12 @@ export const prefs = {
   /** the last «Texto Cristalizador» written, and the file it was for */
   crystalText: () => get<{ hash: string; text: string } | null>('crystalText', null),
   saveCrystalText: (v: { hash: string; text: string }) => put('crystalText', v),
+  /** Finales: what is proved on this device, per account (`null`: without one) */
+  endings: (who: string | null) => get<unknown>('endings:' + (who ?? '-'), null),
+  saveEndings: (who: string | null, d: import('../../shared/endings').EndingsDoc) => put('endings:' + (who ?? '-'), d),
+  /** Finales: Trayner's level (0 Fácil, 1 Medio, 2 Difícil) */
+  endingsLevel: () => { const v = get<number>('endingsLevel', 1); return v === 0 || v === 2 ? v : 1; },
+  saveEndingsLevel: (v: 0 | 1 | 2) => put('endingsLevel', v),
   campaign: (worldId: string) => get<CampaignLocal | null>('campaign:' + worldId, null),
   saveCampaign: (worldId: string, c: CampaignLocal | null) => put('campaign:' + worldId, c),
   lastName: () => get<string>('name', ''),

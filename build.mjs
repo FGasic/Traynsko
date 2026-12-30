@@ -63,10 +63,20 @@ const openingsPath = `openings.${createHash('sha256').update(openingsJson).diges
 for (const f of readdirSync(out)) if (/^openings\.[a-f0-9]+\.json$/.test(f) && f !== openingsPath) unlinkSync(`${out}/${f}`);
 writeFileSync(`${out}/${openingsPath}`, openingsJson);
 
+// ---------- Finales: exact tables of rook and pawn against rook (see shared/rookEnding.ts), each fetched when its map opens ----------
+const tableFiles = readdirSync('assets/finales').filter((f) => f.endsWith('.bin')).sort();
+if (tableFiles.length !== 16) throw new Error('finales: expected 16 table files');
+const tableHash = createHash('sha256');
+for (const f of tableFiles) tableHash.update(f).update(readFileSync(`assets/finales/${f}`));
+const finalesPath = `finales/${tableHash.digest('hex').slice(0, 12)}`;
+rmOld(`${out}/finales`, { recursive: true, force: true });
+mkdirSync(`${out}/${finalesPath}`, { recursive: true });
+for (const f of tableFiles) copyFileSync(`assets/finales/${f}`, `${out}/${finalesPath}/${f}`);
+
 const js = await build({
   entryPoints: ['src/main.tsx'], bundle: true, write: false, minify: true, format: 'iife', target: 'es2020',
   jsx: 'automatic', jsxImportSource: 'preact', legalComments: 'none',
-  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`), __OPENINGS__: JSON.stringify(`/${openingsPath}`) },
+  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`), __OPENINGS__: JSON.stringify(`/${openingsPath}`), __FINALES__: JSON.stringify(`/${finalesPath}`) },
 });
 const code = js.outputFiles[0].text;
 const cssSrc = ['node_modules/chessground/assets/chessground.base.css', 'assets/pieces-centered.css', 'src/styles.css']
@@ -178,7 +188,7 @@ writeFileSync(`${vo}/functions/api.func/.vc-config.json`, JSON.stringify({ runti
 writeFileSync(`${vo}/config.json`, JSON.stringify({
   version: 3,
   routes: [
-    { src: '/(stockfish-.*|fonts/.*|app\\..*|maia-worker\\..*|maia/.*|ort/.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
+    { src: '/(stockfish-.*|fonts/.*|app\\..*|maia-worker\\..*|maia/.*|ort/.*|finales/.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
     { src: '/(.*)', headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' }, continue: true },
     { src: '/api/(.*)', dest: '/api?__path=$1' },
     { handle: 'filesystem' },
