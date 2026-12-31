@@ -4,7 +4,7 @@ Run against `npm run dev`:  python3 tests/qa_viewer.py [outdir]
 """
 import json, subprocess, sys, os
 from playwright.sync_api import sync_playwright
-from qa_util import BASE, api, account, make_world, new_key, new_context, enter_with_key
+from qa_util import BASE, api, account, make_world, new_key, new_context, enter_with_key, my_games
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else '/tmp/qa_viewer'
 os.makedirs(OUT, exist_ok=True)
@@ -43,7 +43,7 @@ with sync_playwright() as p:
         ctx = new_context(b, w, h)
         page = ctx.new_page()
         enter_with_key(page, key)
-        page.locator('.tab', has_text='Partidas').click(); page.wait_for_timeout(900)
+        my_games(page); page.wait_for_timeout(500)
         page.locator('.game-list .game').first.click()
         page.wait_for_selector('.viewer cg-board', state='attached'); page.wait_for_timeout(900)
         m = page.evaluate('''() => {

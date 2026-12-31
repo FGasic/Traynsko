@@ -394,7 +394,7 @@ export function CampaignResultSheet(p: {
   error: string | null;
   onRetry(): void;
   onClose(): void;
-  onGames(): void;
+  onGame(): void;
   onAtlas(): void;
 }) {
   const f = p.local.finish;
@@ -434,7 +434,7 @@ export function CampaignResultSheet(p: {
           </ul>
         )}
         <div class="sheet-foot">
-          <button type="button" class="btn ghost" onClick={p.onGames}><Icon name="archive" size={18} />{tr('Ver partida')}</button>
+          <button type="button" class="btn ghost" onClick={p.onGame}><Icon name="archive" size={18} />{tr('Ver partida')}</button>
           <button type="button" class="btn ghost" onClick={p.onAtlas}><Icon name="medal" size={18} />{tr('Atlas')}</button>
           <button type="button" class="btn primary" onClick={p.onClose} disabled={p.saving}>{tr('Cerrar')}</button>
         </div>

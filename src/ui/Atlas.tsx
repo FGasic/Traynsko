@@ -12,6 +12,7 @@ import type { Line, Repertoire } from '../../shared/types';
 import { fmtDuration, fmtSec } from '../lib/netero';
 import { Icon, PieceDot } from './parts';
 import { LevelChart, ProgresoPanel } from './Progreso';
+import { MyGames, type MyGamesProps } from './MyGames';
 import { FORJA, heatOf } from '../../shared/forja';
 import type { Attempt } from '../../shared/netero';
 import { agoText, spanText, fmtDate, fmtDay, pct, scoreText, shareText } from './format';
@@ -161,6 +162,11 @@ interface Props {
   onOpenNetero(): void;
   /** «Repasar»: these lines in Netero (by line key) */
   onReview(keys: string[]): void;
+  /** «Mis partidas», the last section */
+  games: MyGamesProps;
+  /** open the Atlas on that section (then `onGamesShown`) */
+  showGames: boolean;
+  onGamesShown(): void;
 }
 
 type Entry = { line: Line; index: number; state: BadgeState; medal?: Medal };
@@ -265,7 +271,7 @@ const dexNo = (n: number) => `#${String(n).padStart(2, '0')}`;
 /** A line's length in plies (half-moves). */
 const plyCount = (l: Line) => l.uci.split(' ').filter(Boolean).length;
 
-export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, progress, campaign, dep, onOpenNetero, onReview }: Props) {
+export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onRetry, worldId, worldName, netero, progress, campaign, dep, onOpenNetero, onReview, games, showGames, onGamesShown }: Props) {
   // the day the clocks are read on
   const today = localDay();
   // Netero records belong to the content as it is now: the fingerprint of the repertoire and of each chapter
@@ -323,6 +329,31 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<Sort>('dex');
   const [open, setOpen] = useState<Card | null>(null);
+  // «Mis partidas» is at the very end: the parchment goes there, and stays on it while what is above finishes loading
+  const root = useRef<HTMLDivElement>(null);
+  const gamesRef = useRef<HTMLElement>(null);
+  const settle = useRef<(() => void) | null>(null);
+  const [gamesNow, setGamesNow] = useState(false);
+  const goToGames = (smooth: boolean) => {
+    const el = gamesRef.current, page = el?.closest<HTMLElement>('.screen');
+    if (!el || !page || !root.current) return;
+    settle.current?.();
+    setGamesNow(true);
+    const calm = !smooth || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+    if (typeof ResizeObserver === 'undefined') return;
+    let first = true;
+    const ro = new ResizeObserver(() => { if (first) { first = false; return; } el.scrollIntoView({ block: 'start' }); });
+    const acts = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    const stop = () => { ro.disconnect(); clearTimeout(timer); acts.forEach((a) => page.removeEventListener(a, stop)); settle.current = null; };
+    const timer = setTimeout(stop, 4000);
+    ro.observe(root.current);
+    acts.forEach((a) => page.addEventListener(a, stop, { passive: true }));
+    settle.current = stop;
+  };
+  useEffect(() => { if (showGames) { goToGames(false); onGamesShown(); } }, [showGames]);
+  useEffect(() => () => settle.current?.(), []);
 
   const all = chapters.flatMap((c) => c.cards);
   const total = all.length;
@@ -340,13 +371,14 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
   const flt: Filter = filter === 'review' && lapsed === 0 ? 'all' : filter;
 
   return (
-    <div class="page-inner atlas">
-      <header class="page-head">
+    <div class="page-inner atlas" ref={root}>
+      <header class="page-head atlas-title">
         <div>
           <span class="eyebrow">{user ? tr('Colección de {0}', user.name) : tr('Tu colección')}</span>
           <h1>{tr('Atlas')}</h1>
-          <p class="lede">{tr('Cada línea que completas sin errores desde la jugada 1 se convierte en una carta: con Netero, en grises; en una partida, a todo color. Las de borde de plata, oro y bronce son las legendarias.')}</p>
         </div>
+        <button type="button" class="scroll-btn" onClick={() => goToGames(true)}><span>{tr('Mis partidas')}</span></button>
+        <p class="lede">{tr('Cada línea que completas sin errores desde la jugada 1 se convierte en una carta: con Netero, en grises; en una partida, a todo color. Las de borde de plata, oro y bronce son las legendarias.')}</p>
       </header>
 
       {!user && (
@@ -470,6 +502,8 @@ export function AtlasScreen({ reps, user, medals, error, signingIn, onLogin, onR
           {reps.length > 0 && <ProgresoPanel log={progress} campaign={campaign} reps={reps} />}
         </>
       )}
+
+      <MyGames key={games.token} {...games} now={gamesNow} sectionRef={gamesRef} />
 
       {open && <CardSheet card={open} onClose={() => setOpen(null)} onReview={() => { setOpen(null); onReview([lineKey(open.line)]); }} />}
     </div>

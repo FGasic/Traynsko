@@ -1,15 +1,12 @@
 import { useEffect, useState } from 'preact/hooks';
 import { LineViewer, type ViewerStart } from './LineViewer';
 import type { AttemptLog } from '../../shared/netero';
-import type { CoverageSettings, GameRecord, GameSummary, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
+import type { CoverageSettings, Line, OwnEdit, PublicWorld, Repertoire, ShareInfo } from '../../shared/types';
 import type { Depuration, Gap } from '../../shared/coverage';
-import { GameList, fmtPts, scoreLine } from './GameList';
-import { GameViewer } from './GameViewer';
-import { Icon, useAfterPaint } from './parts';
+import { useAfterPaint } from './parts';
 import { LineManager } from './LineManager';
 import type { Picks } from '../lib/picks';
 import { api, type CoveragePatch, type OrderPatch } from '../lib/api';
-import { gamesToPgn } from '../lib/pgnOut';
 import { Emblem } from './Emblem';
 import { MemberTools, ShareSheet } from './Sharing';
 import { LineBoardSheet, LineEditSheet, OwnTools, withLines, type LineAction, type SaveAll } from './OwnEditor';
@@ -18,75 +15,6 @@ import type { DepJob } from '../lib/depuration';
 import { OrderPanel } from './OrderPanel';
 import type { OrderSettings } from '../../shared/order';
 import { tr, tx } from '../lib/i18n';
-
-/* ---------------- Partidas: the player's log ---------------- */
-
-export function MyGamesScreen({ token, player, boardTheme, refreshKey, toast, onAuthError }: {
-  token: string; player: string; boardTheme: string; refreshKey: number;
-  toast(t: string, k?: 'info' | 'good' | 'bad'): void; onAuthError(e: unknown): boolean;
-}) {
-  const [games, setGames] = useState<GameSummary[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<GameRecord | null>(null);
-
-  const load = () => {
-    setErr(null);
-    api.myGames(token, player).then(setGames).catch((e) => { if (!onAuthError(e)) setErr(e.message); });
-  };
-  useEffect(load, [token, player, refreshKey]);
-
-  async function openGame(id: string) {
-    try { setOpen(await api.game(token, id)); } catch (e: any) { if (!onAuthError(e)) toast(e.message, 'bad'); }
-  }
-  async function downloadAll() {
-    if (!games?.length) return;
-    try {
-      const full = await Promise.all(games.map((g) => api.game(token, g.id)));
-      const blob = new Blob([gamesToPgn(full)], { type: 'application/x-chess-pgn' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = `Traynsko - ${player}.pgn`;
-      document.body.appendChild(a); a.click(); a.remove();
-    } catch (e: any) { toast(e.message, 'bad'); }
-  }
-
-  const s = games ? scoreLine(games) : null;
-  return (
-    <div class="page-inner">
-      <header class="page-head">
-        <div>
-          <span class="eyebrow">{tr('Registro de {0}', player)}</span>
-          <h1>{tr('Partidas')}</h1>
-          <p class="lede">{tr('Cada partida que guardas queda aquí, en cualquier dispositivo donde entres con tu cuenta (o con el mismo nombre). Ábrela para repasarla jugada a jugada.')}</p>
-        </div>
-        {games && games.length > 0 && <button type="button" class="btn ghost" onClick={downloadAll}><Icon name="download" size={18} />{tr('Descargar todo')}</button>}
-      </header>
-      {err && <p class="notice bad">{err} <button type="button" class="btn ghost small" onClick={load}>{tr('Reintentar')}</button></p>}
-      {!games && !err && <div class="loading"><div class="spinner" />{tr('Cargando tu registro…')}</div>}
-      {games && s && games.length > 0 && (
-        <div class="tally">
-          <div><b>{games.length}</b><span>{tr('partidas')}</span></div>
-          <div><b>{fmtPts(s.pts)}</b><span>{tr('puntos')}</span></div>
-          <div><b>{Math.round((s.perfect / games.length) * 100)}%</b><span>{tr('líneas sin error')}</span></div>
-        </div>
-      )}
-      {games && (
-        <GameList games={games} onOpen={openGame} empty={<><h2>{tr('Aún no hay partidas')}</h2><p>{tr('Al terminar una partida pulsa «Guardar» y aparecerá aquí.')}</p></>} />
-      )}
-      {open && (
-        <GameViewer
-          game={open}
-          boardTheme={boardTheme}
-          toast={toast}
-          onClose={() => setOpen(null)}
-          onDelete={async () => {
-            try { await api.deleteMyGame(token, open.id, player); setOpen(null); toast(tr('Partida borrada.')); load(); }
-            catch (e: any) { toast(e.message, 'bad'); }
-          }}
-        />
-      )}
-    </div>
-  );
-}
 
 /* ---------------- Biblioteca: the open repertoire, its lines and chapters ---------------- */
 

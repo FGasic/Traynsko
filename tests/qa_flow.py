@@ -3,7 +3,7 @@ no stray selection between games, the cover, the Biblioteca, leaving a game, key
 Run against the dev server (npm run dev). Exit code 1 on failure."""
 import sys, re
 from playwright.sync_api import sync_playwright
-from qa_util import api, make_world, new_key, new_context, enter_with_key, sign_in, begin, play, BASE
+from qa_util import api, make_world, new_key, new_context, enter_with_key, sign_in, begin, play, BASE, my_games
 
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp'
 LINE = "d2d4 g8f6 c2c4 c7c5 d4d5 b7b5 c4b5 a7a6".split()      # Benko, repertoire = black
@@ -58,7 +58,7 @@ def main():
         # ---------- the board waits ----------
         expect(page.locator('.train .ready-layer').count() == 1, 'opening a repertoire: the board waits for «Comenzar partida»')
         tabs = [t.strip().lower() for t in page.locator('.tabs .tab span').all_inner_texts()]
-        expect(tabs[:5] == ['entrenar', 'netero', 'finales', 'partidas', 'biblioteca'], f'tab order {tabs}')
+        expect(tabs == ['entrenar', 'netero', 'finales', 'biblioteca', 'atlas', 'ajustes'], f'tab order {tabs}')
         c0, f0 = clocks(page), page.evaluate(FEN)
         page.wait_for_timeout(2500)
         expect(clocks(page) == c0 and page.evaluate(FEN) == f0, 'nothing moves and no clock runs before starting')
@@ -161,7 +161,7 @@ def main():
         # ---------- its old key changes: an account doesn't need it ----------
         t = api('POST', 'admin/login', {'password': 'maestro-dev'})['token']
         api('PATCH', f"admin/worlds/{wa['id']}", {'password': new_key('benko2')}, t)
-        page.locator('.tab', has_text='Partidas').click(); page.wait_for_timeout(2000)
+        my_games(page); page.wait_for_timeout(1500)
         expect(page.locator('#gate-pass').count() == 0 and A.lower() in page.locator('.world-badge').inner_text().lower(), 'key changed: still in, without asking for it')
 
         # ---------- leave a repertoire ----------
