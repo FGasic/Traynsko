@@ -98,8 +98,8 @@ export interface Referee {
   after(m: RookMove): boolean;
   /** A move among those that keep the result, the one that leaves the fewest ways out. `seen`: positions already on the
    *  board (by `posKey`), so it does not go round in circles. Trayner looks further (shared/tenacity.ts); this is for
-   *  what he does not look into, once a piece is gone. */
-  reply(P: RookPos, seen?: Record<string, number>, rnd?: () => number): RookMove | null;
+   *  what he does not look into, once a piece is gone or about to go. `only`: choose among these. */
+  reply(P: RookPos, seen?: Record<string, number>, rnd?: () => number, only?: RookMove[]): RookMove | null;
   /** The value of every square where `put` can stand; squares where a piece is lost at once are left out. */
   truth(base: RookPos, put: PieceKey): Map<number, boolean>;
   san(P: RookPos, m: RookMove): string;
@@ -163,8 +163,8 @@ export function referee(T: RookTables): Referee {
     return queenWins(m) && (m.N.R >= 0 || m.x === 'r' || wins({ ...m.N, t: 0, p: m.from }));
   };
 
-  function reply(P: RookPos, seen: Record<string, number> = {}, rnd: () => number = Math.random): RookMove | null {
-    const v = wins(P), all = rookMoves(P).map((m) => ({ m, w: after(m) }));
+  function reply(P: RookPos, seen: Record<string, number> = {}, rnd: () => number = Math.random, only?: RookMove[]): RookMove | null {
+    const v = wins(P), all = (only ?? rookMoves(P)).map((m) => ({ m, w: after(m) }));
     let c = all.filter((x) => x.w === v);
     if (!c.length) c = all;
     let best: RookMove | null = null, low = 1e9;

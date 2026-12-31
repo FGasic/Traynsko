@@ -23,18 +23,19 @@ export interface EndingMap {
   turn: 0 | 1;
   /** the attack is proved by promoting (8) or by reaching this rank with the win still there */
   goal: 6 | 7 | 8;
-  /** of every 100 times, in how many a 2200 player lets the result go in its lessons, against Trayner as he plays now
-   *  (shared/tenacity.ts; the player simulated with Maia, every lesson counting the same) */
+  /** of every 100 times, in how many a careful 2200 lets the result go in its critical squares, against Trayner as he
+   *  plays now (shared/tenacity.ts; the player simulated with Maia, to win and to hold counting the same). 0: a plain
+   *  map, where hardly anyone fails */
   hard: number;
   rule: string;
   /** Academia: what each side is after */
   black: string; white: string;
   sq: string;
   /**
-   * The lessons, square by square as in `sq`: «1», «2»… the squares of each one, «0» a plain square. Every square was
-   * played four times against Trayner by a simulated player, two at 1500 and two at 2200; a lesson is a group of
-   * neighbouring squares with the same result where most of those games go wrong (or, where they seldom do, the ones
-   * that go wrong most), and the exceptions to the rule that every book insists on.
+   * Which squares are critical, one by one as in `sq`: «1» goes under the fog, «0» is plain from the start. They are the
+   * ones on both sides of the line where the result changes (or the hardest ones, where there is no line) that a 2200
+   * gets wrong most often. Every square was played twice against Trayner by a player simulated with Maia, and the
+   * critical ones four times more. A map asks for one to win and one to hold; for nothing, when hardly anyone fails.
    */
   les: string;
 }
@@ -63,135 +64,135 @@ export const ENDING_GROUPS: EndingGroup[] = [
 
 export const ENDING_MAPS: EndingMap[] = [
   {
-    id: 'corto', group: 'lado', name: tl('Lado corto'), put: 'k', set: { K: 'e6', R: 'c1', r: 'h8', p: 'd6' }, turn: 1, goal: 8, hard: 64, sq: 'w...wwwww...wwwwwwwwwwwwwwwwwwwwhhh...wwhhh...wwhhh...wwhhhhhww.', les: '0...00000...00000000000022220000111...00111...33111...301111130.',
+    id: 'corto', group: 'lado', name: tl('Lado corto'), put: 'k', set: { K: 'e6', R: 'c1', r: 'h8', p: 'd6' }, turn: 1, goal: 8, hard: 72, sq: 'w...wwwww...wwwwwwwwwwwwwwwwwwwwhhh...wwhhh...wwhhh...wwhhhhhww.', les: '0...00000...00000000000011111000011...00011...00001...000011000.',
     rule: tl('Delante del peón o en el lado corto, de la quinta fila hacia arriba, aguanta. En el lado largo el rey estorba a su propia torre y cae.'),
     black: tl('Rey al lado corto y torre al largo: así los jaques de lado tienen sitio.'),
     white: tl('Si el rey negro quedó en el lado largo, acompaña al peón: a la torre negra le faltan jaques.'),
   },
   {
-    id: 'largo6', group: 'lado', name: tl('Lado largo, peón en sexta'), put: 'r', set: { K: 'd7', k: 'b7', R: 'c1', p: 'd6' }, turn: 1, goal: 8, hard: 93, sq: '........ww.wwhhhww.wwhhhww.wwhhhww.wwhhhww..whhhw.......ww..whhh', les: '........33.2211133.2211133.2211133.2211133..21113.......33..2111',
+    id: 'largo6', group: 'lado', name: tl('Lado largo, peón en sexta'), put: 'r', set: { K: 'd7', k: 'b7', R: 'c1', p: 'd6' }, turn: 1, goal: 8, hard: 89, sq: '........ww.wwhhhww.wwhhhww.wwhhhww.wwhhhww..whhhw.......ww..whhh', les: '........00.0110000.0110000.0110000.0110000..11000.......00..0100',
     rule: tl('Con el peón en la sexta, a la torre le basta una columna libre por medio: de la f a la h, aguanta.'),
     black: tl('Jaques de lado desde lejos. Si el rey blanco se acerca a la torre, deja solo al peón.'),
     white: tl('Contra una torre cercana, acerca el rey a ella: gana tiempos y el peón avanza.'),
   },
   {
-    id: 'largo7', group: 'lado', name: tl('Lado largo, peón en séptima'), put: 'r', set: { K: 'd8', k: 'b7', R: 'c1', p: 'd7' }, turn: 1, goal: 8, hard: 81, sq: '........ww.wwwwhww.wwwwhww.wwwwhww.wwwwhww.wwwwhw...wwwh........', les: '........33.2222133.2222133.2222133.2222133.222213...2221........',
+    id: 'largo7', group: 'lado', name: tl('Lado largo, peón en séptima'), put: 'r', set: { K: 'd8', k: 'b7', R: 'c1', p: 'd7' }, turn: 1, goal: 8, hard: 76, sq: '........ww.wwwwhww.wwwwhww.wwwwhww.wwwwhww.wwwwhw...wwwh........', les: '........00.0001100.0001100.0001100.0001100.000110...0011........',
     rule: tl('Con el peón en la séptima hacen falta tres columnas libres por medio: solo salva la h.'),
     black: tl('Jaques de lado desde la columna h, uno tras otro. No hay tiempo para nada más.'),
     white: tl('Si la torre negra está más cerca, tu rey se acerca a ella y los jaques se acaban. Luego, el puente.'),
   },
   {
-    id: 'una', group: 'corte', name: tl('Una columna'), put: 'k', set: { K: 'd3', R: 'e1', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 79, sq: '........ww...wwwww...wwwww...wwwwh.h.hwwwhhh.hwwwhhh.wwwwhh..www', les: '........44...00044...00044...33041.1.2334111.2334111.333411..333',
+    id: 'una', group: 'corte', name: tl('Una columna'), put: 'k', set: { K: 'd3', R: 'e1', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 87, sq: '........ww...wwwww...wwwww...wwwwh.h.hwwwhhh.hwwwhhh.wwwwhh..www', les: '........00...00000...00000...00011.0.1001100.1101100.110110..000',
     rule: tl('Delante del peón, aguanta. Cortado por una sola columna, solo en la quinta y la sexta.'),
     black: tl('La torre se queda en la octava y molesta de frente: jaques cuando el rey blanco sube y ataque al peón cuando se aleja.'),
     white: tl('Sube el rey primero, esquiva los jaques y pon la torre detrás del peón en el momento justo.'),
   },
   {
-    id: 'b4', group: 'corte', name: tl('Dos columnas, peón de caballo'), put: 'k', set: { K: 'b3', R: 'd1', r: 'b8', p: 'b4' }, turn: 0, goal: 6, hard: 77, sq: '............wwww....wwww....wwww.h..hwwwhhh.hwwwhhh.wwwwh.h.wwww', les: '............0000....0000....0000.1..2300111.2330111.33301.1.3300',
+    id: 'b4', group: 'corte', name: tl('Dos columnas, peón de caballo'), put: 'k', set: { K: 'b3', R: 'd1', r: 'b8', p: 'b4' }, turn: 0, goal: 6, hard: 95, sq: '............wwww....wwww....wwww.h..hwwwhhh.hwwwhhh.wwwwh.h.wwww', les: '............0000....0000....0000.0..1100000.1100000.11000.0.0000',
     rule: tl('Delante del peón, aguanta. Con peón de caballo, cortado por dos columnas todavía se salva en e5 y e6.'),
     black: tl('Torre en la octava y jaques de frente. El rey busca la quinta o la sexta para molestar a la torre que lo corta.'),
     white: tl('Primero el rey y después el peón. No sueltes el corte sin ganar algo a cambio.'),
   },
   {
-    id: 'dos', group: 'corte', name: tl('Dos columnas, peón central'), put: 'k', set: { K: 'd3', R: 'f1', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 70, sq: '........ww....wwww....wwww....wwwh.h..wwwhhhh.wwwhhhh.wwwhh.h.ww', les: '........30....0030....0030....0031.1..2231111.2231111.22311.1.20',
+    id: 'dos', group: 'corte', name: tl('Dos columnas, peón central'), put: 'k', set: { K: 'd3', R: 'f1', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 78, sq: '........ww....wwww....wwww....wwwh.h..wwwhhhh.wwwhhhh.wwwhh.h.ww', les: '........00....0000....0000....0011.0..0011000.0011000.00110.0.00',
     rule: tl('Con peón central, cortado por dos columnas ya no hay refugio: o el rey está delante del peón, o cae.'),
     black: tl('Torre en la octava y jaques de frente. Solo alcanza si el rey llega delante del peón.'),
     white: tl('El rey sube hasta la sexta para esquivar los jaques y luego la torre se pone detrás del peón.'),
   },
   {
-    id: 'fila', group: 'corte', name: tl('Una fila'), put: 'k', set: { K: 'c3', R: 'g5', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 74, sq: 'wwwwww.ww...ww.ww...ww.ww...ww.w........hhhhhh.whhhhhh.whhh.hh.w', les: '000000.00...00.00...22.02...22.0........000101.3111111.3111.11.3',
+    id: 'fila', group: 'corte', name: tl('Una fila'), put: 'k', set: { K: 'c3', R: 'g5', r: 'd8', p: 'd4' }, turn: 0, goal: 6, hard: 95, sq: 'wwwwww.ww...ww.ww...ww.ww...ww.w........hhhhhh.whhhhhh.whhh.hh.w', les: '000000.00...00.00...11.00...11.0........100000.0100001.0100.11.0',
     rule: tl('Por encima del corte aguanta desde la columna a hasta la f. En la h llega tarde, y por debajo del corte cae siempre.'),
     black: tl('La torre molesta de frente mientras el rey se coloca delante del peón.'),
     white: tl('Si el rey negro está por debajo del corte, tu rey y el peón suben juntos. Si está lejos por arriba, sube antes de que llegue.'),
   },
   {
-    id: 'vancura', group: 'torre', name: tl('Vancura'), put: 'r', set: { K: 'd4', k: 'g7', R: 'a8', p: 'a6' }, turn: 0, goal: 8, hard: 95, sq: 'wwwwwwwwwwwwwwwwww...wwwww...wwwww...www.hhhhhhh..wwww.w........', les: '333333333333333333...33333...33333...333.1111111..2222.2........',
+    id: 'vancura', group: 'torre', name: tl('Vancura'), put: 'r', set: { K: 'd4', k: 'g7', R: 'a8', p: 'a6' }, turn: 0, goal: 8, hard: 100, sq: 'wwwwwwwwwwwwwwwwww...wwwww...wwwww...www.hhhhhhh..wwww.w........', les: '000000000000000000...00000...00000...111.1111111..1111.0........',
     rule: tl('La torre negra aguanta solo en la sexta, atacando al peón de lado. Detrás del peón, como en a1, ya cae.'),
     black: tl('Rey en g7 o h7 y torre en la sexta. Si el rey blanco se acerca al peón, jaques de lado y vuelta a la sexta. Si el peón avanza, la torre pasa detrás.'),
     white: tl('Mientras la torre negra no ataque al peón de lado, lleva tu rey hacia él para liberar a la torre de a8.'),
   },
   {
-    id: 'contra', group: 'torre', name: tl('Contra la Vancura'), put: 'K', set: { k: 'g7', R: 'a8', r: 'd6', p: 'a6' }, turn: 0, goal: 8, hard: 91, sq: 'hhhhhhhhhhhhhhhhhhhhhhhhwwwhhhhhww...hhh.w......ww.......wwhh...', les: '1111111111111111111111112221111102...111.2......22.......2211...',
+    id: 'contra', group: 'torre', name: tl('Contra la Vancura'), put: 'K', set: { k: 'g7', R: 'a8', r: 'd6', p: 'a6' }, turn: 0, goal: 8, hard: 95, sq: 'hhhhhhhhhhhhhhhhhhhhhhhhwwwhhhhhww...hhh.w......ww.......wwhh...', les: '0000000000000000111000001111000000...000.0......00.......0110...',
     rule: tl('Contra la Vancura solo se gana si tu rey ya está junto al peón: columnas a, b o c, de la cuarta fila hacia arriba.'),
     black: tl('La misma receta: torre en la sexta y jaques de lado cuando el rey blanco toque al peón.'),
     white: tl('Con el rey junto al peón, tu torre sale de a8 y el peón ya tiene quien lo cuide.'),
   },
   {
-    id: 'quinta', group: 'torre', name: tl('Peón en quinta'), put: 'k', set: { K: 'e4', R: 'a8', r: 'a1', p: 'a5' }, turn: 0, goal: 7, hard: 88, sq: '.wwwwwwwwwwwwwwwhhh...wwhhh...ww.hh...ww..hhhwww.hhhhwww........', les: '.333000033300000111...00111...20.11...22..000222.0000222........',
+    id: 'quinta', group: 'torre', name: tl('Peón en quinta'), put: 'k', set: { K: 'e4', R: 'a8', r: 'a1', p: 'a5' }, turn: 0, goal: 7, hard: 79, sq: '.wwwwwwwwwwwwwwwhhh...wwhhh...ww.hh...ww..hhhwww.hhhhwww........', les: '.000000011100000111...00000...00.00...00..001100.0001100........',
     rule: tl('Con el peón aún en la quinta, esconderse en g7 es tarde: el rey negro aguanta de la columna e hacia el peón, entre la tercera fila y la séptima.'),
     black: tl('Acerca el rey al peón. Desde ahí la torre negra puede dejar la columna a sin miedo.'),
     white: tl('Tu rey corre hacia el peón antes de que la torre negra llegue a atacarlo de lado.'),
   },
   {
-    id: 'delantea', group: 'torre', name: tl('Rey encerrado'), put: 'k', set: { K: 'a7', R: 'e1', r: 'h2', p: 'a6' }, turn: 0, goal: 8, hard: 84, sq: '........wwww.ww.wwww.wwwwwww.wwwwhhh.www..hh.www..hh.www..hh.www', les: '........3333.00.3333.0003333.2223111.222..11.222..11.222..11.222',
+    id: 'delantea', group: 'torre', name: tl('Rey encerrado'), put: 'k', set: { K: 'a7', R: 'e1', r: 'h2', p: 'a6' }, turn: 0, goal: 8, hard: 89, sq: '........wwww.ww.wwww.wwwwwww.wwwwhhh.www..hh.www..hh.www..hh.www', les: '........0000.00.0000.0001111.0001111.000..11.000..00.000..00.000',
     rule: tl('El rey blanco va delante de su peón. Con el negro entre las columnas b y d, de la quinta fila hacia arriba, no sale. Si está más lejos, sale.'),
     black: tl('Rey cerca, hacia la columna c, y la torre lista para dar jaques cuando el blanco asome.'),
     white: tl('Pon la torre en la columna b para abrirle paso a tu rey.'),
   },
   {
-    id: 'philidor', group: 'delante', name: tl('Philidor'), put: 'k', set: { K: 'e5', R: 'a7', r: 'b6', p: 'd5' }, turn: 0, goal: 8, hard: 77, sq: '.wwwwwww.wwwwwww.wwwwwww.ww...ww.ww...ww......ww.........hhhhwww', les: '.0000000.0000000.0000000.30...00.33...22......22.........1111220',
+    id: 'philidor', group: 'delante', name: tl('Philidor'), put: 'k', set: { K: 'e5', R: 'a7', r: 'b6', p: 'd5' }, turn: 0, goal: 8, hard: 84, sq: '.wwwwwww.wwwwwww.wwwwwww.ww...ww.ww...ww......ww.........hhhhwww', les: '.0000000.0000000.0000000.00...00.11...00......00.........1111100',
     rule: tl('El rey negro aguanta en la octava, delante del peón o hacia el lado corto. Si queda al otro lado, cae.'),
     black: tl('Rey delante del peón y torre en la sexta, sin prisa. Cuando el peón avance y ya no tape a su rey, la torre baja a dar jaques por detrás.'),
     white: tl('Con el rey negro lejos del peón, avanza y mete tu rey delante. Al final, la torre hace de puente contra los jaques.'),
   },
   {
-    id: 'caballo', group: 'delante', name: tl('Torre pasiva, peón de caballo'), put: 'r', set: { K: 'a6', k: 'b8', R: 'h7', p: 'b6' }, turn: 0, goal: 8, hard: 46, sq: 'hwwwwww.hwwwwww.hwwwwww.hwwwwww...wwwww...wwwww.........h.hhhhh.', les: '0020000.0020000.0020000.0020000...20000...20000.........0.11111.',
+    id: 'caballo', group: 'delante', name: tl('Torre pasiva, peón de caballo'), put: 'r', set: { K: 'a6', k: 'b8', R: 'h7', p: 'b6' }, turn: 0, goal: 8, hard: 0, sq: 'hwwwwww.hwwwwww.hwwwwww.hwwwwww...wwwww...wwwww.........h.hhhhh.', les: '0000000.0000000.0000000.0000000...00000...00000.........0.00000.',
     rule: tl('Con peón de caballo, la torre aguanta quieta en la octava. También vale dar jaque desde abajo por la columna a. En lo demás, cae.'),
     black: tl('Torre en la octava y paciencia: el rey blanco no tiene sitio al otro lado del peón.'),
     white: tl('Si la torre negra no guarda la octava, la tuya entra ahí y es mate.'),
   },
   {
-    id: 'alfil', group: 'delante', name: tl('Torre pasiva, peón de alfil'), put: 'r', set: { K: 'b6', k: 'c8', R: 'h7', p: 'c6' }, turn: 0, goal: 8, hard: 42, sq: 'whwwwww.whwwwww.whwwwww.whwwwww....wwww....wwww.........ww.wwww.', les: '0100000.0100000.0100000.0100000....0000....0000.........02.2222.',
+    id: 'alfil', group: 'delante', name: tl('Torre pasiva, peón de alfil'), put: 'r', set: { K: 'b6', k: 'c8', R: 'h7', p: 'c6' }, turn: 0, goal: 8, hard: 0, sq: 'whwwwww.whwwwww.whwwwww.whwwwww....wwww....wwww.........ww.wwww.', les: '0000000.0000000.0000000.0000000....0000....0000.........00.0000.',
     rule: tl('Un peón más al centro y la octava ya no basta: solo salva el jaque desde abajo, por la columna b.'),
     black: tl('Jaques desde lejos por detrás. La torre quieta en la octava pierde.'),
     white: tl('Aquí sí hay sitio al otro lado del peón: pasa la torre a la columna a y amenaza mate en la octava.'),
   },
   {
-    id: 'lucena', group: 'septima', name: tl('Lucena'), put: 'r', set: { K: 'd8', k: 'f7', R: 'e1', p: 'd7' }, turn: 1, goal: 8, hard: 51, sq: '........wwww.wwwwwww.wwwwwww.wwwwwww.wwwwwww.wwwwww...ww........', les: '........0000.2000111.2200110.0200110.0000000.000000...00........',
+    id: 'lucena', group: 'septima', name: tl('Lucena'), put: 'r', set: { K: 'd8', k: 'f7', R: 'e1', p: 'd7' }, turn: 1, goal: 8, hard: 54, sq: '........wwww.wwwwwww.wwwwwww.wwwwwww.wwwwwww.wwwwww...ww........', les: '........0000.0000000.0110000.1110000.0000000.000000...00........',
     rule: tl('No hay refugio. Con el rey negro cortado en el lado largo, a su torre le falta distancia para los jaques de lado.'),
     black: tl('No busques aquí: la defensa está en no llegar a esta posición.'),
     white: tl('El puente: torre a la cuarta fila, sal con el rey y, cuando lleguen los jaques, tápalos con la torre.'),
   },
   {
-    id: 'septima', group: 'septima', name: tl('Torre atada'), put: 'k', set: { K: 'c5', R: 'a8', r: 'a1', p: 'a7' }, turn: 0, goal: 8, hard: 71, sq: '.wwwwwwwwwwwwwwwwwwwwwwww...wwwww...wwwwh...wwww.hhwwwhh........', les: '.000000000000000000000000...00000...00000...2222.0002211........',
+    id: 'septima', group: 'septima', name: tl('Torre atada'), put: 'k', set: { K: 'c5', R: 'a8', r: 'a1', p: 'a7' }, turn: 0, goal: 8, hard: 67, sq: '.wwwwwwwwwwwwwwwwwwwwwwww...wwwww...wwwwh...wwww.hhwwwhh........', les: '.000000000000000000000000...00000...00000...0000.0011111........',
     rule: tl('O el rey está junto al peón (a6, b7 o c7), o se esconde en g7 y h7. En cualquier otro sitio la torre blanca se aparta con ganancia.'),
     black: tl('Rey entre g7 y h7. La torre, detrás del peón; si el rey blanco se acerca, jaques desde lejos y vuelta a la columna a.'),
     white: tl('Busca que la torre salga de a8 dando jaque o amenazando otro. Con el rey en f7, mira h8.'),
   },
   {
-    id: 'esquina', group: 'septima', name: tl('La esquina'), put: 'k', set: { K: 'a8', R: 'h1', r: 'b2', p: 'a7' }, turn: 0, goal: 8, hard: 86, sq: '........w.wwwww.wwwwwww.wwwwwww.wwwwwww.whhhwww...hhwww...hhwww.', les: '........3.00000.3333333.3333333.3333333.3111222...11222...11222.',
+    id: 'esquina', group: 'septima', name: tl('La esquina'), put: 'k', set: { K: 'a8', R: 'h1', r: 'b2', p: 'a7' }, turn: 0, goal: 8, hard: 89, sq: '........w.wwwww.wwwwwww.wwwwwww.wwwwwww.whhhwww...hhwww...hhwww.', les: '........0.00000.0000000.0000000.0111100.0111100...01100...01100.',
     rule: tl('El rey blanco está encerrado. Con el negro entre las columnas b y d, de la sexta fila hacia arriba, no sale. Desde la e, sale.'),
     black: tl('Rey en c7 o c8 y torre en la columna b: el rey blanco no puede salir de la esquina.'),
     white: tl('Lleva la torre a b8 para abrir la puerta, y luego saca al rey.'),
   },
   {
-    id: 'abajo', group: 'torreon', name: tl('Philidor por abajo'), put: 'r', set: { K: 'd6', k: 'e8', R: 'a8', p: 'd5' }, turn: 1, goal: 8, hard: 81, sq: '.wwhwwww.wwhwwww.wwhwwww.wwhwwww.ww.wwww.........ww.wwww.....www', les: '.3312222.3312222.3312222.3312222.00.0000.........00.2000.....000',
+    id: 'abajo', group: 'torreon', name: tl('Philidor por abajo'), put: 'r', set: { K: 'd6', k: 'e8', R: 'a8', p: 'd5' }, turn: 1, goal: 8, hard: 92, sq: '.wwhwwww.wwhwwww.wwhwwww.wwhwwww.ww.wwww.........ww.wwww.....www', les: '.0111000.0111000.0110000.0110000.00.0000.........00.0000.....000',
     rule: tl('Con el rey blanco ya en la sexta, la torre negra solo aguanta detrás del peón: de d1 a d4.'),
     black: tl('Cuando el rey blanco pisa la sexta, baja la torre detrás del peón. Con su rey delante, el peón no avanza; cuando se aparta, tu rey se acerca a e7.'),
     white: tl('Si la torre negra no está detrás del peón, tu rey pasa por d7 y el peón avanza.'),
   },
   {
-    id: 'ambos', group: 'torreon', name: tl('Peón central, torre detrás'), put: 'k', set: { K: 'd6', R: 'a7', r: 'd1', p: 'd5' }, turn: 0, goal: 8, hard: 93, sq: '.ww.wwww.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwhhww', les: '.00.0000.0333000.3333333.3333333.3...333.1...333.........1102230',
+    id: 'ambos', group: 'torreon', name: tl('Peón central, torre detrás'), put: 'k', set: { K: 'd6', R: 'a7', r: 'd1', p: 'd5' }, turn: 0, goal: 8, hard: 90, sq: '.ww.wwww.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwhhww', les: '.00.0000.0000000.0000000.0000000.1...100.1...000.........1101110',
     rule: tl('En d8 recibe mate. A un lado o al otro, de b8 a f8, aguanta; también en b6, junto a la torre.'),
     black: tl('Con peón central y la torre detrás, el rey puede esquivar el mate hacia los dos lados, sin alejarse más de dos casillas.'),
     white: tl('Amenaza mate en la octava para que el rey negro elija lado. Si se aleja hasta g8, es tuyo.'),
   },
   {
-    id: 'delado', group: 'torreon', name: tl('Peón central, torre de lado'), put: 'k', set: { K: 'd6', R: 'a7', r: 'g1', p: 'd5' }, turn: 0, goal: 8, hard: 88, sq: '.wwwww.w.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwwwww', les: '.00000.0.3333300.3333300.3333300.3...202.1...222.........1102222',
+    id: 'delado', group: 'torreon', name: tl('Peón central, torre de lado'), put: 'k', set: { K: 'd6', R: 'a7', r: 'g1', p: 'd5' }, turn: 0, goal: 8, hard: 85, sq: '.wwwww.w.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwwwww', les: '.00000.0.0000000.0000000.0000000.1...000.1...000.........1101110',
     rule: tl('Con la torre de lado, el rey solo aguanta en el lado corto: b8, c8 o b6. En d8 es mate y en el lado largo, cae.'),
     black: tl('Rey al lado corto. Desde ahí la torre tiene tiempo para dar jaque o pasar detrás del peón.'),
     white: tl('Si el rey negro quedó en el lado largo, jaque en la octava y el peón avanza.'),
   },
   {
-    id: 'karstedt', group: 'torreon', name: tl('Peón de alfil, torre detrás'), put: 'k', set: { K: 'c6', R: 'h7', r: 'c1', p: 'c5' }, turn: 0, goal: 8, hard: 84, sq: 'ww.wwww.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwwwww.', les: '00.0000.0000300.0303330.3303300.3...022.1...022.........1102222.',
+    id: 'karstedt', group: 'torreon', name: tl('Peón de alfil, torre detrás'), put: 'k', set: { K: 'c6', R: 'h7', r: 'c1', p: 'c5' }, turn: 0, goal: 8, hard: 88, sq: 'ww.wwww.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwwwww.', les: '00.0000.0000000.0000000.0000000.1...000.1...100.........1101100.',
     rule: tl('Con peón de alfil solo vale el lado corto: a8, b8 o a6. En c8 es mate y en el lado largo, cae.'),
     black: tl('Rey al lado corto, siempre. El otro lado salva con peón central, pero no aquí.'),
     white: tl('Si el rey negro va al lado largo, jaque en la octava y después la torre a c8: ya no vuelve.'),
   },
 ];
 
-/** How hard a map is, from 1 to 3 (see `hard`): on average half of the times, three out of four, and nine out of ten. */
-export const hardness = (m: EndingMap): 1 | 2 | 3 => (m.hard >= 83 ? 3 : m.hard >= 65 ? 2 : 1);
+/** How hard a map is, from 1 to 3 (see `hard`): on average they fail 6, 8 and 9 times out of 10. */
+export const hardness = (m: EndingMap): 1 | 2 | 3 => (m.hard >= 88 ? 3 : m.hard >= 70 ? 2 : 1);
 
 /** Games between strong players: the side to move held the result and let it go. */
 export const ENDING_CASES: EndingCase[] = [

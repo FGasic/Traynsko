@@ -1,6 +1,6 @@
 // Finales on this device: the referee's tables (fetched once per pawn square) and the progress, kept here and in the account.
 import { referee, rookMoves, unpackShared, unpackSquare, type Referee, type RookMove, type RookPos, type RookTables } from '../../shared/rookEnding';
-import { tenacity, type Tenacity } from '../../shared/tenacity';
+import { isEasy, tenacity, type Tenacity } from '../../shared/tenacity';
 import { cleanEndings, emptyEndings, mergeEndings, type EndingsDoc } from '../../shared/endings';
 import { api } from './api';
 import { prefs } from './prefs';
@@ -38,16 +38,17 @@ export async function loadReferee(pawns: number[]): Promise<Referee> {
 /* ---------- Trayner ---------- */
 /** how long he may look ahead, and how long the worker is waited for */
 const THINK = 700, PATIENCE = 4000;
+interface Answer { from: number; to: number; easy: boolean }
 let worker: Worker | null = null, broken = false, asks = 0;
 let mind: Tenacity | null = null;
 const given = new Set<string>();
-const waiting = new Map<number, (m: { from: number; to: number } | null) => void>();
+const waiting = new Map<number, (m: Answer | null) => void>();
 
 function thinker(): Worker | null {
   if (worker || broken) return worker;
   try {
     worker = new Worker(__TRAYNER_WORKER__);
-    worker.onmessage = (e: MessageEvent<{ id: number; from: number; to: number; error?: string }>) => { waiting.get(e.data.id)?.(e.data.error ? null : e.data); };
+    worker.onmessage = (e: MessageEvent<Answer & { id: number; error?: string }>) => { waiting.get(e.data.id)?.(e.data.error ? null : e.data); };
     worker.onerror = () => { broken = true; worker = null; for (const f of [...waiting.values()]) f(null); };
   } catch { broken = true; }
   return worker;
@@ -61,19 +62,22 @@ export function wakeTrayner() {
 }
 /**
  * Trayner's move: of those that keep the result, the one that makes a 2200 most likely to let it go (shared/tenacity.ts).
- * He thinks in a worker; without one, here and for less long.
+ * He thinks in a worker; without one, here and for less long. `easy`: what is left after it, nobody gets wrong.
  */
-export async function traynerMove(P: RookPos, seen: Record<string, number>): Promise<RookMove | null> {
+export async function traynerMove(P: RookPos, seen: Record<string, number>): Promise<{ m: RookMove | null; easy: boolean }> {
   wakeTrayner();
   const id = ++asks, w = worker;
-  const m = w && await new Promise<{ from: number; to: number } | null>((done) => {
+  const m = w && await new Promise<Answer | null>((done) => {
     const late = setTimeout(() => done(null), PATIENCE);
     waiting.set(id, (x) => { clearTimeout(late); done(x); });
     w.postMessage({ id, P, seen, ms: THINK });
   });
   waiting.delete(id);
   const all = rookMoves(P), found = m && all.find((x) => x.from === m.from && x.to === m.to);
-  return found || (all.length ? (mind ??= tenacity(tables, ref ??= referee(tables))).best(P, seen, 40, 3) : null);
+  if (found) return { m: found, easy: m!.easy };
+  mind ??= tenacity(tables, ref ??= referee(tables));
+  const own = all.length ? mind.best(P, seen, 40, 3) : null;
+  return { m: own, easy: !!own && isEasy(mind, P, own) };
 }
 
 /* ---------- progress ---------- */
