@@ -4,14 +4,20 @@
  *
  * What a person would play comes from a small network (shared/tenacityNet.ts) fitted to Maia-3 at a rating of about
  * 2200 on positions of this ending: it only has to tell the moves that come to hand from the ones that do not.
- * The result of every move is the tables', so nothing is ever given away. A longer loss is not the aim: a line that
- * can be lost in one careless move is worth more than twenty easy moves.
+ * The result of every move is the tables'. A longer loss is not the aim: a line that can be lost in one careless move
+ * is worth more than twenty easy moves.
+ *
+ * But he never throws the game away. The tables only say whether White wins, so in a lost position every move «keeps
+ * the result», a rook left hanging too, and so does White hanging his in a drawn one. Hence: a person who can take a
+ * rook, or the last pawn, or promote, and keep the result does it, always (the network is not asked); while there is a
+ * move that does not allow that, the others are not looked at; and a game that is still alive when the look-ahead ends
+ * is worth something more than one that is over.
  *
  * Everything here works on plain numbers (squares 0–63, -1 for a piece gone) and allocates nothing while it looks
  * ahead, because it has to be quick on a phone. tests/finales.test.ts checks it against the referee.
  */
 import type { Referee, RookMove, RookPos, RookTables } from './rookEnding';
-import { posKey, rookMoves } from './rookEnding';
+import { inCheck, posKey, rookMoves } from './rookEnding';
 import { NET, type SideNet } from './tenacityNet';
 
 const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
@@ -55,20 +61,31 @@ export interface Tenacity {
   best(P: RookPos, seen?: Record<string, number>, ms?: number, depth?: number): RookMove | null;
   /** how likely a 2200 is to let the result go with his next move, and with each move how likely he is to play it (for checks) */
   slip(P: RookPos): number;
+  /** how likely he is to let it go within his next three moves, whatever Trayner plays: near 0, what is left is easy */
+  risk(P: RookPos): number;
+  /** White to move in a won position: can he force a rook, a promotion or mate within `n` moves (1 to 3)? */
+  soon(P: RookPos, n: number): boolean;
   /** the last search: moves of the player looked ahead, positions, milliseconds */
   last: { depth: number; nodes: number; ms: number };
 }
 
 /** how much of the chance of a slip further on counts now */
 const LATER = 0.95;
+/** what a game still alive at the end of the look-ahead is worth, as a chance of a slip */
+const ALIVE = 0.1;
 /** a person's moves less likely than this are not followed */
 const RARE = 0.06;
 /** Trayner's moves followed at each step, the most awkward ones at first sight */
 const WIDTH = 5;
 const DEEP = 7;
+/** a defence that loses by force within this many moves is worth less than one that holds out, by this much a move */
+const SOON = 3, HASTE = 0.2;
+/** always looked ahead, however slow the phone (moves of the player), unless it takes longer than this (ms) */
+const LEAST = 3, ENOUGH = 2500;
 
 export function tenacity(T: RookTables, ref: Referee): Tenacity {
   const nets = [weights(NET.w), weights(NET.b)], H = nets[0].H;
+  const quick = Array.from({ length: 2 * SOON + 1 }, () => new List());
   const lists = Array.from({ length: 2 * DEEP + 4 }, () => new List());
   const base = new Float32Array(H);
   const last = { depth: 0, nodes: 0, ms: 0 };
@@ -216,7 +233,7 @@ export function tenacity(T: RookTables, ref: Referee): Tenacity {
 
   // what a position is worth to Trayner, by depth (one entry per slot, the newest)
   const MEMO = 1 << 16, mKey = new Float64Array(MEMO).fill(-1), mVal = new Float32Array(MEMO);
-  let until = Infinity, stopped = false;
+  let until = Infinity, stopped = false, alive = ALIVE;
 
   /** The player is to move: how likely is he to let the result go within `d` of his moves? */
   function player(t: 0 | 1, win: number, K: number, k: number, R: number, r: number, p: number, d: number): number {
@@ -227,10 +244,14 @@ export function tenacity(T: RookTables, ref: Referee): Tenacity {
     const L = lists[2 * d];
     if (t === 0) movesW(L, K, k, R, r, p); else movesB(L, K, k, R, r, p);
     if (!L.n) return 0;
-    for (let i = 0; i < L.n; i++) L.ok[i] = (t === 0 ? valueW(L, i, K, k, R, r, p) : valueB(L, i, K, k, R, r, p)) === win ? 1 : 0;
+    for (let i = 0; i < L.n; i++) {
+      L.ok[i] = (t === 0 ? valueW(L, i, K, k, R, r, p) : valueB(L, i, K, k, R, r, p)) === win ? 1 : 0;
+      if (L.ok[i] && (L.x[i] || L.pr[i])) { mKey[at] = key; mVal[at] = 0; return 0; }   // he takes it, and that is that
+    }
     people(L, t, K, k, R, r, p);
     let slips = 0;
     for (let i = 0; i < L.n; i++) if (!L.ok[i]) slips += L.p[i];
+    if (d === 1) slips += (1 - slips) * alive;
     if (d > 1) {
       let rest = 0, mass = 0;
       for (;;) {   // the likeliest first
@@ -279,40 +300,97 @@ export function tenacity(T: RookTables, ref: Referee): Tenacity {
     return best;
   }
 
+  /**
+   * White to move in a won position: can he force a rook, a promotion or mate within `n` moves? Exact, whatever Black
+   * does: what a strong player sees at once.
+   */
+  function soon(K: number, k: number, R: number, r: number, p: number, n: number): boolean {
+    const L = quick[2 * n];
+    movesW(L, K, k, R, r, p);
+    for (let i = 0; i < L.n; i++) if ((L.x[i] || L.pr[i]) && valueW(L, i, K, k, R, r, p)) return true;
+    if (n < 2) return false;
+    if ((++last.nodes & 63) === 0 && performance.now() > until) stopped = true;
+    for (let i = 0; i < L.n && !stopped; i++) {
+      if (L.x[i] || L.pr[i] || !valueW(L, i, K, k, R, r, p)) continue;
+      const pc = L.pc[i], to = L.to[i], K2 = pc === 0 ? to : K, R2 = pc === 1 ? to : R, p2 = pc === 2 ? to : p, M = quick[2 * n - 1];
+      movesB(M, K2, k, R2, r, p2);
+      let all = true;
+      for (let j = 0; j < M.n && all; j++) if (!M.x[j]) all = soon(K2, M.pc[j] === 0 ? M.to[j] : k, R2, M.pc[j] === 1 ? M.to[j] : r, p2, n - 1);
+      if (all) return !stopped;
+    }
+    return false;
+  }
+
+  /** Can the player end it at once: take a rook or the pawn, promote or mate, keeping the result? */
+  const over = (P: RookPos, v: boolean) => rookMoves(P).some((m) => ((m.x || m.pr) && ref.after(m) === v) || (!m.pr && !m.x && inCheck(m.N) && !rookMoves(m.N).length));
+  const gift = (P: RookPos, v: boolean) => rookMoves(P).some((m) => ((m.x === 'r' || m.x === 'R') && ref.after(m) === v) || (!m.pr && !m.x && inCheck(m.N) && !rookMoves(m.N).length));
+  /** White, with a draw in hand: a check that wins his rook, or mates him? */
+  const falls = (P: RookPos) => rookMoves(P).some((m) => inCheck(m.N) && rookMoves(m.N).every((w) => over(w.N, false)));
+
   function best(P: RookPos, seen: Record<string, number> = {}, ms = 400, depth = 5): RookMove | null {
     const t0 = performance.now(), v = ref.wins(P), all = rookMoves(P);
     let c = all.filter((m) => ref.after(m) === v);
     if (!c.length) c = all;
     last.depth = last.nodes = 0;
-    if (c.length < 2 || P.r < 0 || P.R < 0 || P.p < 0) { last.ms = performance.now() - t0; return c.length < 2 ? c[0] ?? null : ref.reply(P, seen); }
+    const done = (m: RookMove | null) => { last.ms = performance.now() - t0; return m; };
+    if (c.length < 2) return done(c[0] ?? null);
+    // the player let it go and the game goes on (Desafío): now it is Trayner who has something to win, or to save
+    if (v === (P.t === 0)) {
+      const take = c.find((m) => m.x) ?? c.find((m) => m.pr);
+      if (take) return done(take);
+      if (P.t === 1 || P.r < 0 || P.R < 0 || P.p < 0) return done(ref.reply(P, seen));
+      tables();
+      stopped = false; until = t0 + ms;
+      const wins = (N: RookPos, n: number) => rookMoves(N).every((b) => b.x || (ref.after(b) && soon(b.N.K, b.N.k, b.N.R, b.N.r, b.N.p, n)));
+      for (let n = 1; n < SOON; n++) { const m = c.find((x) => wins(x.N, n)); if (m) return done(m); }
+      return done(ref.reply(P, seen));
+    }
+    if (P.r < 0 || P.R < 0 || P.p < 0) return done(ref.reply(P, seen));
+    // first of all, not to throw it away: 4, the game goes on; 3, a draw by repetition when he is the one pressing;
+    // 2, a check wins his rook; 1, the pawn goes or promotes; 0, the rook goes, or mate
+    const lost = P.t === 1, win = v ? 1 : 0, times = (m: RookMove) => seen[posKey(m.N)] ?? 0;
+    const kind = c.map((m) => (m.pr ? 1 : gift(m.N, v) ? 0 : m.x || over(m.N, v) ? 1 : !lost && falls(m.N) ? 2 : !lost && times(m) >= 2 ? 3 : 4)), top = Math.max(...kind);
+    c = c.filter((_, i) => kind[i] === top);
+    if (c.length < 2) return done(c[0]);
+    if (top < 2) return done(ref.reply(P, seen, undefined, c));
     tables();
     mKey.fill(-1);
+    alive = ALIVE;
     // his own side: a draw by repetition is what he wants when he is lost, and what he avoids when he is the one pressing
-    const lost = P.t === 1, win = v ? 1 : 0;
-    const extra = c.map((m) => { const n = seen[posKey(m.N)] ?? 0; return lost ? (n >= 2 ? 2 : 0.02 * n) : (n >= 2 ? -2 : -0.12 * n); });
-    const quiet = c.map((m) => !m.x && !m.pr && m.N.p < 56);
-    let score = c.map((m, i) => (quiet[i] ? extra[i] : m.pr ? 3 : -1));
-    until = Infinity;
+    stopped = false; until = t0 + ENOUGH / 2;
+    const haste = (N: RookPos) => { for (let n = 2; n <= SOON; n++) if (soon(N.K, N.k, N.R, N.r, N.p, n)) return HASTE * (SOON + 1 - n); return 0; };
+    const extra = c.map((m) => { const n = times(m); return lost ? (n >= 2 ? 2 : 0.02 * n - haste(m.N)) : -0.12 * n; });
+    let score = extra;
     for (let d = 1; d <= Math.min(depth, DEEP); d++) {
       stopped = false;
-      until = d <= 2 ? Infinity : t0 + ms;   // two moves of the player are always looked at
-      const now = c.map((m, i) => (quiet[i] ? player(m.N.t, win, m.N.K, m.N.k, m.N.R, m.N.r, m.N.p, d) + extra[i] : score[i]));
+      until = t0 + (d <= LEAST ? Math.max(ms, ENOUGH) : ms);
+      const now = c.map((m, i) => player(m.N.t, win, m.N.K, m.N.k, m.N.R, m.N.r, m.N.p, d) + extra[i]);
       if (stopped) break;
       score = now;
       last.depth = d;
-      if (performance.now() - t0 > ms * 0.25) break;   // one more would take some seven times as long
+      if (d >= LEAST && performance.now() - t0 > ms * 0.25) break;   // one more would take some seven times as long
     }
-    last.ms = performance.now() - t0;
     let k = 0;
     for (let i = 1; i < c.length; i++) if (score[i] > score[k]) k = i;
-    return c[k];
+    return done(c[k]);
   }
 
-  function slip(P: RookPos): number {
+  /** the chance alone, without what a game still alive is worth */
+  const chance = (P: RookPos, d: number) => {
+    if (P.r < 0 || P.R < 0 || P.p < 0) return 0;
     tables();
     mKey.fill(-1);
-    until = Infinity; stopped = false;
-    return player(P.t, ref.wins(P) ? 1 : 0, P.K, P.k, P.R, P.r, P.p, 1);
-  }
-  return { best, slip, last };
+    until = Infinity; stopped = false; alive = 0;
+    return player(P.t, ref.wins(P) ? 1 : 0, P.K, P.k, P.R, P.r, P.p, d);
+  };
+  const slip = (P: RookPos) => chance(P, 1), risk = (P: RookPos) => chance(P, 3);
+  return { best, slip, risk, soon: (P, n) => { tables(); stopped = false; until = Infinity; return soon(P.K, P.k, P.R, P.r, P.p, n); }, last };
+}
+
+/** After Trayner's move, is there nothing left that people get wrong? White wins something by force within two moves,
+ *  or Black holds, and in both cases a slip is all but out of the question. */
+export function isEasy(mind: Tenacity, P: RookPos, m: RookMove): boolean {
+  const { N } = m;
+  if (m.pr || N.r < 0 || N.R < 0 || N.p < 0) return false;
+  return (N.t === 1 || mind.soon(N, 2)) && mind.risk(N) < 0.02;
 }

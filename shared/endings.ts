@@ -12,11 +12,13 @@ export interface MapProgress {
   p: Record<string, Proof>;
   /** times the fog was put back: the newer round of a map wins over the older one */
   n: number;
-  /** lessons lit, one bit each: they stay lit when the fog is put back */
-  l?: number;
-  /** from before the lessons (December 2026): the map was cleared of fog, and the zones lit (see `oldZones`) */
+  /** what is lit, one bit each: 1, a win; 2, a draw. It stays lit when the fog is put back */
+  r?: number;
+  /** from December 2026: the map was cleared of fog (`best`), and what was lit by zones (`z`) and by lessons (`l`);
+   *  read once, into `r` */
   best?: number;
   z?: number;
+  l?: number;
 }
 export interface EndingsDoc {
   v: 1;
@@ -43,26 +45,26 @@ export const kingSteps = (a: number, b: number) => Math.max(Math.abs((a & 7) - (
 
 /* ---------- the lessons ---------- */
 /**
- * The lessons of a map (`les`): groups of neighbouring squares with the same result where people do go wrong. The fog
- * covers only them; the other squares are plain from the start. Proving one square of a lesson lights it whole.
- * `at`: each square's lesson, or -1.
+ * A map asks for two things at most: to win a square and to hold another, among those where people do go wrong (the
+ * «1» of `les`). The fog covers only them; the rest is plain from the start. `wins`: what it asks for.
  */
-export interface Lessons { at: number[]; wins: boolean[] }
 type Sq = { sq: string; les: string };
+const WIN = 1, HOLD = 2;
+export interface Lessons { fog: Set<number>; wins: boolean[] }
 const known = new Map<string, Lessons>();
 export function lessonsOf(map: Sq): Lessons {
   const had = known.get(map.sq + map.les);
   if (had) return had;
-  const at = [...map.les].map((c) => (c > '0' ? Number(c) - 1 : -1)), wins: boolean[] = [];
-  at.forEach((l, q) => { if (l >= 0) wins[l] = map.sq[q] === 'w'; });
-  const out = { at, wins };
+  const fog = new Set([...Array(64).keys()].filter((q) => map.les[q] === '1')), has = (r: string) => [...fog].some((q) => map.sq[q] === r);
+  const out = { fog, wins: [true, false].filter((w) => has(w ? 'w' : 'h')) };
   known.set(map.sq + map.les, out);
   return out;
 }
-const proved = (map: Sq, p: Record<string, Proof> | undefined) => { const { at } = lessonsOf(map); let m = 0; for (const q of Object.keys(p ?? {})) if (at[Number(q)] >= 0) m |= 1 << at[Number(q)]; return m; };
+const bitOf = (win: boolean) => (win ? WIN : HOLD);
+const proved = (map: Sq, p: Record<string, Proof> | undefined) => { const { fog } = lessonsOf(map); let m = 0; for (const q of Object.keys(p ?? {})) if (fog.has(Number(q))) m |= bitOf(map.sq[Number(q)] === 'w'); return m; };
 /**
  * Before the lessons, a map was split in zones (neighbouring squares with the same result, two or more) and `z` said
- * which ones were lit: every lesson that touches a lit zone counts as lit.
+ * which ones were lit.
  */
 export function oldZones(sq: string): number[] {
   const at: number[] = Array(64).fill(-1), done = new Set<number>();
@@ -78,20 +80,32 @@ export function oldZones(sq: string): number[] {
   }
   return at;
 }
-const fromZones = (map: Sq, z: number) => { let m = 0; if (z) oldZones(map.sq).forEach((i, q) => { const l = lessonsOf(map).at[q]; if (i >= 0 && l >= 0 && (z >> i) & 1) m |= 1 << l; }); return m; };
-/** The lessons lit in a map, one bit each. */
-export const litMask = (map: Sq, mp?: MapProgress) => (mp?.l ?? 0) | proved(map, mp?.p) | fromZones(map, mp?.z ?? 0);
-export const litLessons = (map: Sq, mp?: MapProgress) => { const m = litMask(map, mp); return lessonsOf(map).wins.map((_, i) => ((m >> i) & 1) === 1); };
-/** The whole map lit: every lesson. */
+/** The first lessons (PR #47), up to four in a map: the result of each one, in the order of the bits of `l`. */
+const FIRST: Record<string, string> = {
+  corto: 'hww', largo6: 'hww', largo7: 'hww', una: 'hhww', b4: 'hhw', dos: 'hww', fila: 'hww',
+  vancura: 'hww', contra: 'hw', quinta: 'hww', delantea: 'hww', philidor: 'hww', caballo: 'hw', alfil: 'hw',
+  lucena: 'ww', septima: 'hw', esquina: 'hww', abajo: 'hww', ambos: 'hhw', delado: 'hww', karstedt: 'hww',
+};
+const before = (m: Sq & { id: string }, z: number, l: number) => {
+  let r = 0;
+  if (z) oldZones(m.sq).forEach((i, q) => { if (i >= 0 && (z >> i) & 1) r |= bitOf(m.sq[q] === 'w'); });
+  [...(FIRST[m.id] ?? '')].forEach((w, i) => { if ((l >> i) & 1) r |= bitOf(w === 'w'); });
+  return r;
+};
+/** Nothing under the fog: hardly anyone fails there, so it asks for nothing and does not count. */
+export const isPlain = (map: Sq) => !lessonsOf(map).fog.size;
+/** What is lit in a map (1, a win; 2, a draw). */
+export const litMask = (map: Sq, mp?: MapProgress) => (mp?.r ?? 0) | proved(map, mp?.p);
+export const litLessons = (map: Sq, mp?: MapProgress) => { const m = litMask(map, mp); return lessonsOf(map).wins.map((w) => (m & bitOf(w)) > 0); };
+/** The whole map lit: won and held, whatever it asks for. */
 export const isLit = (map: Sq, mp?: MapProgress) => litLessons(map, mp).every(Boolean);
 export const groupLit = (group: string, doc: EndingsDoc) => ENDING_MAPS.every((m) => m.group !== group || isLit(m, doc.maps[m.id]));
 /** Its rule is known: lit, or cleared of fog when that was enough. */
 export const isKnown = (map: Sq, mp?: MapProgress) => !!mp?.best || isLit(map, mp);
-/** The squares under the fog in this round: those of the lessons without a square proved. */
+/** The squares under the fog in this round: those of what is still to prove. */
 export function fogOf(map: Sq, mp?: MapProgress): Set<number> {
-  const m = mp?.n ? proved(map, mp.p) : litMask(map, mp), out = new Set<number>();
-  lessonsOf(map).at.forEach((l, q) => { if (l >= 0 && !((m >> l) & 1)) out.add(q); });
-  return out;
+  const m = mp?.n ? proved(map, mp.p) : litMask(map, mp);
+  return new Set([...lessonsOf(map).fog].filter((q) => !(m & bitOf(map.sq[q] === 'w'))));
 }
 
 const isProof = (x: unknown): x is Proof => x === 1 || x === 2;
@@ -110,10 +124,10 @@ export function cleanEndings(raw: unknown): EndingsDoc | null {
     for (let q = 0; q < 64; q++) { const z = src[q]; if (m.sq[q] !== '.' && isProof(z)) p[q] = z; }
     const d: MapProgress = { p, n: whole(x.n, 0, 1e6) ? x.n : 0 };
     if (whole(x.best, 1, 64)) d.best = x.best;
-    if (whole(x.z, 1, 2 ** (Math.max(...oldZones(m.sq)) + 1) - 1)) d.z = x.z;
-    const l = litMask(m, { ...d, l: whole(x.l, 0, 2 ** lessonsOf(m).wins.length - 1) ? x.l : 0 });
-    if (l) d.l = l;
-    if (Object.keys(p).length || d.n || d.best || d.l) out.maps[m.id] = d;
+    const z = whole(x.z, 1, 2 ** (Math.max(...oldZones(m.sq)) + 1) - 1) ? x.z : 0, l = whole(x.l, 1, 2 ** (FIRST[m.id] ?? '').length - 1) ? x.l : 0;
+    const got = litMask(m, { ...d, r: (whole(x.r, 1, WIN | HOLD) ? x.r : 0) | before(m, z, l) });
+    if (got) d.r = got;
+    if (Object.keys(p).length || d.n || d.best || d.r) out.maps[m.id] = d;
   }
   const cases = r.cases && typeof r.cases === 'object' ? (r.cases as Record<string, unknown>) : {};
   for (const c of ENDING_CASES) { const z = cases[c.id]; if (isProof(z)) out.cases[c.id] = z; }
@@ -133,8 +147,8 @@ export function mergeEndings(a: EndingsDoc, b: EndingsDoc): EndingsDoc {
   for (const id of new Set([...Object.keys(a.maps), ...Object.keys(b.maps)])) {
     const x = a.maps[id], y = b.maps[id], m = ENDING_MAPS.find((e) => e.id === id);
     if (!m) continue;
-    // the lessons first: the older round's squares may go, what they lit stays
-    const l = litMask(m, x) | litMask(m, y), z = (x?.z ?? 0) | (y?.z ?? 0), lit = { ...(l ? { l } : {}), ...(z ? { z } : {}) };
+    // what is lit first: the older round's squares may go, what they lit stays
+    const r = litMask(m, x) | litMask(m, y), lit = r ? { r } : {};
     if (!x || !y) { const d = x ?? y; out.maps[id] = { p: d.p, n: d.n, ...(d.best ? { best: d.best } : {}), ...lit }; continue; }
     const p: Record<string, Proof> = {};
     if (x.n === y.n) for (const q of new Set([...Object.keys(x.p), ...Object.keys(y.p)])) p[q] = best(x.p[q], y.p[q]);
@@ -153,7 +167,7 @@ export function mergeEndings(a: EndingsDoc, b: EndingsDoc): EndingsDoc {
 
 /* ---------- Relámpago ---------- */
 export interface FlashItem { map: string; q: number; wins: boolean }
-/** A round over the maps already known: half and half, mostly squares of a lesson, none twice. */
+/** A round over the maps already known: half and half, mostly squares where people go wrong, none twice. */
 export function flashRound(ids: string[], rnd: () => number = Math.random, size = FLASH_SIZE): FlashItem[] {
   const maps = ENDING_MAPS.filter((m) => ids.includes(m.id)), out: FlashItem[] = [], used = new Set<string>();
   if (!maps.length) return out;
@@ -161,7 +175,7 @@ export function flashRound(ids: string[], rnd: () => number = Math.random, size 
   for (let i = 0; out.length < size && i < 600; i++) {
     const m = pick(maps), want = rnd() < 0.5 ? 'w' : 'h';
     let pool = [...Array(64).keys()].filter((q) => m.sq[q] === want && !used.has(m.id + q));
-    if (rnd() < 0.85) { const e = pool.filter((q) => lessonsOf(m).at[q] >= 0); if (e.length) pool = e; }
+    if (rnd() < 0.85) { const e = pool.filter((q) => lessonsOf(m).fog.has(q)); if (e.length) pool = e; }
     if (!pool.length) continue;
     const q = pick(pool);
     used.add(m.id + q);
@@ -176,19 +190,19 @@ export interface TrialItem { map: string; q: number; wins: boolean }
 const atOnce = (P: RookPos) => P.t === 0 && rookMoves(P).some((m) => m.x === 'r' || (!m.pr && inCheck(m.N) && !rookMoves(m.N).length));
 /**
  * A round of Desafío: positions of a chapter's maps (every map before any comes back), or one from each chapter
- * («all»). To hold and to win in turns where the map has both, always squares of a lesson, none twice.
+ * («all»). To hold and to win in turns where the map has both, always squares where people go wrong, none twice.
  */
 export function trialRound(id: string, rnd: () => number = Math.random): TrialItem[] {
   const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
   const mix = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
-  const of = (g: string) => ENDING_MAPS.filter((m) => m.group === g);
+  const of = (g: string) => ENDING_MAPS.filter((m) => m.group === g && !isPlain(m));
   let maps: EndingMap[] = [];
   if (id === 'all') maps = mix(ENDING_GROUPS.map((g) => pick(of(g.id))));
   else while (of(id).length && maps.length < TRIAL_SIZE) maps = [...maps, ...mix(of(id))].slice(0, TRIAL_SIZE);
   const out: TrialItem[] = [], used = new Set<string>();
   let want = rnd() < 0.5 ? 'w' : 'h';
   for (const m of maps) {
-    const from = () => [...Array(64).keys()].filter((q) => m.sq[q] === want && lessonsOf(m).at[q] >= 0 && !used.has(m.id + q) && !atOnce({ ...mapBase(m), [m.put]: q }));
+    const from = () => [...Array(64).keys()].filter((q) => m.sq[q] === want && lessonsOf(m).fog.has(q) && !used.has(m.id + q) && !atOnce({ ...mapBase(m), [m.put]: q }));
     let pool = from();
     if (!pool.length) { want = want === 'w' ? 'h' : 'w'; pool = from(); }
     const q = pick(pool);
