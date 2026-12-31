@@ -1843,6 +1843,29 @@ button.gap-pill:focus-visible { outline: 2px solid var(--gold); outline-offset: 
 .usage-top { font-size: 13px; color: var(--text-mute); }
 
 /* ---------------- Atlas: the collection of cards ---------------- */
+/* the title with the parchment «Mis partidas» at its right, and the text under both */
+.atlas-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.atlas-title .eyebrow { overflow-wrap: anywhere; }
+.atlas-title > .lede { grid-column: 1 / -1; }
+/* an open scroll: the sheet, and its two rolled ends */
+.scroll-btn {
+  position: relative; flex: none; min-height: 44px; margin: 3px 0; padding: 0 24px; border: 0; cursor: pointer;
+  background: radial-gradient(ellipse at 50% 40%, #f7e9c3 0%, #ead3a0 62%, #cfae70 100%);
+  color: #3b2510; font-family: var(--font-display); font-size: 13.5px; font-weight: 800; letter-spacing: .04em; white-space: nowrap;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, .45)); -webkit-user-select: none; user-select: none; transition: filter .15s ease;
+}
+.scroll-btn::before, .scroll-btn::after {
+  content: ""; position: absolute; top: -4px; bottom: -4px; width: 12px; border-radius: 6px / 5px;
+  background: linear-gradient(90deg, #8a6530 0%, #e9cf97 38%, #f6e6bd 52%, #c39c5a 80%, #7a5726 100%);
+}
+.scroll-btn::before { left: 0; }
+.scroll-btn::after { right: 0; }
+.scroll-btn span { display: block; padding-block: 5px; border-block: 1px solid rgba(90, 58, 22, .35); }
+.scroll-btn:hover { filter: drop-shadow(0 4px 12px rgba(220, 183, 94, .45)) brightness(1.05); }
+@media (max-width: 345px) { .scroll-btn { padding-inline: 18px; font-size: 12px; letter-spacing: .02em; } }
+.my-games { outline: none; scroll-margin-top: 12px; }
+.game-more { align-self: center; min-height: 44px; }
+
 .atlas-filters { display: flex; flex-wrap: wrap; gap: 8px; }
 .atlas-chip { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--hair); background: rgba(14, 33, 64, 0.8); color: var(--text); font-family: var(--font-display); font-size: 13px; font-weight: 700; letter-spacing: .05em; cursor: pointer; }
 .atlas-chip:hover { border-color: var(--gold); }
@@ -2179,10 +2202,8 @@ button.acard { cursor: pointer; }
   .fn-page.fn-open { gap: 4px; padding-block: 4px 16px; }
 }
 
-/* seven sections: on phones where the words of a language would touch, only the open section is named (every tab keeps
-   its aria-label) */
-@media (max-width: 425px) and (orientation: portrait) {
-  :root:lang(de) .tab:not(.active) span, :root:lang(fr) .tab:not(.active) span, :root:lang(it) .tab:not(.active) span { display: none; }
-}
-@media (max-width: 345px) and (orientation: portrait) { :root:lang(ro) .tab:not(.active) span { display: none; } }
-@media (max-width: 330px) and (orientation: portrait) { .tab:not(.active) span { display: none; } }
+/* six sections: on the narrowest phones, where the words of a language would touch, only the open section is named (every
+   tab keeps its aria-label) */
+@media (max-width: 350px) and (orientation: portrait) { :root:lang(de) .tab:not(.active) span { display: none; } }
+@media (max-width: 325px) and (orientation: portrait) { :root:lang(it) .tab:not(.active) span { display: none; } }
+@media (max-width: 315px) and (orientation: portrait) { :root:lang(fr) .tab:not(.active) span, :root:lang(ro) .tab:not(.active) span { display: none; } }

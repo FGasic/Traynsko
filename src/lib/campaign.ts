@@ -31,6 +31,8 @@ export interface CampaignLocal {
   finish?: { result: CampaignResult; moves: number; resigned: boolean };
   /** the server's answer */
   outcome?: CampaignOutcome;
+  /** the game in the player's log, once saved */
+  gameId?: string;
 }
 
 /** A Campaign kept on the device is still playable if it started today or yesterday (the server allows one day). */

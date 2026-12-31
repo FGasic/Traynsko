@@ -118,7 +118,7 @@ def main():
         pr.locator('.member .confirm .btn.danger').click(); pr.wait_for_timeout(600)
         expect(pr.locator('.member:not(.waiting)').count() == 0, 'owner: taken out')
         pr.locator('.share-sheet').get_by_role('button', name='Cerrar').click()
-        al.locator('.tab', has_text='Partidas').click()   # the next request finds out
+        al.locator('.tab', has_text='Atlas').click()   # the next request finds out
         al.wait_for_selector('.portal', timeout=10000); al.wait_for_timeout(400)
         expect('ya no tienes acceso' in text(al, '.portal').lower(), 'student: told, back on the cover')
         expect('benko compartida' not in text(al, '.shared-mine').lower(), 'student: gone from the list')

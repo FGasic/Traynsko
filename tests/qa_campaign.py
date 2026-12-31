@@ -6,7 +6,7 @@
 import sys, json, os, random, string
 from urllib.parse import urlparse, parse_qs, urlencode
 from playwright.sync_api import sync_playwright
-from qa_util import BASE, make_world, new_key, new_context, enter_with_key
+from qa_util import BASE, make_world, new_key, new_context, enter_with_key, my_games
 
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else '/tmp/qa'
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -142,6 +142,9 @@ with sync_playwright() as p:
     log('result:', res.replace('\n', ' | ')[:240])
     check('Rival 2100' in res and 'Racha' in res, 'result: the Level moves and the streak counts')
     page.screenshot(path=f'{SHOTS}/c05-result.png')
+    page.locator('.camp-result').get_by_role('button', name='Ver partida').click(); page.wait_for_selector('.viewer cg-board')
+    check(page.locator('.viewer .result-chip').count() == 1, 'result: «Ver partida» opens that game')
+    page.locator('.viewer-head [aria-label=Cerrar]').click(); page.wait_for_timeout(300)
     page.locator('.camp-result').get_by_role('button', name='Cerrar').click(); page.wait_for_timeout(600)
     card = page.locator('.camp-card').inner_text()
     check('Completada' in card or 'COMPLETADA' in card, 'card: today\'s Campaign is done')
@@ -149,7 +152,7 @@ with sync_playwright() as p:
     page.screenshot(path=f'{SHOTS}/c06-card-done.png', full_page=True)
     page.locator('.tab', has_text='Entrenar').click(); page.wait_for_timeout(600)
     check(page.locator('.camp-pick').count() == 0, 'Entrenar: no reminder once done')
-    page.locator('.tab', has_text='Partidas').click(); page.wait_for_timeout(800)
+    my_games(page); page.wait_for_timeout(600)
     check('Campaña' in page.locator('.game-list').first.inner_text(), 'the game is in the registry, marked Campaña')
     page.locator('.tab', has_text='Atlas').click(); page.wait_for_timeout(800)
     atlas = page.locator('.camp-atlas').inner_text()

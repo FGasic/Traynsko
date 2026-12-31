@@ -82,6 +82,13 @@ def enter_with_key(page, key, name='QA', goto=True):
     page.wait_for_timeout(1200)
 
 
+def my_games(page):
+    """«Mis partidas»: the last section of the Atlas, by the parchment at its top."""
+    page.locator('.tab', has_text='Atlas').click()
+    page.locator('.scroll-btn').click()
+    page.wait_for_selector('.my-games .game-list, .my-games .empty', timeout=15000)
+
+
 def begin(page):
     """«Comenzar partida»."""
     page.locator('.train .start-btn').click()

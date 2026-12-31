@@ -67,6 +67,8 @@ interface Props {
   /** Sends the day's game result; resolves with the server's answer. */
   onFinishCampaign(f: CampaignFinish): Promise<CampaignOutcome>;
   onSaveGame(g: GameEnd['game']): Promise<SaveResult>;
+  /** a saved game in the viewer, over this screen */
+  onOpenGame(id: string): void;
   /** the network behind Trayner, shared with Entrenar */
   maia: () => Maia;
   /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
@@ -150,6 +152,8 @@ export function NeteroScreen(p: Props) {
   const campRef = useRef(camp);
   campRef.current = camp;
   const setCamp = (c: CampaignLocal | null) => { campRef.current = c; prefs.saveCampaign(pRef.current.worldId, c); setCampState(c); };
+  /** the Campaign's game on its way to the player's log: its id there, or undefined if it could not be saved */
+  const gameSaving = useRef<Promise<string | undefined> | null>(null);
   const [showGame, setShowGame] = useState(false);
   const [memoryDone, setMemoryDone] = useState<{ nota: number; fails: number; list: FailEntry[] } | null>(null);
   const [campSave, setCampSave] = useState<{ saving: boolean; error: string | null; open: boolean }>({ saving: false, error: null, open: false });
@@ -446,7 +450,11 @@ export function NeteroScreen(p: Props) {
     const c = campRef.current;
     if (!c) return;
     setCamp({ ...c, phase: 'saving', finish: { result: e.result, moves: e.moves, resigned: e.resigned }, game: undefined });
-    pRef.current.onSaveGame(e.game).catch(() => { /* the Campaign's result still goes */ });
+    gameSaving.current = pRef.current.onSaveGame(e.game).then((r) => {
+      const now = campRef.current;
+      if (r.gameId && now?.finish && now.day === c.day && now.worldId === c.worldId) setCamp({ ...now, gameId: r.gameId });
+      return r.gameId;
+    }, () => undefined /* the Campaign's result still goes */);
     sendFinish();
   }
 
@@ -462,6 +470,14 @@ export function NeteroScreen(p: Props) {
       if (e?.code === 'campaign_done') { setCamp({ ...campRef.current!, phase: 'done' }); setCampSave({ saving: false, error: null, open: true }); }
       else setCampSave({ saving: false, error: e?.message ?? tr('No se pudo guardar la Campaña.'), open: true });
     }
+  }
+
+  /** «Ver partida»: the game itself, over the result; the log if it is not known which one it is */
+  async function openCampaignGame() {
+    const id = campRef.current?.gameId ?? await gameSaving.current;
+    if (id) { pRef.current.onOpenGame(id); return; }
+    closeCampaignResult();
+    pRef.current.goTo('games');
   }
 
   function closeCampaignResult() {
@@ -654,7 +670,7 @@ export function NeteroScreen(p: Props) {
             error={campSave.error}
             onRetry={sendFinish}
             onClose={closeCampaignResult}
-            onGames={() => { closeCampaignResult(); p.goTo('games'); }}
+            onGame={openCampaignGame}
             onAtlas={() => { closeCampaignResult(); p.goTo('atlas'); }}
           />
         )}

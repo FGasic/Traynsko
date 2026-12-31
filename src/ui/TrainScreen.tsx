@@ -23,7 +23,8 @@ import { nextInOrder, type OrderItem } from '../lib/picks';
 import { MedalBadge } from './Atlas';
 import { tr, tx, getLang } from '../lib/i18n';
 
-export interface SaveResult { ok: boolean; message: string }
+/** `gameId`: the saved game's, to open it right away. */
+export interface SaveResult { ok: boolean; message: string; gameId?: string }
 export interface AwardResult { isNew: boolean; count: number }
 
 /** What happened to the medal of the line just played. */
@@ -56,6 +57,8 @@ interface Props {
   medalFps: Set<string>;
   onAwardMedal(rep: RepMeta, line: Line, via: 'game' | 'netero'): Promise<AwardResult>;
   onSaveGame(g: NewGame): Promise<SaveResult>;
+  /** a saved game in the viewer, over this screen */
+  onOpenGame(id: string): void;
   onUpdateSettings(p: Partial<Settings>): void;
   onOpenMaster(): void;
   goTo(tab: string): void;
@@ -564,7 +567,7 @@ export function TrainScreen(p: Props) {
               onDiscard={() => setSave({ state: 'discarded' })}
               onNext={nextLine}
               onClose={() => setSheetOpen(false)}
-              onOpenGames={() => { setSheetOpen(false); p.goTo('games'); }}
+              onOpenGame={p.onOpenGame}
             />
           )}
         </div>
@@ -809,7 +812,7 @@ function EndSheet(props: {
   outcomeText: string; outcome: 'win' | 'loss' | 'draw'; termination: string; result: string;
   line: Line; rep: RepMeta; bot: Bot; elo: number; mistakes: number; hints: number; userMoves: number; linePlies: number;
   medal: MedalState; color: 'w' | 'b'; onRetryMedal(): void; onOpenAtlas(): void;
-  save: { state: string; res?: SaveResult }; onSave(): void; onDiscard(): void; onNext(): void; onClose(): void; onOpenGames(): void;
+  save: { state: string; res?: SaveResult }; onSave(): void; onDiscard(): void; onNext(): void; onClose(): void; onOpenGame(id: string): void;
 }) {
   const { line, bot, save } = props;
   return (
@@ -854,7 +857,7 @@ function EndSheet(props: {
         {save.state === 'saved' && save.res && (
           <div class="save-ask">
             <p class="save-msg good"><Icon name="check" size={16} />{save.res.message}</p>
-            <button type="button" class="btn ghost small" onClick={props.onOpenGames}>{tr('Ver en Partidas')}</button>
+            {save.res.gameId && <button type="button" class="btn ghost small" onClick={() => props.onOpenGame(save.res!.gameId!)}><Icon name="archive" size={16} />{tr('Ver partida')}</button>}
           </div>
         )}
         {save.state === 'discarded' && <div class="save-ask"><p class="save-msg">{tr('Partida descartada.')}</p></div>}

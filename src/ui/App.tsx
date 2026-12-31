@@ -3,7 +3,8 @@ import { Guard } from './Guard';
 import { TrainScreen, type AwardResult, type SaveResult } from './TrainScreen';
 import { BotsPanel } from './BotsScreen';
 import { SettingsScreen } from './SettingsScreen';
-import { MyGamesScreen, LibraryScreen } from './WorldScreens';
+import { LibraryScreen } from './WorldScreens';
+import { GameViewer } from './GameViewer';
 import { Portal, MasterGate } from './Portal';
 import { AdminRoom } from './AdminRoom';
 import { AtlasScreen } from './Atlas';
@@ -25,7 +26,7 @@ import { Engine } from '../lib/engine';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
-import { playerKey, type AccountStatus, type CoverageSettings, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
+import { playerKey, type AccountStatus, type CoverageSettings, type GameRecord, type Line, type OwnEdit, type OwnWorld, type PublicWorld, type RepMeta, type Repertoire, type ShareInfo, type SharedWorld } from '../../shared/types';
 import { OWN, traceLine } from '../../shared/repertoire';
 import { DEFAULT_ORDER, orderRules, primeOrder, type OrderAltFn, type OrderSettings } from '../../shared/order';
 import { idleTasks } from '../lib/idle';
@@ -37,18 +38,17 @@ import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 import { tr, tl, getLang, plural } from '../lib/i18n';
 
-type Tab = 'train' | 'netero' | 'finales' | 'games' | 'library' | 'atlas' | 'settings';
+type Tab = 'train' | 'netero' | 'finales' | 'library' | 'atlas' | 'settings';
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'train', label: tl('Entrenar'), icon: 'train' },
   { id: 'netero', label: tl('Netero'), icon: 'netero' },
   { id: 'finales', label: tl('Finales'), icon: 'rook' },
-  { id: 'games', label: tl('Partidas'), icon: 'archive' },
   { id: 'library', label: tl('Biblioteca'), icon: 'library' },
   { id: 'atlas', label: tl('Atlas'), icon: 'medal' },
   { id: 'settings', label: tl('Ajustes'), icon: 'sliders' },
 ];
-// Bots became Ajustes › Rival
-const OLD_TABS: Record<string, Tab> = { reps: 'library', bots: 'settings' };
+// Bots became Ajustes › Rival; Partidas, the last section of the Atlas
+const OLD_TABS: Record<string, Tab> = { reps: 'library', bots: 'settings', games: 'atlas' };
 
 interface Toast { id: number; text: string; kind: 'info' | 'good' | 'bad' }
 type View = 'portal' | 'world' | 'room';
@@ -90,6 +90,11 @@ export function App() {
     const h = (OLD_TABS[raw] ?? raw) as Tab;
     return TABS.some((t) => t.id === h) ? h : 'train';
   });
+  /** the Atlas opens on «Mis partidas» */
+  const [toGames, setToGames] = useState(() => location.hash === '#games');
+  const goTo = (t: string) => { setToGames(t === 'games'); setTab(OLD_TABS[t] ?? (t as Tab)); };
+  /** a saved game in the viewer, over whatever is open */
+  const [game, setGame] = useState<GameRecord | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   /** where the signed-in account stands (approval), its own repertoires, and the open one's editing data */
   const [account, setAccount] = useState<{ status: AccountStatus; request: { message: string } | null; repLimit: number } | null>(null);
@@ -658,13 +663,23 @@ export function App() {
   async function saveGame(g: NewGame): Promise<SaveResult> {
     if (!session) return { ok: false, message: tr('Entra a un repertorio para guardar.') };
     try {
-      await api.saveGame(session.token, session.name, g);
+      const saved = await api.saveGame(session.token, session.name, g);
       setGamesKey((k) => k + 1);
-      return { ok: true, message: tr('Guardada en el registro de {0}.', playerName) };
+      return { ok: true, message: tr('Guardada en el registro de {0}.', playerName), gameId: saved.id };
     } catch (e: any) {
       if (handleAuth(e)) return { ok: false, message: e.message };
       return { ok: false, message: e.message };
     }
+  }
+
+  async function openGame(id: string) {
+    if (!session) return;
+    try { setGame(await api.game(session.token, id)); } catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+  }
+  async function deleteGame(id: string) {
+    if (!session) return;
+    try { await api.deleteMyGame(session.token, id, playerName); setGame(null); setGamesKey((k) => k + 1); toast(tr('Partida borrada.')); }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
 
   /* ---------- master ---------- */
@@ -810,9 +825,10 @@ export function App() {
                   medalFps={medalFps}
                   onAwardMedal={awardMedal}
                   onSaveGame={saveGame}
+                  onOpenGame={openGame}
                   onUpdateSettings={updateSettings}
                   onOpenMaster={openMaster}
-                  goTo={(t) => setTab(t as Tab)}
+                  goTo={goTo}
                   onBusy={setBusy}
                   campaignPending={!!campaignView && campaignView.campaign?.lastDay !== localDay()}
                 />
@@ -844,12 +860,13 @@ export function App() {
                   onSave={saveNetero}
                   onUpdateSettings={updateSettings}
                   onLogin={() => login()}
-                  goTo={(t) => setTab(t as Tab)}
+                  goTo={goTo}
                   campaign={campaignView}
                   campaignError={campaignErr}
                   onRetryCampaign={loadCampaign}
                   onFinishCampaign={finishCampaign}
                   onSaveGame={saveGame}
+                  onOpenGame={openGame}
                   maia={maia}
                   review={review?.world === session.world.id ? review : null}
                   onReviewTaken={() => setReview(null)}
@@ -892,14 +909,9 @@ export function App() {
               <div class="screen page">
                 <Guard name="el Atlas">
                   <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')}
-                    onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }} />
-                </Guard>
-              </div>
-            )}
-            {tab === 'games' && (
-              <div class="screen page">
-                <Guard name="tus partidas">
-                  <MyGamesScreen token={session.token} player={playerName} boardTheme={settings.boardTheme} refreshKey={gamesKey} toast={toast} onAuthError={handleAuth} />
+                    onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }}
+                    games={{ token: session.token, player: playerName, refreshKey: gamesKey, toast, onAuthError: handleAuth, onOpen: openGame }}
+                    showGames={toGames} onGamesShown={() => setToGames(false)} />
                 </Guard>
               </div>
             )}
@@ -939,6 +951,11 @@ export function App() {
               </div>
             )}
           </main>
+          {game && game.worldId === session.world.id && view === 'world' && (
+            <Guard name="la partida">
+              <GameViewer key={game.id} game={game} boardTheme={settings.boardTheme} toast={toast} onClose={() => setGame(null)} onDelete={() => deleteGame(game.id)} />
+            </Guard>
+          )}
         </>
       )}
 

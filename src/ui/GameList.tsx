@@ -14,11 +14,14 @@ const dayLabel = (iso: string) => {
   return d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' });
 };
 
-/** Saved games grouped by day, with a repertoire filter. Shared by the student log and the master room. */
-export function GameList({ games, onOpen, showPlayer = false, empty }: { games: GameSummary[]; onOpen(id: string): void; showPlayer?: boolean; empty: preact.ComponentChildren }) {
+/** Saved games grouped by day, with a repertoire filter. Shared by the student log and the master room.
+ *  `latest`: only that many, the newest, until «Ver todas». */
+export function GameList({ games, onOpen, showPlayer = false, latest, empty }: { games: GameSummary[]; onOpen(id: string): void; showPlayer?: boolean; latest?: number; empty: preact.ComponentChildren }) {
   const [rep, setRep] = useState<string>('');
   const reps = useMemo(() => [...new Map(games.map((g) => [g.repId, g.repName])).entries()], [games, getLang()]);
-  const shown = rep ? games.filter((g) => g.repId === rep) : games;
+  const [all, setAll] = useState(!latest);
+  const matching = rep ? games.filter((g) => g.repId === rep) : games;
+  const shown = all ? matching : matching.slice(0, latest);
   const groups = useMemo(() => {
     const m = new Map<string, GameSummary[]>();
     for (const g of shown) { const k = new Date(g.date).toDateString(); if (!m.has(k)) m.set(k, []); m.get(k)!.push(g); }
@@ -63,6 +66,9 @@ export function GameList({ games, onOpen, showPlayer = false, empty }: { games: 
           </ul>
         </section>
       ))}
+      {shown.length < matching.length && (
+        <button type="button" class="btn ghost small game-more" onClick={() => setAll(true)}>{tr('Ver todas ({0})', matching.length)}</button>
+      )}
     </div>
   );
 }
