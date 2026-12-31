@@ -96,9 +96,10 @@ export interface Referee {
   wins(P: RookPos): boolean;
   /** … after this move */
   after(m: RookMove): boolean;
-  /** Trayner's move: among those that keep the result, the one that leaves the fewest ways out. `calm`: any of them
-   *  that gives nothing away. `seen`: positions already on the board (by `posKey`), so it does not go round in circles. */
-  reply(P: RookPos, seen?: Record<string, number>, calm?: boolean, rnd?: () => number): RookMove | null;
+  /** A move among those that keep the result, the one that leaves the fewest ways out. `seen`: positions already on the
+   *  board (by `posKey`), so it does not go round in circles. Trayner looks further (shared/tenacity.ts); this is for
+   *  what he does not look into, once a piece is gone. */
+  reply(P: RookPos, seen?: Record<string, number>, rnd?: () => number): RookMove | null;
   /** The value of every square where `put` can stand; squares where a piece is lost at once are left out. */
   truth(base: RookPos, put: PieceKey): Map<number, boolean>;
   san(P: RookPos, m: RookMove): string;
@@ -162,29 +163,25 @@ export function referee(T: RookTables): Referee {
     return queenWins(m) && (m.N.R >= 0 || m.x === 'r' || wins({ ...m.N, t: 0, p: m.from }));
   };
 
-  function reply(P: RookPos, seen: Record<string, number> = {}, calm = false, rnd: () => number = Math.random): RookMove | null {
+  function reply(P: RookPos, seen: Record<string, number> = {}, rnd: () => number = Math.random): RookMove | null {
     const v = wins(P), all = rookMoves(P).map((m) => ({ m, w: after(m) }));
     let c = all.filter((x) => x.w === v);
     if (!c.length) c = all;
     let best: RookMove | null = null, low = 1e9;
-    const quiet: RookMove[] = [];
     for (const { m, w } of c) {
-      let s: number, gift = false;
+      let s: number;
       if (m.pr) s = v ? -5 : 3;
       else if (m.N.p < 0 || m.N.R < 0 || m.N.r < 0) s = P.t === 0 ? (m.x === 'r' && w ? -5 : 1) : w ? 0.9 : -5;
       else {
         const a = rookMoves(m.N).map((n) => ({ n, w: after(n) })), ok = a.filter((n) => n.w === v);
         s = a.length ? ok.length / a.length : -5;
         if (ok.length === 1) s -= 0.12;
-        gift = ok.some(({ n }) => n.x !== '' || n.pr);                             // hands over material, or the promotion
-        if (gift) s += 0.6;
+        if (ok.some(({ n }) => n.x !== '' || n.pr)) s += 0.6;                      // hands over material, or the promotion
         s += 0.3 * (seen[posKey(m.N)] ?? 0);
       }
       s += rnd() * 0.02;
       if (s < low) { low = s; best = m; }
-      if (!gift && s < 0.95 && s > -4) quiet.push(m);
     }
-    if (calm && low > -4 && quiet.length) return quiet[Math.floor(rnd() * quiet.length)];
     return best;
   }
 

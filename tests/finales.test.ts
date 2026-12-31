@@ -1,5 +1,5 @@
 // Finales: the referee against chess.js and known theory, each map's sentence square by square, the real games, the
-// progress (cleaning, merging, fog, Relámpago) and the account on the server.
+// progress (cleaning, merging, lessons, fog, Relámpago), Trayner's look-ahead and the account on the server.
 import { readFileSync, readdirSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { Chess } from 'chess.js';
@@ -8,9 +8,10 @@ import {
 } from '../shared/rookEnding';
 import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, hardness, mapBase, tablesFor } from '../shared/endingsData';
 import {
-  betterFlash, cleanEndings, cleared, emptyEndings, flashRound, groupLit, isLit, litZones, mapSize, mergeEndings, onFrontier, trialRound, trialSize, zonesOf, FLASH_SIZE, TRIAL_HOLD, TRIAL_SIZE,
+  betterFlash, cleanEndings, emptyEndings, flashRound, fogOf, groupLit, isKnown, isLit, lessonsOf, litLessons, litMask, mergeEndings, oldZones, trialRound, trialSize, FLASH_SIZE, TRIAL_HOLD, TRIAL_SIZE,
   type EndingsDoc, type Proof,
 } from '../shared/endings';
+import { tenacity } from '../shared/tenacity';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
@@ -63,14 +64,23 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     if ((a.length ? (pos.t ? a.every(ref.after) : a.some(ref.after)) : pos.t === 1 && inCheck(pos)) !== v) broken++;
   }
   check(broken === 0, `${n} positions agree with their moves (${broken} do not)`);
-  // Trayner never lets the result go
-  let slips = 0;
-  for (let i = 0; i < 400; i++) {
+  // Trayner never lets the result go, however little he looks ahead, and makes it harder than the plain reply
+  const mind = tenacity(T, ref);
+  let slips = 0, none = 0, moved = 0;
+  for (let i = 0; i < 1200; i++) {
     const pos: RookPos = { K: R(64), k: R(64), R: R(64), r: R(64), p: PAWNS[R(PAWNS.length)], t: R(2) as 0 | 1 };
     if (!legalPos(pos) || !rookMoves(pos).length) continue;
-    for (const calm of [false, true]) { const m = ref.reply(pos, {}, calm, rnd)!; if (ref.after(m) !== ref.wins(pos)) slips++; }
+    const m = mind.best(pos, {}, 1e9, 1 + (i % 2)), plain = ref.reply(pos, {}, rnd)!;
+    moved++;
+    if (!m) none++; else if (ref.after(m) !== ref.wins(pos) || ref.after(plain) !== ref.wins(pos)) slips++;
   }
-  check(slips === 0, 'Trayner keeps the result at every level');
+  check(slips === 0 && none === 0 && moved > 500, `Trayner keeps the result in ${moved} positions (${slips} slips, ${none} without a move)`);
+  const luc = P('Kd8 kf7 Re1 pd7 rc2', 1), first = mind.best(luc, {}, 1e9, 3)!, again3 = Object.fromEntries([[`${[first.N.K, first.N.k, first.N.R, first.N.r, first.N.p, first.N.t].join()}`, 2]]);
+  check(mind.last.depth === 3 && mind.best(luc, again3, 1e9, 3)!.to === first.to, 'defending, he takes the third repetition');
+  const press = P('Kd3 kc6 Re1 rd8 pd4', 0), m1 = mind.best(press, {}, 1e9, 2)!, k1 = [m1.N.K, m1.N.k, m1.N.R, m1.N.r, m1.N.p, m1.N.t].join(), m2 = mind.best(press, { [k1]: 2 }, 1e9, 2)!;
+  check(!ref.wins(press) && (m2.from !== m1.from || m2.to !== m1.to), 'pressing, he avoids it');
+  const quick = performance.now(); mind.best(press, {}, 60);
+  check(performance.now() - quick < 600, 'and he answers in time');
 
   /* ---------- the maps: what the sentence says is what happens, on every square ---------- */
   const F = (q: number) => q & 7, K = (q: number) => (q >> 3) + 1, inn = (...s: string[]) => (q: number) => s.includes(sqName(q));
@@ -104,28 +114,28 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     const wrong = [...t].filter(([q, w]) => RULES[m.id](q) === w).map(([q]) => sqName(q));
     check(wrong.length === 0, `${m.id}: its sentence holds on every square (${wrong.join(' ')})`);
     squares += t.size;
-    // the fewest squares that clear it
-    const S = [...t.keys()], cov = S.map((q) => { const c = cleared(m, { [q]: 1 }); return S.reduce((z, x, i) => (c.has(x) ? z | (1n << BigInt(i)) : z), 0n); });
-    const full = (1n << BigInt(S.length)) - 1n;
-    const can = (i: number, z: bigint, left: number): boolean => { if (z === full) return true; for (let j = i; left && j < cov.length; j++) if ((z | cov[j]) !== z && can(j + 1, z | cov[j], left - 1)) return true; return false; };
-    let par = 1; while (!can(0, 0n, par)) par++;
-    check(par === m.par, `${m.id}: par ${m.par} (${par})`);
     check(ENDING_GROUPS.some((g) => g.id === m.group) && ENDING_CASES.filter((c) => c.map === m.id).length === 3, `${m.id}: in a group, with three real games`);
   }
-  check(ENDING_MAPS.length === 21 && squares === ENDING_MAPS.reduce((s, m) => s + mapSize(m.sq), 0) && squares > 700, `21 maps, ${squares} squares`);
+  check(ENDING_MAPS.length === 21 && squares > 700, `21 maps, ${squares} squares`);
   check(ENDING_GROUPS.every((g, i) => !i || g.high || g.fail <= ENDING_GROUPS[i - 1].fail) && ENDING_GROUPS.findIndex((g) => g.high) === ENDING_GROUPS.length - 1, 'the groups go from the one failed most to the one failed least, and the high level is the last');
   check([1, 2, 3].every((n) => ENDING_MAPS.some((m) => hardness(m) === n)) && ENDING_MAPS.every((m) => m.hard > 0 && m.hard < 100), 'every map says how hard it is');
 
-  /* ---------- the zones and the collection ---------- */
+  /* ---------- the lessons and the collection ---------- */
+  let foggy = 0;
   for (const m of ENDING_MAPS) {
-    const { at, wins } = zonesOf(m.sq), sizes = wins.map((_, i) => at.filter((z) => z === i).length);
-    check(wins.length >= 2 && wins.length <= 5 && sizes.every((n) => n > 1) && at.every((z, q) => (z < 0 ? true : m.sq[q] === (wins[z] ? 'w' : 'h'))), `${m.id}: ${wins.length} zones`);
-    // one square in each zone, and as many as the fog asks for: lit
-    const one = wins.map((_, i) => at.indexOf(i)), p: Record<string, Proof> = Object.fromEntries(one.map((q) => [q, 1 as const]));
-    check(litZones(m, { p, n: 0 }).every(Boolean) && !isLit(m, { p, n: 0 }) && isLit(m, { p, n: 0, best: 4 }), `${m.id}: lit with a square in every zone and no fog left`);
-    const { [one[0]]: _, ...rest } = p;
-    check(!isLit(m, { p: rest, n: 0, best: 4 }), `${m.id}: a zone short, not lit`);
+    const { at, wins } = lessonsOf(m), sizes = wins.map((_, i) => at.filter((l) => l === i).length);
+    check(m.les.length === 64 && [...m.les].every((c, q) => (c === '.') === (m.sq[q] === '.')) && at.every((l, q) => l < 0 || m.sq[q] === (wins[l] ? 'w' : 'h')), `${m.id}: a lesson has a single result`);
+    check(wins.length >= 1 && wins.length <= 4 && sizes.every((n) => n > 1), `${m.id}: ${wins.length} lessons (${sizes})`);
+    foggy += sizes.reduce((a, b) => a + b, 0);
+    // one square of each lesson, and nothing else, lights it
+    const p: Record<string, Proof> = {};
+    check(fogOf(m, undefined).size === at.filter((l) => l >= 0).length && !isLit(m, undefined), `${m.id}: the fog covers the lessons`);
+    wins.forEach((_, i) => { check(!isLit(m, { p, n: 0 }) && !litLessons(m, { p, n: 0 })[i], `${m.id}: lesson ${i + 1} waits`); p[at.indexOf(i)] = i % 2 ? 1 : 2; });
+    check(isLit(m, { p, n: 0 }) && fogOf(m, { p, n: 0 }).size === 0, `${m.id}: lit with a square of every lesson`);
+    const plain = [...m.les].indexOf('0');
+    if (plain >= 0) check(litMask(m, { p: { [plain]: 1 }, n: 0 }) === 0, `${m.id}: a plain square lights nothing`);
   }
+  check(foggy < squares * 0.75, `the fog covers ${foggy} of ${squares} squares`);
 
   /* ---------- the real games: the result was there, and the move played let it go ---------- */
   for (const c of ENDING_CASES) {
@@ -136,9 +146,6 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   check(new Set(ENDING_CASES.map((c) => c.id)).size === ENDING_CASES.length, 'every real game has its own id');
 
   /* ---------- progress ---------- */
-  const una = ENDING_MAPS.find((m) => m.id === 'una')!;
-  check(onFrontier(una.sq, sqOf('f5')) && !onFrontier(una.sq, sqOf('h2')), 'the frontier: where the result changes nearby');
-  check(cleared(una, { [sqOf('f5')]: 1 }).size > cleared(una, { [sqOf('h2')]: 1 }).size, 'a frontier square clears more');
   const raw = { v: 1, maps: { una: { p: { [sqOf('f5')]: 1, [sqOf('d4')]: 1, 99: 1, 3: 7 }, n: 0, best: 4 }, inventado: { p: {}, n: 1 } }, cases: { una1: 2, nada: 1 }, flash: [7, 31], otra: 'x' };
   const d = cleanEndings(raw)!;
   check(Object.keys(d.maps).join() === 'una' && Object.keys(d.maps.una.p).join() === String(sqOf('f5')) && d.maps.una.best === 4 && Object.keys(d.cases).join() === 'una1' && d.flash!.join() === '7,31' && !('otra' in d), 'only what exists is kept');
@@ -149,16 +156,22 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   check(JSON.stringify(mergeEndings(both, both)) === JSON.stringify(both), 'merging again changes nothing');
   const fogged = mergeEndings(d, cleanEndings({ v: 1, maps: { una: { p: {}, n: 1, best: 4 } } })!);
   check(Object.keys(fogged.maps.una.p).length === 0 && fogged.maps.una.n === 1 && fogged.maps.una.best === 4, 'the fog put back stays back, and the best is kept');
-  // the zones stay lit when the fog comes back, on this device or on another
-  const S7 = ENDING_MAPS.find((m) => m.id === 'largo7')!, z7 = zonesOf(S7.sq), every: Record<string, Proof> = Object.fromEntries(z7.wins.map((_, i) => [z7.at.indexOf(i), 1 as const]));
-  const lit = cleanEndings({ v: 1, maps: { largo7: { p: every, n: 0, best: 4 } } })!;
-  check(isLit(S7, lit.maps.largo7) && lit.maps.largo7.z === (1 << z7.wins.length) - 1, 'progress from before the zones counts for them');
-  const again = mergeEndings(lit, { v: 1, maps: { largo7: { p: {}, n: 1, best: 4 } }, cases: {} });
-  check(Object.keys(again.maps.largo7.p).length === 0 && isLit(S7, again.maps.largo7), 'the fog put back does not put a lit map out');
-  check(cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, z: 999 }, dos: { p: {}, n: 0, z: 'x' } } })!.maps.largo7 === undefined, 'zones that do not exist are dropped');
+  // the lessons stay lit when the fog comes back, on this device or on another
+  const S7 = ENDING_MAPS.find((m) => m.id === 'largo7')!, l7 = lessonsOf(S7), every: Record<string, Proof> = Object.fromEntries(l7.wins.map((_, i) => [l7.at.indexOf(i), 1 as const]));
+  const lit = cleanEndings({ v: 1, maps: { largo7: { p: every, n: 0 } } })!;
+  check(isLit(S7, lit.maps.largo7) && lit.maps.largo7.l === 2 ** l7.wins.length - 1, 'what is lit is written down');
+  const again = mergeEndings(lit, { v: 1, maps: { largo7: { p: {}, n: 1 } }, cases: {} });
+  check(Object.keys(again.maps.largo7.p).length === 0 && isLit(S7, again.maps.largo7) && fogOf(S7, again.maps.largo7).size > 0, 'the fog put back does not put a lit map out');
+  // progress from before the lessons: what was lit is still lit, and a map cleared then keeps its rule and its games
+  for (const m of ENDING_MAPS) {
+    const z = oldZones(m.sq), all = 2 ** (Math.max(...z) + 1) - 1, old = cleanEndings({ v: 1, maps: { [m.id]: { p: {}, n: 0, best: 4, z: all } } })!.maps[m.id];
+    check(isLit(m, old) && isKnown(m, old) && old.z === all && isLit(m, { p: {}, n: 3, l: old.l }), `${m.id}: lit before the lessons, lit now`);
+  }
+  check(!isLit(S7, cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, best: 4 } } })!.maps.largo7) && isKnown(S7, { p: {}, n: 0, best: 4 }), 'cleared before, but not lit: its rule stays known');
+  check(cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, z: 999, l: 99 }, dos: { p: {}, n: 0, l: 'x' } } })!.maps.largo7 === undefined, 'lessons that do not exist are dropped');
   const t1 = cleanEndings({ v: 1, maps: {}, cases: {}, trial: { lado: 3, corte: 9, all: 6, nada: 1 } })!, t2 = cleanEndings({ v: 1, maps: {}, cases: {}, trial: { lado: 5, torre: 0 } })!;
   check(JSON.stringify(t1.trial) === '{"lado":3,"all":6}' && JSON.stringify(mergeEndings(t1, t2).trial) === '{"lado":5,"torre":0,"all":6}', 'Desafío: the best of each, and only what exists');
-  const whole: EndingsDoc = { v: 1, cases: {}, maps: Object.fromEntries(ENDING_MAPS.filter((m) => m.group === 'lado').map((m) => [m.id, { p: {}, n: 0, best: 3, z: (1 << zonesOf(m.sq).wins.length) - 1 }])) };
+  const whole: EndingsDoc = { v: 1, cases: {}, maps: Object.fromEntries(ENDING_MAPS.filter((m) => m.group === 'lado').map((m) => [m.id, { p: {}, n: 0, l: 2 ** lessonsOf(m).wins.length - 1 }])) };
   check(groupLit('lado', whole) && !groupLit('corte', whole), 'a chapter is lit with all its maps');
 
   check(betterFlash([6, 10], [7, 60])![0] === 7 && betterFlash([7, 20], [7, 30])![1] === 20 && betterFlash(undefined, [1, 9])![0] === 1, 'Relámpago: more right answers, then less time');
@@ -173,7 +186,7 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   let odd = 0;
   for (let i = 0; i < 60; i++) for (const id of [...ENDING_GROUPS.map((g) => g.id), 'all']) {
     const round = trialRound(id, rnd), of = (x: string) => ENDING_MAPS.find((m) => m.id === x)!;
-    const right = round.length === trialSize(id) && new Set(round.map((x) => x.map + x.q)).size === round.length && round.every((x) => of(x.map).sq[x.q] === (x.wins ? 'w' : 'h'));
+    const right = round.length === trialSize(id) && new Set(round.map((x) => x.map + x.q)).size === round.length && round.every((x) => of(x.map).sq[x.q] === (x.wins ? 'w' : 'h') && lessonsOf(of(x.map)).at[x.q] >= 0);
     const from = id === 'all' ? new Set(round.map((x) => of(x.map).group)).size === ENDING_GROUPS.length : round.every((x) => of(x.map).group === id) && new Set(round.map((x) => x.map)).size === Math.min(TRIAL_SIZE, ENDING_MAPS.filter((m) => m.group === id).length);
     // no position that is over at once, and both sides in every round
     const alive = round.every((x) => { const m = of(x.map), p = { ...mapBase(m), [m.put]: x.q }; return p.t === 1 || !rookMoves(p).some((y) => y.x === 'r' || (!y.pr && inCheck(y.N) && !rookMoves(y.N).length)); });
@@ -192,7 +205,7 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
         if (!moves.length) { over = true; break; }
         // the player: a move that keeps the result, and for White one that gets closer (the pawn, a rook taken, not seen before)
         const good = moves.filter((x) => ref.after(x) === (side === 0));
-        const mv = p.t === side ? good.find((x) => x.pr || x.x) ?? good.find((x) => x.pc === 'p') ?? good.sort((x, y) => (seen[JSON.stringify(x.N)] ?? 0) - (seen[JSON.stringify(y.N)] ?? 0) || rnd() - 0.5)[0] : ref.reply(p, seen, false, rnd)!;
+        const mv = p.t === side ? good.find((x) => x.pr || x.x) ?? good.find((x) => x.pc === 'p') ?? good.sort((x, y) => (seen[JSON.stringify(x.N)] ?? 0) - (seen[JSON.stringify(y.N)] ?? 0) || rnd() - 0.5)[0] : mind.best(p, seen, 1e9, 2)!;
         if (!mv) { stuck++; break; }
         p = mv.N; n++;
         seen[JSON.stringify(p)] = (seen[JSON.stringify(p)] ?? 0) + 1;

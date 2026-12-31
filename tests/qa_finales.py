@@ -1,5 +1,5 @@
-"""«Finales» in the browser: every map opened by proving squares with both sides and the three levels, then lit (one of
-each zone), a real game, the route and the fog, Desafío (locked, a chapter's round, the final one), Relámpago, the progress on the account, and nothing off screen on phones, tablets and desktop.
+"""«Finales» in the browser: every map lit by proving a square of each lesson with both sides, the real games, the
+route and the fog, Desafío (locked, a chapter's round with its clock, the final one), Relámpago, the progress on the account, and nothing off screen on phones, tablets and desktop.
 
 Run against `npm run dev` (DEV_FAKE_LICHESS=1):  python3 tests/qa_finales.py [outdir] [--quick]
 """
@@ -52,13 +52,14 @@ def btn(pg, text):
 def prove(pg, slip_at=-1):
     """Play the square (or the real game) to its end with moves that keep the result; `slip_at`: one that does not."""
     slips = n = idle = 0
+    pg.evaluate('() => FN.fresh()')
     side = 1 if 'NEGRAS' in pg.locator('.fn-panel h2').inner_text().upper() else 0
     while True:
         s = state(pg)
         h = s['h'].lower()
         if 'demostrada' in h or 'salvada' in h:
             return side, n, slips
-        if 'se escapó' in h:
+        if 'se escapó' in h or 'triple' in h:
             slips += 1; btn(pg, 'Volver a esa jugada').click(); continue
         mv = pg.evaluate('([a, t, bad]) => FN.pick(a, t, bad)', [s['at'], side, slip_at >= 0 and n >= slip_at and not slips]) if s['turn'] == 'you' else None
         if not mv:
@@ -73,16 +74,24 @@ def prove(pg, slip_at=-1):
         idle = 0; click(pg, mv[1]); n += 1
 
 
+def begin(pg, shot=''):
+    """Desafío waits for the player to start it."""
+    if shot: pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/{shot}.png')
+    pg.locator('.fn-panel .btn.primary:not([disabled])').click(timeout=20000); pg.wait_for_selector('.fn-panel[data-turn]')
+
+
 def trial(pg, slip=-1):
     """Play a round of Desafío; `slip`: the position to spoil. Returns the score shown."""
     for k in range(6):
         bad = done = idle = 0
+        pg.evaluate('() => FN.fresh()')
         while True:
             pg.wait_for_timeout(30)
             if pg.locator('.fn-score').count(): return pg.locator('.fn-score').inner_text()
             s = state(pg)
             h = s['h'].lower()
             if 'posición' not in h: break
+            if s['turn'] == 'you' and not pg.locator('.fn-clock.active').count() and state(pg)['turn'] == 'you' and not pg.locator('.fn-clock.active').count(): problems.append('Desafío: no clock running')
             if s['turn'] != 'you': idle += 1
             else:
                 side = 1 if 'negras' in s['t'].lower() else 0
@@ -100,10 +109,21 @@ def trial(pg, slip=-1):
     return pg.locator('.fn-score').inner_text() if pg.locator('.fn-score').count() else 'no score'
 
 
+def whole(pg, n, t=''):
+    """Rounds until one is passed whole: this player always keeps the result, but may still go round in circles."""
+    for _ in range(6):
+        if f'{n} de {n}' in t: break
+        btn(pg, 'Otro desafío').click(); begin(pg); t = trial(pg); print('   again:', t)
+    return t
+
+
 key = new_key('finales')
 WHO = 'Fin' + key[-8:]   # an account of its own: the progress belongs to the account, not to the repertoire
 make_world('Finales QA', key, [('Benko', 'b', [('l1', 'd2d4 g8f6 c2c4 c7c5')])])
-FAST = "const st = window.setTimeout; window.setTimeout = (f, t, ...a) => st(f, (t || 0) / (window.__slow ? 1 : 20), ...a);"
+FAST = "const st = window.setTimeout; window.setTimeout = (f, t, ...a) => st(f, (t || 0) / (window.__slow || t > 3000 ? 1 : 20), ...a);"
+# Trayner does not think for long here
+FAST += "const now = performance.now.bind(performance); window.__skip = 0; performance.now = () => now() + window.__skip;"
+FAST += "const pm = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m, ...a) { if (m && m.ms && window.__puppet) { const [a, b] = window.__puppet; st(() => this.onmessage({ data: { id: m.id, from: m.P.k, to: m.P.k === a ? b : a } }), 5); return; } return pm.call(this, m && m.ms && !window.__slow ? { ...m, ms: 20 } : m, ...a); };"
 
 with sync_playwright() as p:
     b = p.chromium.launch(**({'executable_path': CHROME} if CHROME else {}))
@@ -134,39 +154,31 @@ with sync_playwright() as p:
     random.seed(5)
     for i, mid in enumerate(ids[:3] if QUICK else ids):
         pg.locator(f'.fn-tile[data-map={mid}]').click(); pg.wait_for_selector('.fn-board square.fn-fog', state='attached')
-        pg.locator('#fn-level button').nth(i % 3).click()
+        if pg.locator('.fn-top .fn-hard').inner_text().strip().lower() != 'dificultad': problems.append(f'{mid}: the difficulty has no name')
+        lessons = pg.locator('.fn-zone-row .fn-zones i').count(); single = False
         if i == 0: pg.screenshot(path=f'{OUT}/map0.png')
         done = []
-        for n in range(14):
+        for n in range(8):
             fog = pg.eval_on_selector_all('.fn-board square.fn-fog', 'e => e.map((x) => x.cgKey)')
             if not fog: break
-            q = random.choice(fog); click(pg, q)
-            btn(pg, 'Aguanta').wait_for()
-            if i == 0 and n == 0: pg.screenshot(path=f'{OUT}/bet.png')
-            pg.wait_for_selector('.fn-panel .fn-b-hold:not([disabled])', timeout=20000)
-            btn(pg, 'Cae' if n % 2 else 'Aguanta').click()
+            q = random.choice(fog); single = 'solo quedan' in pg.locator('.fn-panel').inner_text(); click(pg, q)
+            if single: pg.locator('.fn-panel .btn.primary:not([disabled])').wait_for(timeout=20000); btn(pg, 'Jugar').click()
+            else:
+                btn(pg, 'Aguanta').wait_for()
+                if i == 0 and n == 0: pg.screenshot(path=f'{OUT}/bet.png')
+                pg.wait_for_selector('.fn-panel .fn-b-hold:not([disabled])', timeout=20000)
+                btn(pg, 'Cae' if n % 2 else 'Aguanta').click()
             if i == 0 and n == 0: pg.wait_for_timeout(80); pg.screenshot(path=f'{OUT}/play.png')
             r = prove(pg, -1 if any(d[3] for d in done) else 1); done.append((q, 'BN'[r[0]], r[1], r[2]))
             if r[1] < 0: problems.append(f'{mid} {q}: stuck'); pg.screenshot(path=f'{OUT}/stuck.png'); break
             if i == 1 and n == 0: pg.wait_for_timeout(30); pg.screenshot(path=f'{OUT}/end.png')
             if not pg.locator('.fn-panel [data-next]').count(): problems.append(f'{mid}: no way to the next one after a square')
             pg.locator('.fn-panel .btn.primary').click()
-        t = pg.locator('.fn-panel h2').inner_text()
-        if t.lower() not in ('mapa completo', 'final iluminado'): problems.append(f'{mid}: not cleared ({t})')
-        # a grey square of each zone left: with the last one, the map is lit
-        if i == 0: pg.screenshot(path=f'{OUT}/grey.png')
-        extra = 0
-        while pg.locator('.fn-panel h2').inner_text().lower() != 'final iluminado' and extra < 6:
-            grey = pg.evaluate("() => { const z = [...document.querySelectorAll('.fn-board square.fn-dim')].map((x) => x.cgKey); return z.filter((q) => z.some((o) => o !== q && Math.max(Math.abs(o.charCodeAt(0) - q.charCodeAt(0)), Math.abs(o[1] - q[1])) === 1)); }")
-            if not grey: problems.append(f'{mid}: not lit, and nothing grey'); break
-            if i == 1 and extra == 0: pg.screenshot(path=f'{OUT}/grey1.png')
-            click(pg, grey[0]); btn(pg, 'Jugar').click(); r = prove(pg); extra += 1
-            if r[1] < 0: problems.append(f'{mid} {grey[0]}: stuck'); break
-            pg.locator('.fn-panel .btn.primary').click(); pg.wait_for_timeout(30)
         if pg.locator('.fn-panel h2').inner_text().lower() != 'final iluminado': problems.append(f'{mid}: not lit')
-        if pg.locator('.fn-board square.fn-dim').count(): problems.append(f'{mid}: lit, with grey squares')
+        if len(done) != lessons: problems.append(f'{mid}: {len(done)} squares for {lessons} lessons')
+        if pg.locator('.fn-board square.fn-easy').count(): problems.append(f'{mid}: lit, with faint squares')
         if not any(d[3] for d in done): problems.append(f'{mid}: the slip was not caught')
-        print(mid, 'FMD'[i % 3], done, '+', extra)
+        print(mid, done)
         if i == 0: pg.wait_for_timeout(200); pg.screenshot(path=f'{OUT}/full.png', full_page=False)
         # the real games of the map
         for c in range(3 if i < 3 or not QUICK else 1):
@@ -174,23 +186,43 @@ with sync_playwright() as p:
             if r[1] < 0: problems.append(f'{mid} case {c}: stuck'); break
             if i == 0 and c == 0: pg.screenshot(path=f'{OUT}/case.png')
             btn(pg, 'Volver al mapa').click()
+        if i == 0:   # going round in circles does not win
+            pg.evaluate('() => { window.__puppet = [15, 23]; FN.fresh(); }')   # the black king between h2 and h3
+            click(pg, 'h2'); btn(pg, 'Jugar').click(); told = False
+            for _ in range(60):
+                st = state(pg)
+                if 'triple' in st['h'].lower(): told = True; break
+                if st['turn'] != 'you': continue
+                mv = pg.evaluate('([a, t]) => FN.pick(a, t, false, true)', [st['at'], 0])
+                if mv: click(pg, mv[0]); click(pg, mv[1])
+                elif 'demostrada' in st['h'].lower(): break
+            pg.evaluate('() => { window.__puppet = null; }'); pg.screenshot(path=f'{OUT}/round.png')
+            if not told: problems.append(f'three times the same position, and nothing said ({st["h"]})')
+            else: btn(pg, 'Volver a esa jugada').click(); btn(pg, 'Dejarlo').click()
         pg.locator('.fn-top .icon-btn').click(); pg.wait_for_selector('.fn-tile')
         if not pg.locator(f'.fn-tile.lit[data-map={mid}] .fn-foil').count(): problems.append(f'{mid}: its tile is not holographic')
         if i == 2:   # the first chapter: its number, and no other
             pg.locator('.fn-trial').scroll_into_view_if_needed(); pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/trial_one.png')
             on = pg.locator('.fn-numeral:not([disabled]) b').all_inner_texts()
             if on != ['I'] or not pg.locator('.fn-final[disabled]').count(): problems.append(f'after the first chapter: {on}')
-            pg.locator('.fn-numeral[data-trial=lado]').click(); pg.wait_for_selector('.fn-panel[data-turn]'); pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/trial_play.png')
+            pg.locator('.fn-numeral[data-trial=lado]').click(); begin(pg, 'trial_ready'); pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/trial_play.png')
             t = trial(pg, 1); print('Desafío I:', t)
-            if '4 de 5' not in t: problems.append(f'Desafío I with a slip: {t}')
+            if t[:1] not in '01234': problems.append(f'Desafío I with a slip: {t}')
             pg.screenshot(path=f'{OUT}/trial_score.png')
-            btn(pg, 'Otro desafío').click(); t = trial(pg); print('Desafío I:', t)
+            t = whole(pg, 5)
             if '5 de 5' not in t: problems.append(f'Desafío I: {t}')
-            btn(pg, 'Todos los mapas').click(); pg.wait_for_selector('.fn-numeral')
+            # the clock: out of time, the position is lost
+            btn(pg, 'Otro desafío').click(); begin(pg)
+            for _ in range(200):
+                if state(pg)['turn'] == 'you': break
+            pg.evaluate('() => { window.__skip = 125000; }'); pg.wait_for_timeout(250)
+            t = pg.locator('.fn-panel').inner_text(); pg.screenshot(path=f'{OUT}/trial_time.png')
+            if 'acabó el tiempo' not in t.lower() or pg.locator('.fn-saved i.no').count() != 1: problems.append(f'Desafío: out of time, and it says {t[:80]!r}')
+            pg.locator('.fn-top .icon-btn').click(); pg.wait_for_selector('.fn-numeral')
             if not pg.locator('.fn-numeral.won[data-trial=lado]').count(): problems.append('Desafío I: passed, but not shown')
     pg.screenshot(path=f'{OUT}/list1.png')
     if not QUICK:
-        pg.locator('.fn-final:not([disabled])').click(); t = trial(pg); print('Desafío final:', t)
+        pg.locator('.fn-final:not([disabled])').click(); begin(pg); t = trial(pg); print('Desafío final:', t); t = whole(pg, 6, t)
         if '6 de 6' not in t: problems.append(f'Desafío final: {t}')
         btn(pg, 'Todos los mapas').click(); pg.wait_for_selector('.fn-numeral'); pg.locator('.fn-trial').scroll_into_view_if_needed(); pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/trial_all.png')
     # Relámpago
@@ -206,8 +238,8 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1500)
     # the account has it: another device sees the same
     c2 = new_context(b, 1280, 800); p2 = c2.new_page(); p2.on('pageerror', lambda e: errors.append(str(e)))
-    enter_with_key(p2, key, WHO); p2.locator('.tab', has_text='Finales').click(); p2.wait_for_selector('.fn-tile.full', timeout=8000)
-    n1, n2 = pg.evaluate("() => JSON.stringify(Object.entries(localStorage).find(([k]) => k.startsWith('traynsko:endings:') && !k.endsWith('-')))"), p2.locator('.fn-tile.full').count()
+    enter_with_key(p2, key, WHO); p2.locator('.tab', has_text='Finales').click(); p2.wait_for_selector('.fn-tile.lit', timeout=8000)
+    n1, n2 = pg.evaluate("() => JSON.stringify(Object.entries(localStorage).find(([k]) => k.startsWith('traynsko:endings:') && !k.endsWith('-')))"), p2.locator('.fn-tile.lit').count()
     want = 3 if QUICK else len(ids)
     if n2 != want: problems.append(f'second device: {n2} maps, not {want}')
     if p2.locator('.fn-tile.lit').count() != want or not p2.locator('.fn-numeral.won[data-trial=lado]').count(): problems.append('second device: the lit maps or Desafío are missing')

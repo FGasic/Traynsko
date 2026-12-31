@@ -1,10 +1,12 @@
 // Finales on this device: the referee's tables (fetched once per pawn square) and the progress, kept here and in the account.
-import { referee, unpackShared, unpackSquare, type Referee, type RookTables } from '../../shared/rookEnding';
+import { referee, rookMoves, unpackShared, unpackSquare, type Referee, type RookMove, type RookPos, type RookTables } from '../../shared/rookEnding';
+import { tenacity, type Tenacity } from '../../shared/tenacity';
 import { cleanEndings, emptyEndings, mergeEndings, type EndingsDoc } from '../../shared/endings';
 import { api } from './api';
 import { prefs } from './prefs';
 
 declare const __FINALES__: string;
+declare const __TRAYNER_WORKER__: string;
 
 const tables: RookTables = {};
 const asked = new Map<string, Promise<void>>();
@@ -31,6 +33,47 @@ function table(name: string): Promise<void> {
 export async function loadReferee(pawns: number[]): Promise<Referee> {
   await Promise.all([table('rr'), ...pawns.map((p) => table(String(p)))]);
   return (ref ??= referee(tables));
+}
+
+/* ---------- Trayner ---------- */
+/** how long he may look ahead, and how long the worker is waited for */
+const THINK = 700, PATIENCE = 4000;
+let worker: Worker | null = null, broken = false, asks = 0;
+let mind: Tenacity | null = null;
+const given = new Set<string>();
+const waiting = new Map<number, (m: { from: number; to: number } | null) => void>();
+
+function thinker(): Worker | null {
+  if (worker || broken) return worker;
+  try {
+    worker = new Worker(__TRAYNER_WORKER__);
+    worker.onmessage = (e: MessageEvent<{ id: number; from: number; to: number; error?: string }>) => { waiting.get(e.data.id)?.(e.data.error ? null : e.data); };
+    worker.onerror = () => { broken = true; worker = null; for (const f of [...waiting.values()]) f(null); };
+  } catch { broken = true; }
+  return worker;
+}
+/** Get him ready before his first move. */
+export function wakeTrayner() {
+  const w = thinker(), fresh = Object.fromEntries(Object.entries(tables).filter(([k]) => !given.has(k)));
+  if (!w || !Object.keys(fresh).length) return;
+  w.postMessage({ tables: fresh });
+  for (const k of Object.keys(fresh)) given.add(k);
+}
+/**
+ * Trayner's move: of those that keep the result, the one that makes a 2200 most likely to let it go (shared/tenacity.ts).
+ * He thinks in a worker; without one, here and for less long.
+ */
+export async function traynerMove(P: RookPos, seen: Record<string, number>): Promise<RookMove | null> {
+  wakeTrayner();
+  const id = ++asks, w = worker;
+  const m = w && await new Promise<{ from: number; to: number } | null>((done) => {
+    const late = setTimeout(() => done(null), PATIENCE);
+    waiting.set(id, (x) => { clearTimeout(late); done(x); });
+    w.postMessage({ id, P, seen, ms: THINK });
+  });
+  waiting.delete(id);
+  const all = rookMoves(P), found = m && all.find((x) => x.from === m.from && x.to === m.to);
+  return found || (all.length ? (mind ??= tenacity(tables, ref ??= referee(tables))).best(P, seen, 40, 3) : null);
 }
 
 /* ---------- progress ---------- */
