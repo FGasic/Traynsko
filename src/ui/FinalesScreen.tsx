@@ -3,6 +3,9 @@
  * there and proves it against Trayner, with either side; each proof clears the fog around it, and a cleared map gives
  * its rule in one sentence, real games to try it on, and a place in «Relámpago».
  *
+ * As in the Atlas, it is a collection: a cleared square stays grey until one of its zone is defended or won on the
+ * board, and a map with every zone lit is holographic. A chapter lit whole opens its number in «Desafío», at the end.
+ *
  * Every move is judged by exact tables (shared/rookEnding.ts): a slip is a move that changes the result, never one
  * that a book would not play.
  */
@@ -17,8 +20,11 @@ import { prefs } from '../lib/prefs';
 import { keepEndings, loadReferee, localEndings, syncEndings } from '../lib/endings';
 import { api } from '../lib/api';
 import { inCheck, posKey, rookFen, rookMoves, sqName, sqOf, type Referee, type RookMove, type RookPos } from '../../shared/rookEnding';
-import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, mapBase, mapById, tablesFor, type EndingCase, type EndingMap } from '../../shared/endingsData';
-import { betterFlash, cleared, flashRound, kingSteps, mapSize, mergeEndings, onFrontier, type EndingsDoc, type FlashItem, type Proof } from '../../shared/endings';
+import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, hardness, mapBase, mapById, tablesFor, type EndingCase, type EndingMap } from '../../shared/endingsData';
+import {
+  TRIAL_HOLD, betterFlash, cleared, flashRound, groupLit, isLit, kingSteps, litMask, litZones, mapSize, mergeEndings, onFrontier, trialRound, trialSize, zonesOf,
+  type EndingsDoc, type FlashItem, type Proof, type TrialItem,
+} from '../../shared/endings';
 
 interface Props {
   userId: string | null;
@@ -38,11 +44,15 @@ const LEVELS: { name: string; what: string }[] = [
 ];
 /** the map open when the section was left, to come back to it */
 let lastOpen: string | null = null;
+/** how the next one is chosen: in order (the route) or at random (into the fog) */
+type Way = 'ruta' | 'niebla';
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
 export function FinalesScreen({ userId, boardTheme, coords, active, onAuthError }: Props) {
   const [doc, setDoc] = useState<EndingsDoc>(() => localEndings(userId));
   const [open, setOpenState] = useState<string | null>(lastOpen);
-  const setOpen = (id: string | null) => { lastOpen = id === 'flash' ? null : id; setOpenState(id); };
+  const setOpen = (id: string | null) => { lastOpen = id && mapById(id) ? id : null; setOpenState(id); };
+  const [way, setWay] = useState<Way>(prefs.endingsWay);
   const docRef = useRef(doc);
   docRef.current = doc;
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -78,6 +88,15 @@ export function FinalesScreen({ userId, boardTheme, coords, active, onAuthError 
   };
 
   const full = ENDING_MAPS.filter((m) => doc.maps[m.id]?.best).map((m) => m.id);
+  /** The next map, one still to light while there is any. */
+  const go = (w: Way, from?: string) => {
+    const at = ENDING_MAPS.findIndex((m) => m.id === from), rest = [...ENDING_MAPS.slice(at + 1), ...ENDING_MAPS.slice(0, Math.max(0, at))];
+    const dark = rest.filter((m) => !isLit(m, doc.maps[m.id])), pool = dark.length ? dark : rest;
+    prefs.saveEndingsWay(w);
+    setWay(w);
+    setOpen(pool[w === 'ruta' ? 0 : Math.floor(Math.random() * pool.length)].id);
+  };
+  const trial = open?.startsWith('trial:') ? open.slice(6) : null, trialOpen = !!trial && (trial === 'all' ? ENDING_GROUPS.every((g) => groupLit(g.id, doc)) : groupLit(trial, doc));
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { top.current?.closest('.screen')?.scrollTo(0, 0); }, [open]);
 
@@ -87,35 +106,56 @@ export function FinalesScreen({ userId, boardTheme, coords, active, onAuthError 
       {open === 'flash' && full.length > 0 ? (
         <FlashView ids={full} best={doc.flash} theme={boardTheme} coords={coords} active={active} onBack={() => setOpen(null)}
           onRound={(r) => change({ ...docRef.current, flash: betterFlash(docRef.current.flash, r) })} />
+      ) : trial && trialOpen ? (
+        <TrialView key={trial} id={trial} best={doc.trial?.[trial]} theme={boardTheme} coords={coords} active={active} onBack={() => setOpen(null)}
+          onRound={(n) => change({ ...docRef.current, trial: { ...docRef.current.trial, [trial]: Math.max(n, docRef.current.trial?.[trial] ?? 0) } })} />
       ) : map ? (
-        <MapView key={map.id} map={map} doc={doc} theme={boardTheme} coords={coords} active={active} onBack={() => setOpen(null)} onOpen={setOpen}
+        <MapView key={map.id} map={map} doc={doc} theme={boardTheme} coords={coords} active={active} way={way} onBack={() => setOpen(null)} onNext={() => go(way, map.id)}
           onDoc={(f) => change(f(docRef.current))} />
       ) : (
-        <Overview doc={doc} full={full} onOpen={setOpen} />
+        <Overview doc={doc} full={full} onOpen={setOpen} onGo={go} />
       )}
     </div>
   );
 }
 
 /* ---------- every map ---------- */
-function Mini({ map, open }: { map: EndingMap; open: Set<number> }) {
+/** The map in small: fog, what is cleared (grey until its zone is lit) and what is lit. */
+function Mini({ map, open, mask, all }: { map: EndingMap; open: Set<number>; mask: number; all: boolean }) {
+  const { at } = zonesOf(map.sq);
   const path = (want: (q: number) => boolean) => {
     let d = '';
     for (let q = 0; q < 64; q++) if (want(q)) d += `M${q & 7} ${7 - (q >> 3)}h1v1h-1z`;
     return d;
   };
+  const lit = (q: number) => open.has(q) && (all || (at[q] >= 0 && ((mask >> at[q]) & 1) === 1));
   return (
     <svg class="fn-mini" viewBox="0 0 8 8" aria-hidden="true" shape-rendering="crispEdges">
       <rect width="8" height="8" class="fn-m-out" />
       <path class="fn-m-fog" d={path((q) => map.sq[q] !== '.' && !open.has(q))} />
-      <path class="fn-m-hold" d={path((q) => map.sq[q] === 'h' && open.has(q))} />
-      <path class="fn-m-win" d={path((q) => map.sq[q] === 'w' && open.has(q))} />
+      <path class="fn-m-dim" d={path((q) => map.sq[q] !== '.' && open.has(q) && !lit(q))} />
+      <path class="fn-m-hold" d={path((q) => map.sq[q] === 'h' && lit(q))} />
+      <path class="fn-m-win" d={path((q) => map.sq[q] === 'w' && lit(q))} />
     </svg>
   );
 }
+/** One mark per zone: grey until it is defended (½) or won (1) on the board. */
+function Zones({ map, zones }: { map: EndingMap; zones: boolean[] }) {
+  const { wins } = zonesOf(map.sq);
+  return (
+    <span class="fn-zones" role="img" aria-label={tr('Zonas iluminadas: {0} de {1}', zones.filter(Boolean).length, zones.length)}>
+      {zones.map((on, i) => <i class={on ? (wins[i] ? 'w' : 'h') : ''}>{on ? (wins[i] ? '1' : '½') : ''}</i>)}
+    </span>
+  );
+}
+function Hard({ map }: { map: EndingMap }) {
+  const n = hardness(map);
+  return <span class="fn-hard" role="img" aria-label={tr('Dificultad: {0} de 3', n)} title={tr('Dificultad: {0} de 3', n)}>{[1, 2, 3].map((k) => <span class={k <= n ? 'on' : ''}><Icon name="rook" size={15} /></span>)}</span>;
+}
 
-function Overview({ doc, full, onOpen }: { doc: EndingsDoc; full: string[]; onOpen(id: string): void }) {
-  const next = ENDING_MAPS.find((m) => !full.includes(m.id));
+function Overview({ doc, full, onOpen, onGo }: { doc: EndingsDoc; full: string[]; onOpen(id: string): void; onGo(w: Way): void }) {
+  const lit = ENDING_MAPS.filter((m) => isLit(m, doc.maps[m.id])).length, begun = Object.keys(doc.maps).length > 0;
+  const open = ENDING_GROUPS.map((g) => groupLit(g.id, doc)), all = open.every(Boolean);
   return (
     <>
       <header class="page-head">
@@ -124,36 +164,63 @@ function Overview({ doc, full, onOpen }: { doc: EndingsDoc; full: string[]; onOp
           <h1>{tr('Finales')}</h1>
           <p class="lede">{tr('Cada final es un mapa con niebla. Coloca una pieza, di si el negro aguanta y demuéstralo contra Trayner.')}</p>
         </div>
-        <div class="row-actions">
-          {full.length > 0 && <button type="button" class="btn ghost" onClick={() => onOpen('flash')}>{tr('Relámpago')}</button>}
-          {next && <button type="button" class="btn primary" onClick={() => onOpen(next.id)}>{full.length ? tr('Siguiente: {0}', tr(next.name)) : tr('Empezar')}</button>}
+        <div class="fn-ways">
+          <button type="button" class="btn primary" onClick={() => onGo('ruta')}><span>{tr('Seguir la ruta')}</span><small>{tr('En orden')}</small></button>
+          <button type="button" class="btn fn-mist" onClick={() => onGo('niebla')}><span>{tr('A la niebla')}</span><small>{tr('Al azar')}</small></button>
+          {full.length > 0 && <button type="button" class="btn ghost" onClick={() => onOpen('flash')}><span>{tr('Relámpago')}</span><small>{tr('Contrarreloj')}</small></button>}
         </div>
       </header>
-      {full.length > 0 && <p class="summary">{tr('{0} de {1} mapas completos.', full.length, ENDING_MAPS.length)}</p>}
-      {ENDING_GROUPS.map((g) => (
-        <section class="panel fn-group" key={g.id}>
+      {begun && <p class="summary">{tr('{0} de {1} finales iluminados.', lit, ENDING_MAPS.length)}</p>}
+      {ENDING_GROUPS.map((g, i) => (
+        <section class={`panel fn-group ${g.high ? 'high' : ''}`} key={g.id} data-group={g.id}>
           <div class="fn-group-head">
-            <h2 class="section-title">{tr(g.name)}</h2>
+            <h2 class="section-title"><span class={`fn-roman ${open[i] ? 'on' : ''}`}>{ROMAN[i]}</span> {tr(g.name)}</h2>
+            {g.high && <p class="fn-high">{tr('Alto nivel: el rey blanco ya está en la sexta, junto a su peón.')}</p>}
             <p class="help">{tr('Entre jugadores de 2400 o más, alguien falla aquí en {0} de cada 100 partidas.', g.fail)}</p>
           </div>
           <div class="fn-maps">
             {ENDING_MAPS.filter((m) => m.group === g.id).map((m) => {
-              const mp = doc.maps[m.id], sq = cleared(m, mp?.p), n = Object.keys(mp?.p ?? {}).length;
+              const mp = doc.maps[m.id], sq = cleared(m, mp?.p), zones = litZones(m, mp), on = zones.filter(Boolean).length, holo = isLit(m, mp);
               const cs = ENDING_CASES.filter((c) => c.map === m.id), done = cs.filter((c) => doc.cases[c.id]).length;
               return (
-                <button type="button" class={`fn-tile ${mp?.best ? 'full' : ''}`} key={m.id} data-map={m.id} onClick={() => onOpen(m.id)}>
-                  <Mini map={m} open={sq} />
+                <button type="button" class={`fn-tile ${mp?.best ? 'full' : ''} ${holo ? 'lit' : on ? '' : 'dark'}`} key={m.id} data-map={m.id} onClick={() => onOpen(m.id)}>
+                  <Mini map={m} open={sq} mask={litMask(m, mp)} all={holo} />
                   <span class="fn-tile-text">
                     <strong>{tr(m.name)}</strong>
-                    <span>{mp?.best ? (done < cs.length ? tr('Completo · {0} de {1} partidas reales', done, cs.length) : tr('Completo, con sus partidas reales')) : n ? tr('Empezado') : tr('Bajo la niebla')}</span>
+                    <span>{holo ? (done < cs.length ? tr('Iluminado · {0} de {1} partidas reales', done, cs.length) : tr('Iluminado, con sus partidas reales')) : on ? tr('Zonas iluminadas: {0} de {1}', on, zones.length) : tr('Bajo la niebla')}</span>
+                    <span class="fn-tile-row"><Zones map={m} zones={zones} /><Hard map={m} /></span>
                   </span>
+                  {holo && <span class="fn-foil" aria-hidden="true" />}
                 </button>
               );
             })}
           </div>
         </section>
       ))}
-      <p class="help small fn-source">{tr('Orden y porcentajes: 18.178 finales de torre y peón contra torre entre jugadores de 2400 o más, de bases públicas (1971–2026), comprobados con tablas exactas.')}</p>
+      <section class={`panel fn-trial ${open.some(Boolean) ? '' : 'dark'}`}>
+        <div class="fn-group-head">
+          <h2 class="section-title">{tr('Desafío')}</h2>
+          <p class="help">{tr('Posiciones directas, sin avisos ni vuelta atrás, como en el final de una partida. Ilumina un capítulo entero y se abre su número.')}</p>
+        </div>
+        <div class="fn-numerals">
+          {ENDING_GROUPS.map((g, i) => {
+            const best = doc.trial?.[g.id], size = trialSize(g.id);
+            return (
+              <button type="button" class={`fn-numeral ${open[i] ? 'open' : ''} ${best === size ? 'won' : ''}`} key={g.id} data-trial={g.id} disabled={!open[i]} onClick={() => onOpen(`trial:${g.id}`)}
+                aria-label={`${tr('Desafío')} ${ROMAN[i]}, ${tr(g.name)}. ${open[i] ? tr('{0} de {1}', best ?? 0, size) : tr('Bloqueado')}`}>
+                <b>{ROMAN[i]}</b>
+                <span>{open[i] ? `${best ?? 0}/${size}` : <Icon name="lock" size={16} />}</span>
+                {best === size && <span class="fn-foil" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+        <button type="button" class={`btn ${all ? 'primary' : ''} fn-final`} data-trial="all" disabled={!all} onClick={() => onOpen('trial:all')}>
+          {!all && <Icon name="lock" size={17} />}{tr('Desafío final')}{all && doc.trial?.all !== undefined ? ` · ${doc.trial.all}/${trialSize('all')}` : ''}
+        </button>
+        <p class="help small">{all ? tr('Una posición de cada capítulo, mezcladas.') : tr('El Desafío final se abre con toda la colección iluminada: {0} de {1} finales.', lit, ENDING_MAPS.length)}</p>
+      </section>
+      <p class="help small fn-source">{tr('Orden y porcentajes: finales de torre y peón contra torre entre jugadores de 2400 o más, de bases públicas (1971–2026), comprobados con tablas exactas. Las torres de cada mapa indican cuánto le cuesta a un jugador de 2200, simulado con Maia.')}</p>
     </>
   );
 }
@@ -174,20 +241,68 @@ interface Game extends Snap {
   /** Difícil: the first slip, kept until the end */
   hid: (Snap & { bad: RookMove; good: RookMove[] }) | null;
   bad: RookMove | null; good: RookMove[]; late: boolean;
+  /** half-moves without a capture or a pawn move */
+  calm: number;
 }
 type Mode =
   | { k: 'map'; out?: boolean }
   | { k: 'bet'; q: number }
   | { k: 'play'; g: Game }
   | { k: 'slip'; g: Game }
-  | { k: 'end'; g: Game; why: string; fresh: Set<number>; done: boolean };
+  /** `done`: the fog is gone; `zone`: a new zone lit; `holo`: with it, the whole map */
+  | { k: 'end'; g: Game; why: string; fresh: Set<number>; done: boolean; zone: boolean; holo: boolean };
 
 const cgSide = (t: 0 | 1) => (t ? 'black' : 'white') as 'black' | 'white';
 const key = (q: number) => sqName(q) as Key;
 
-function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
-  map: EndingMap; doc: EndingsDoc; theme: string; coords: boolean; active: boolean;
-  onBack(): void; onOpen(id: string): void; onDoc(f: (d: EndingsDoc) => EndingsDoc): void;
+/** The game after a move (no judging here). */
+function push(ref: Referee, g: Game, m: RookMove): Game {
+  const no = Math.floor(g.ply / 2) + 1, k = posKey(m.N);
+  if (m.x) sound.capture(); else if (!m.pr && inCheck(m.N)) sound.check(); else sound.move();
+  return {
+    ...g, hist: [...g.hist, (g.ply % 2 ? (g.hist.length ? '' : `${no}…`) : `${no}.`) + ref.san(g.P, m)], ply: g.ply + 1,
+    last: [m.from, m.to], P: m.N, seen: { ...g.seen, [k]: (g.seen[k] ?? 0) + 1 }, queen: m.pr, wait: false,
+    calm: m.pc === 'p' || m.x ? 0 : g.calm + 1,
+  };
+}
+/** A slip that was kept (Difícil and Desafío): the game back at the move before it. */
+function atSlip(g: Game): Game {
+  const h = g.hid!;
+  return { ...g, P: h.P, hist: h.hist, ply: h.ply, n: h.n, last: h.last, seen: h.seen, bad: h.bad, good: h.good, hid: null, queen: false, wait: false, late: true, slips: g.slips + 1 };
+}
+/** The moves that kept the result where `m` did not, those of the same piece first. */
+const keepers = (ref: Referee, g: Game, m: RookMove) => {
+  const want = g.side === 0;
+  return rookMoves(g.P).filter((x) => ref.after(x) === want).sort((x, y) => (x.pc === m.pc ? 0 : 1) - (y.pc === m.pc ? 0 : 1));
+};
+/** A game on the board. `mine`: the player may move; `slip`: with the move that let it go and the good ones. */
+function drawGame(a: Api, g: Game, mine: boolean, slip: boolean) {
+  const dests = new Map<Key, Key[]>();
+  if (mine) for (const m of rookMoves(g.P)) dests.set(key(m.from), [...(dests.get(key(m.from)) ?? []), key(m.to)]);
+  a.set({
+    fen: rookFen(g.P, g.queen), turnColor: cgSide(g.P.t), check: !g.queen && g.P.K >= 0 && inCheck(g.P) ? cgSide(g.P.t) : false,
+    lastMove: g.last ? [key(g.last[0]), key(g.last[1])] : undefined,
+    movable: { color: mine ? cgSide(g.side) : undefined, dests }, highlight: { custom: new Map() },
+  });
+  a.setAutoShapes(slip && g.bad ? [
+    { orig: key(g.bad.from), dest: key(g.bad.to), brush: 'red' },
+    ...g.good.slice(0, 4).map((m) => ({ orig: key(m.from), dest: key(m.to), brush: 'green' })),
+  ] : []);
+}
+/** What went wrong, in words: the move that let it go and the ones that kept it. */
+function SlipText({ g, referee }: { g: Game; referee: Referee }) {
+  const w = g.side === 0, good = g.good.slice(0, 4).map((m) => referee.san(g.P, m)).join(', '), more = g.good.length - 4;
+  return (
+    <>
+      <p>{g.late ? tr('Fue en tu jugada {0}.', g.n + 1) + ' ' : ''}{w ? tr('{0} suelta la victoria.', referee.san(g.P, g.bad!)) : tr('{0} pierde.', referee.san(g.P, g.bad!))}</p>
+      <p>{w ? tr('Ganaba: {0}', good) : tr('Aguantaba: {0}', good)}{more > 0 ? ' ' + tr('y {0} más', more) : ''}</p>
+    </>
+  );
+}
+
+function MapView({ map, doc, theme, coords, active, way, onBack, onNext, onDoc }: {
+  map: EndingMap; doc: EndingsDoc; theme: string; coords: boolean; active: boolean; way: Way;
+  onBack(): void; onNext(): void; onDoc(f: (d: EndingsDoc) => EndingsDoc): void;
 }) {
   const [mode, setMode] = useState<Mode>({ k: 'map' });
   const [level, setLevelState] = useState<Level>(prefs.endingsLevel);
@@ -211,6 +326,10 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
   const open = useMemo(() => cleared(map, proofs), [map.id, mp]);
   const size = mapSize(map.sq), left = size - open.size, all = left === 0, taken = Object.keys(proofs).length;
   const wins = (q: number) => map.sq[q] === 'w';
+  const zones = litZones(map, mp), litN = zones.filter(Boolean).length, holo = isLit(map, mp), at = zonesOf(map.sq).at;
+  /** cleared, but nothing of its zone has been played yet */
+  const grey = (q: number) => open.has(q) && (at[q] >= 0 ? !zones[at[q]] : !holo && !proofs[q]);
+  const anyGrey = [...open].some(grey);
 
   /* ---------- the board ---------- */
   const onSquare = (q: number) => {
@@ -231,21 +350,7 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
     const a = cg.current;
     if (!a) return;
     const g = mode.k === 'play' || mode.k === 'slip' || (mode.k === 'end' && mode.g.c) ? mode.g : null;
-    if (g) {
-      const mineTurn = mode.k === 'play' && !g.wait && g.P.t === g.side;
-      const dests = new Map<Key, Key[]>();
-      if (mineTurn) for (const m of rookMoves(g.P)) dests.set(key(m.from), [...(dests.get(key(m.from)) ?? []), key(m.to)]);
-      a.set({
-        fen: rookFen(g.P, g.queen), turnColor: cgSide(g.P.t), check: !g.queen && g.P.K >= 0 && inCheck(g.P) ? cgSide(g.P.t) : false,
-        lastMove: g.last ? [key(g.last[0]), key(g.last[1])] : undefined,
-        movable: { color: mineTurn ? cgSide(g.side) : undefined, dests }, highlight: { custom: new Map() },
-      });
-      a.setAutoShapes(mode.k === 'slip' && g.bad ? [
-        { orig: key(g.bad.from), dest: key(g.bad.to), brush: 'red' },
-        ...g.good.slice(0, 4).map((m) => ({ orig: key(m.from), dest: key(m.to), brush: 'green' })),
-      ] : []);
-      return;
-    }
+    if (g) { drawGame(a, g, mode.k === 'play' && !g.wait && g.P.t === g.side, mode.k === 'slip'); return; }
     const q = mode.k === 'bet' ? mode.q : mode.k === 'end' ? mode.g.q! : -1;
     const custom = new Map<Key, string>();
     const stands = new Set(Object.values(map.set));
@@ -253,12 +358,12 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
       if (map.sq[s] === '.') { if (!stands.has(sqName(s))) custom.set(key(s), 'fn-out'); continue; }
       if (!open.has(s)) { custom.set(key(s), 'fn-fog'); continue; }
       const z = proofs[s];
-      custom.set(key(s), [wins(s) ? 'fn-win' : 'fn-hold', s === q ? 'fn-bare' : '', z === 1 ? 'fn-ok' : z === 2 ? 'fn-weak' : '',
+      custom.set(key(s), [wins(s) ? 'fn-win' : 'fn-hold', s === q ? 'fn-bare' : '', grey(s) ? 'fn-dim' : '', z === 1 ? 'fn-ok' : z === 2 ? 'fn-weak' : '',
         mode.k === 'end' && mode.fresh.has(s) ? `fn-new fn-d${Math.min(3, kingSteps(s, q))}` : ''].filter(Boolean).join(' '));
     }
     a.set({ fen: rookFen({ ...base, [map.put]: q }), turnColor: cgSide(map.turn), check: false, lastMove: undefined, movable: { color: undefined, dests: new Map() }, highlight: { custom } });
     a.setAutoShapes([]);
-  }, [mode, open, ready]);
+  }, [mode, open, litN, ready]);
 
   /* ---------- playing ---------- */
   function start(from: { q: number; said: boolean | null } | { c: EndingCase }) {
@@ -268,18 +373,9 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
     const g: Game = {
       P, hist: [], ply: P.t, n: 0, last: null, seen: {}, q: c ? null : (from as { q: number }).q, c,
       side: ref.wins(P) ? 0 : 1, goal: c ? caseGoal(c) : map.goal, level, slips: 0, said: c ? null : (from as { said: boolean | null }).said,
-      wait: false, queen: false, hid: null, bad: null, good: [], late: false,
+      wait: false, queen: false, hid: null, bad: null, good: [], late: false, calm: 0,
     };
     if (P.t !== g.side) trayner(g); else setMode({ k: 'play', g });
-  }
-  /** The game after a move (no judging here). */
-  function push(g: Game, m: RookMove): Game {
-    const no = Math.floor(g.ply / 2) + 1, k = posKey(m.N);
-    if (m.x) sound.capture(); else if (!m.pr && inCheck(m.N)) sound.check(); else sound.move();
-    return {
-      ...g, hist: [...g.hist, (g.ply % 2 ? (g.hist.length ? '' : `${no}…`) : `${no}.`) + ref!.san(g.P, m)], ply: g.ply + 1,
-      last: [m.from, m.to], P: m.N, seen: { ...g.seen, [k]: (g.seen[k] ?? 0) + 1 }, queen: m.pr, wait: false,
-    };
   }
   function trayner(g0: Game) {
     const g = { ...g0, wait: true };
@@ -287,7 +383,7 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
     timer.current = setTimeout(() => {
       const m = ref!.reply(g.P, g.seen, g.level === 0);
       if (!m) return g.hid ? late(g) : finish(g, tr('Ahogado: tablas.'));
-      const n = push(g, m), P = n.P, a = m.pr ? [] : rookMoves(P);
+      const n = push(ref!, g, m), P = n.P, a = m.pr ? [] : rookMoves(P);
       if (n.hid) return !a.length || P.r < 0 || P.p < 0 || P.R < 0 ? late(n) : setMode({ k: 'play', g: n });
       if (n.side === 1) {
         if (!a.length) return finish(n, tr('Ahogado: tablas.'));
@@ -298,18 +394,17 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
   }
   /** Difícil: back to the slip that was kept. */
   function late(g: Game) {
-    const h = g.hid!;
     sound.wrong();
-    setMode({ k: 'slip', g: { ...g, P: h.P, hist: h.hist, ply: h.ply, n: h.n, last: h.last, seen: h.seen, bad: h.bad, good: h.good, hid: null, queen: false, wait: false, late: true, slips: g.slips + 1 } });
+    setMode({ k: 'slip', g: atSlip(g) });
   }
   function mine(g: Game, m: RookMove) {
     const want = g.side === 0;
     if (!g.hid && ref!.after(m) !== want) {
-      const good = rookMoves(g.P).filter((x) => ref!.after(x) === want).sort((x, y) => (x.pc === m.pc ? 0 : 1) - (y.pc === m.pc ? 0 : 1));
+      const good = keepers(ref!, g, m);
       if (g.level !== 2) { sound.wrong(); setMode({ k: 'slip', g: { ...g, bad: m, good, late: false, slips: g.slips + 1 } }); return; }
       g = { ...g, hid: { P: g.P, hist: g.hist, ply: g.ply, n: g.n, last: g.last, seen: g.seen, bad: m, good } };
     }
-    const n = { ...push(g, m), n: g.n + 1 }, P = n.P;
+    const n = { ...push(ref!, g, m), n: g.n + 1 }, P = n.P;
     if (n.hid) {
       const over = m.pr || P.p < 0 || P.R < 0 || P.r < 0 || (n.side ? n.n >= HOLD : n.n >= n.hid.n + 5) || !rookMoves(P).length;
       return over ? late(n) : trayner(n);
@@ -332,24 +427,27 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
     if (g.c) {
       const id = g.c.id;
       onDoc((d) => ({ ...d, cases: { ...d.cases, [id]: Math.min(d.cases[id] ?? 3, z) as Proof } }));
-      setMode({ k: 'end', g, why, fresh: new Set(), done: false });
+      setMode({ k: 'end', g, why, fresh: new Set(), done: false, zone: false, holo: false });
       return;
     }
     const q = g.q!, p = { ...proofs, [q]: Math.min(proofs[q] ?? 3, z) as Proof }, now = cleared(map, p), done = now.size === size;
     const n = Object.keys(p).length;
-    onDoc((d) => ({ ...d, maps: { ...d.maps, [map.id]: { p, n: mp?.n ?? 0, ...(done || mp?.best ? { best: Math.min(mp?.best ?? 99, done && !all ? n : 99) } : {}) } } }));
-    setMode({ k: 'end', g, why, fresh: new Set([...now].filter((s) => !open.has(s))), done });
+    const next = { p, n: mp?.n ?? 0, ...(done || mp?.best ? { best: Math.min(mp?.best ?? 99, done && !all ? n : 99) } : {}) }, mask = litMask(map, mp) | litMask(map, next);
+    onDoc((d) => ({ ...d, maps: { ...d.maps, [map.id]: { ...next, ...(mask ? { z: mask } : {}) } } }));
+    setMode({ k: 'end', g, why, fresh: new Set([...now].filter((s) => !open.has(s))), done: done && !all, zone: mask !== litMask(map, mp), holo: !holo && isLit(map, { ...next, z: mask }) });
   }
   const quit = () => { clearTimeout(timer.current); setMode({ k: 'map' }); };
-  const fogAgain = () => { onDoc((d) => ({ ...d, maps: { ...d.maps, [map.id]: { p: {}, n: (mp?.n ?? 0) + 1, ...(mp?.best ? { best: mp.best } : {}) } } })); setMode({ k: 'map' }); };
+  const fogAgain = () => { onDoc((d) => ({ ...d, maps: { ...d.maps, [map.id]: { p: {}, n: (mp?.n ?? 0) + 1, ...(mp?.best ? { best: mp.best } : {}), ...(litMask(map, mp) ? { z: litMask(map, mp) } : {}) } } })); setMode({ k: 'map' }); };
   const setLevel = (v: Level) => { prefs.saveEndingsLevel(v); setLevelState(v); };
 
   /* ---------- the panel ---------- */
   const NAMES = { k: tr('el rey negro'), r: tr('la torre negra'), K: tr('el rey blanco') };
   const turn = (t: 0 | 1) => (t ? tr('Juegan negras.') : tr('Juegan blancas.'));
   const legend = (
-    <div class="fn-key"><span><i class="h">½</i>{tr('tablas')}</span><span><i class="w">1</i>{tr('gana el blanco')}</span></div>
+    <div class="fn-key"><span><i class="h">½</i>{tr('tablas')}</span><span><i class="w">1</i>{tr('gana el blanco')}</span>{anyGrey && <span><i class="g" />{tr('en gris, por demostrar')}</span>}</div>
   );
+  const zoneRow = <p class="fn-zone-row"><Zones map={map} zones={zones} /><span>{tr('Zonas iluminadas: {0} de {1}', litN, zones.length)}</span></p>;
+  const next = <button type="button" class="btn ghost" data-next onClick={onNext}>{way === 'ruta' ? tr('Siguiente final') : tr('Otro al azar')}</button>;
   const academy = (
     <details class="fn-academy">
       <summary>{tr('Academia')}</summary>
@@ -375,7 +473,6 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
       ))}
     </div>
   );
-  const nextMap = (() => { const i = ENDING_MAPS.indexOf(map); return [...ENDING_MAPS.slice(i + 1), ...ENDING_MAPS.slice(0, i)].find((m) => !doc.maps[m.id]?.best); })();
   const nextCase = mode.k === 'end' && mode.g.c ? cases.find((c) => !doc.cases[c.id]) : undefined;
   const wait = !ref && !failed ? <p class="fn-loading"><span class="spinner small" />{tr('Cargando el árbitro…')}</p> : null;
   const broke = failed ? <div class="notice bad">{tr('No se pudo cargar este final.')} <button type="button" class="btn ghost small" onClick={load}>{tr('Reintentar')}</button></div> : null;
@@ -383,12 +480,14 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
   let body;
   if (mode.k === 'map') body = all ? (
     <>
-      <h2>{tr('Mapa completo')}</h2>
+      <h2>{holo ? tr('Final iluminado') : tr('Mapa completo')}</h2>
       <p class="fn-rule">{tr(map.rule)}</p>
+      {!holo && <p class="fn-ask">{tr('Falta iluminarlo: toca una casilla gris y demuéstrala. Una por zona basta.')}</p>}
+      {zoneRow}
       {legend}
       <p class="help">{taken > map.par ? tr('Lo abriste con {0} casillas. Se puede con {1}.', taken, map.par) : tr('Lo abriste con el mínimo de casillas: {0}.', taken)}{mp?.best && mp.best < taken ? ' ' + tr('Tu mejor: {0}.', mp.best) : ''}</p>
       {real}
-      {nextMap && <button type="button" class="btn primary" onClick={() => onOpen(nextMap.id)}>{tr('Siguiente: {0}', tr(nextMap.name))}</button>}
+      <button type="button" class={`btn ${holo ? 'primary' : 'ghost'}`} data-next onClick={onNext}>{way === 'ruta' ? tr('Siguiente final') : tr('Otro al azar')}</button>
       {academy}{levels}
       <button type="button" class="btn ghost" onClick={fogAgain}>{tr('Volver a cubrirlo de niebla')}</button>
     </>
@@ -398,7 +497,9 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
       {mode.out && <p class="notice">{tr('Esa casilla queda fuera del mapa: o no es legal, o se pierde una pieza en el acto.')}</p>}
       <p>{taken ? tr('Toca otra casilla de la niebla. Junto a la frontera se despeja más.') : `${turn(map.turn)} ${tr('Toca una casilla y di si ahí el negro se salva. Después, lo demuestras.')}`}</p>
       {taken > 0 && legend}
+      {litN > 0 && zoneRow}
       <p class="help">{tr('Casillas en la niebla: {0}.', left)}</p>
+      {next}
       {academy}{levels}
       {mp?.best ? real : null}
     </>
@@ -435,12 +536,11 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
       </>
     );
   } else if (mode.k === 'slip') {
-    const g = mode.g, w = g.side === 0, good = g.good.slice(0, 4).map((m) => ref!.san(g.P, m)).join(', '), more = g.good.length - 4;
+    const g = mode.g;
     body = (
       <>
         <h2>{tr('Aquí se escapó')}</h2>
-        <p>{g.late ? tr('Fue en tu jugada {0}.', g.n + 1) + ' ' : ''}{w ? tr('{0} suelta la victoria.', ref!.san(g.P, g.bad!)) : tr('{0} pierde.', ref!.san(g.P, g.bad!))}</p>
-        <p>{w ? tr('Ganaba: {0}', good) : tr('Aguantaba: {0}', good)}{more > 0 ? ' ' + tr('y {0} más', more) : ''}</p>
+        <SlipText g={g} referee={ref!} />
         <button type="button" class="btn primary" onClick={() => setMode({ k: 'play', g: { ...g, bad: null, good: [], late: false } })}>{tr('Volver a esa jugada')}</button>
         <button type="button" class="btn ghost" onClick={quit}>{g.c ? tr('Volver al mapa') : tr('Elegir otra casilla')}</button>
       </>
@@ -465,9 +565,14 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
         <h2>{tr('{0}, demostrada', sqName(g.q!))}</h2>
         <p>{mode.why} {slips}</p>
         {mode.fresh.size > 0 && <p>{onFrontier(map.sq, g.q!) ? tr('Casilla de frontera.') + ' ' : ''}{tr('Casillas despejadas: {0}.', mode.fresh.size)}</p>}
-        {legend}
-        <button type="button" class="btn primary" onClick={quit}>{mode.done ? tr('Ver el mapa completo') : tr('Otra casilla')}</button>
+        {mode.zone && <p class="fn-ask">{mode.holo ? tr('Todas las zonas iluminadas: el final es tuyo.') : g.side === 0 ? tr('Victoria: la zona se ilumina.') : tr('Defensa: la zona se ilumina.')}</p>}
+        {zoneRow}
+        <div class="fn-two">
+          <button type="button" class="btn primary" onClick={quit}>{mode.done || mode.holo ? tr('Ver el mapa') : tr('Otra casilla')}</button>
+          {next}
+        </div>
         {g.slips > 0 && <button type="button" class="btn ghost" onClick={() => start({ q: g.q!, said: null })}>{tr('Repetir')}</button>}
+        {legend}
       </>
     );
   }
@@ -477,10 +582,11 @@ function MapView({ map, doc, theme, coords, active, onBack, onOpen, onDoc }: {
       <header class="fn-top">
         <button type="button" class="icon-btn" aria-label={tr('Todos los mapas')} title={tr('Todos los mapas')} onClick={onBack}><Icon name="back" size={22} /></button>
         <h1>{tr(map.name)}</h1>
+        <Hard map={map} />
         {!all && taken > 0 && <span class="fn-count">{open.size}/{size}</span>}
       </header>
       <div class="fn-play">
-        <div class="board-area fn-board">
+        <div class={`board-area fn-board ${holo && (mode.k === 'map' || (mode.k === 'end' && mode.holo)) ? 'holo' : ''}`}>
           <Board theme={theme} coords={coords} active={active}
             config={{
               fen: rookFen(base), orientation: 'white', movable: { free: false, color: undefined, showDests: true, events: { after: (o, d) => hand.current.onMove(o, d) } },
@@ -570,6 +676,161 @@ function FlashView({ ids, best, theme, coords, active, onBack, onRound }: {
             </>
           )}
         </section>
+      </div>
+    </>
+  );
+}
+
+/* ---------- Desafío ---------- */
+/**
+ * Positions of a chapter (or one from each) played straight away, as the end of a game: nobody says which ending it is,
+ * a slip is not announced and there is no going back. A slip lets the game go on for a few moves and then ends it.
+ */
+function TrialView({ id, best, theme, coords, active, onBack, onRound }: {
+  id: string; best?: number; theme: string; coords: boolean; active: boolean; onBack(): void; onRound(saved: number): void;
+}) {
+  type Step = { k: 'play'; g: Game } | { k: 'end'; g: Game; why: string; ok: boolean } | { k: 'score'; before?: number };
+  const [items, setItems] = useState<TrialItem[]>(() => trialRound(id));
+  const [i, setI] = useState(0);
+  const [saved, setSaved] = useState<boolean[]>([]);
+  const [step, setStep] = useState<Step | null>(null);
+  const [ref, setRef] = useState<Referee | null>(null);
+  const [failed, setFailed] = useState(false);
+  const cg = useRef<Api | null>(null);
+  const [ready, setReady] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const map = mapById(items[i].map)!, start: RookPos = { ...mapBase(map), [map.put]: items[i].q };
+  const load = () => {
+    setFailed(false);
+    const pawns = new Set(items.flatMap((x) => tablesFor(mapById(x.map)!.set.p!)));
+    loadReferee([...pawns]).then(setRef).catch(() => setFailed(true));
+  };
+  useEffect(load, [items]);
+  // a position begins as soon as the referee is there
+  useEffect(() => {
+    if (!ref || step) return;
+    const side: 0 | 1 = items[i].wins ? 0 : 1;
+    const g: Game = {
+      P: start, hist: [], ply: start.t, n: 0, last: null, seen: { [posKey(start)]: 1 }, q: items[i].q, c: null, side, goal: 8, level: 1, slips: 0, said: null,
+      wait: false, queen: false, hid: null, bad: null, good: [], late: false, calm: 0,
+    };
+    if (start.t !== side) trayner(g); else setStep({ k: 'play', g });
+  }, [ref, step, i, items]);
+
+  const end = (g: Game, ok: boolean, why: string) => { if (ok) sound.end(); else sound.wrong(); setSaved((s) => [...s, ok]); setStep({ k: 'end', g, why, ok }); };
+  const lost = (g: Game) => end(atSlip(g), false, '');
+  /** the draws of a real game: good for Black, not for White */
+  const drawn = (g: Game) => ((g.seen[posKey(g.P)] ?? 0) >= 3 ? tr('Triple repetición: tablas.') : g.calm >= 100 ? tr('Cincuenta jugadas sin avanzar: tablas.') : null);
+  function trayner(g0: Game) {
+    const g = { ...g0, wait: true };
+    setStep({ k: 'play', g });
+    timer.current = setTimeout(() => {
+      const m = ref!.reply(g.P, g.seen);
+      if (!m) return g.hid ? lost(g) : end(g, true, tr('Ahogado: tablas.'));
+      const n = push(ref!, g, m), P = n.P, moves = m.pr ? [] : rookMoves(P);
+      if (n.hid) return !moves.length || P.r < 0 || P.p < 0 || P.R < 0 ? lost(n) : setStep({ k: 'play', g: n });
+      const d = drawn(n);
+      if (d) return end(n, n.side === 1, d);
+      if (n.side === 1) {
+        if (!moves.length) return end(n, true, tr('Ahogado: tablas.'));
+        if ((P.p < 0 || P.R < 0) && !ref!.wins(P)) return end(n, true, tr('No queda con qué ganar: tablas.'));
+      }
+      setStep({ k: 'play', g: n });
+    }, 500 + Math.random() * 700);
+  }
+  function mine(g: Game, m: RookMove) {
+    if (!g.hid && ref!.after(m) !== (g.side === 0)) g = { ...g, hid: { P: g.P, hist: g.hist, ply: g.ply, n: g.n, last: g.last, seen: g.seen, bad: m, good: keepers(ref!, g, m) } };
+    const n = { ...push(ref!, g, m), n: g.n + 1 }, P = n.P;
+    if (n.hid) return m.pr || P.p < 0 || P.R < 0 || P.r < 0 || n.n >= n.hid.n + 4 || !rookMoves(P).length ? lost(n) : trayner(n);
+    if (n.side === 1) {
+      if (P.p < 0) return end(n, true, tr('Cayó el peón: tablas.'));
+      if (P.R < 0) return end(n, true, tr('Cayó la torre: tablas.'));
+      if (n.n >= TRIAL_HOLD) return end(n, true, tr('Trayner no pasa: tablas.'));
+    } else {
+      if (m.pr) return end(n, true, tr('El peón corona.'));
+      if (P.r < 0) return end(n, true, tr('Cae la torre negra.'));
+      if (!rookMoves(P).length) return end(n, true, tr('Mate.'));
+    }
+    const d = drawn(n);
+    if (d) return end(n, n.side === 1, d);
+    trayner(n);
+  }
+  const hand = useRef<(from: Key, to: Key) => void>(() => {});
+  hand.current = (from, to) => {
+    if (step?.k !== 'play' || step.g.wait) return;
+    const m = rookMoves(step.g.P).find((x) => x.from === sqOf(from) && x.to === sqOf(to));
+    if (m) mine(step.g, m); else setStep({ ...step });
+  };
+  useEffect(() => {
+    const a = cg.current;
+    if (!a) return;
+    if (step?.k === 'play' || step?.k === 'end') drawGame(a, step.g, step.k === 'play' && !step.g.wait && step.g.P.t === step.g.side, step.k === 'end' && !step.ok);
+    else if (!step) a.set({ fen: rookFen(start), turnColor: cgSide(start.t), check: false, lastMove: undefined, movable: { color: undefined, dests: new Map() } });
+  }, [step, i, items, ready]);
+
+  function next() {
+    if (i + 1 < items.length) { setStep(null); setI(i + 1); return; }
+    setStep({ k: 'score', before: best });
+    onRound(saved.filter(Boolean).length);
+  }
+  function again() { setItems(trialRound(id)); setI(0); setSaved([]); setStep(null); }
+
+  const at = ENDING_GROUPS.findIndex((g) => g.id === id), n = saved.filter(Boolean).length;
+  const bar = <div class="fn-bar fn-saved" role="img" aria-label={tr('{0} de {1}', n, items.length)}>{items.map((_, k) => <i class={saved[k] === undefined ? '' : saved[k] ? 'on' : 'no'} />)}</div>;
+  let body;
+  if (step?.k === 'score') body = (
+    <>
+      <p class="fn-score">{tr('{0} de {1}', n, items.length)}</p>
+      {bar}
+      <p>{n === items.length ? tr('Desafío superado: ni una se escapó.') : step.before === undefined || n > step.before ? tr('Es tu mejor marca.') : tr('Tu mejor marca: {0} de {1}.', step.before, items.length)}</p>
+      <button type="button" class="btn primary" onClick={again}>{tr('Otro desafío')}</button>
+      <button type="button" class="btn ghost" onClick={onBack}>{tr('Todos los mapas')}</button>
+    </>
+  );
+  else if (step?.k === 'end') body = (
+    <>
+      {bar}
+      <h2>{step.ok ? (step.g.side === 0 ? tr('Victoria') : tr('Tablas')) : tr('Aquí se escapó')}</h2>
+      {step.why && <p>{step.why}</p>}
+      {!step.ok && step.g.bad && <SlipText g={step.g} referee={ref!} />}
+      <p class="help"><strong>{tr(map.name)}.</strong> {tr(map.rule)}</p>
+      <button type="button" class="btn primary" onClick={next}>{i + 1 < items.length ? tr('Siguiente posición') : tr('Ver el resultado')}</button>
+    </>
+  );
+  else {
+    const g = step?.g;
+    body = (
+      <>
+        {bar}
+        <h2>{tr('Posición {0} de {1}', i + 1, items.length)}</h2>
+        <p><strong>{items[i].wins ? tr('Juegas con blancas: gana.') : tr('Juegas con negras: salva las tablas.')}</strong></p>
+        {failed ? <div class="notice bad">{tr('No se pudo cargar este final.')} <button type="button" class="btn ghost small" onClick={load}>{tr('Reintentar')}</button></div>
+          : !g ? <p class="fn-loading"><span class="spinner small" />{tr('Cargando el árbitro…')}</p>
+            : <p class="fn-moves" aria-live="polite">{g.hist.slice(-6).join(' ') || (g.wait ? tr('Mueve Trayner…') : tr('Te toca.'))}</p>}
+        <p class="help">{tr('Sin avisos: si se escapa, lo sabrás después.')}</p>
+        <button type="button" class="btn ghost" onClick={onBack}>{tr('Dejarlo')}</button>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <header class="fn-top">
+        <button type="button" class="icon-btn" aria-label={tr('Todos los mapas')} title={tr('Todos los mapas')} onClick={onBack}><Icon name="back" size={22} /></button>
+        <h1>{id === 'all' ? tr('Desafío final') : `${tr('Desafío')} ${ROMAN[at]}`}</h1>
+      </header>
+      <div class="fn-play">
+        <div class="board-area fn-board">
+          <Board theme={theme} coords={coords} active={active}
+            config={{
+              fen: rookFen(start), orientation: 'white', movable: { free: false, color: undefined, showDests: true, events: { after: (o, d) => hand.current(o, d) } },
+              highlight: { lastMove: true, check: true }, drawable: { enabled: false, visible: true },
+            }}
+            onReady={(a) => { cg.current = a; setReady(true); }} />
+        </div>
+        <section class="panel fn-panel" data-turn={step?.k === 'play' ? (step.g.wait ? 'trayner' : 'you') : undefined}>{body}</section>
       </div>
     </>
   );

@@ -125,6 +125,9 @@ export const prefs = {
   /** Finales: Trayner's level (0 Fácil, 1 Medio, 2 Difícil) */
   endingsLevel: () => { const v = get<number>('endingsLevel', 1); return v === 0 || v === 2 ? v : 1; },
   saveEndingsLevel: (v: 0 | 1 | 2) => put('endingsLevel', v),
+  /** Finales: how the next one is chosen, in order or at random */
+  endingsWay: () => (get<string>('endingsWay', 'ruta') === 'niebla' ? 'niebla' : 'ruta') as 'ruta' | 'niebla',
+  saveEndingsWay: (v: 'ruta' | 'niebla') => put('endingsWay', v),
   campaign: (worldId: string) => get<CampaignLocal | null>('campaign:' + worldId, null),
   saveCampaign: (worldId: string, c: CampaignLocal | null) => put('campaign:' + worldId, c),
   lastName: () => get<string>('name', ''),
