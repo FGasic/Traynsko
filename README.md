@@ -99,12 +99,16 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 
 Torre y peón contra torre, para jugar y no para leer. Cada final es un **mapa con niebla**: se coloca una pieza en una casilla, se apuesta si el negro aguanta y se **demuestra contra Trayner**. Si se demuestra, la casilla se abre; junto a la frontera (donde el resultado cambia) se despeja más. Al abrir el mapa entero sale la regla en una frase.
 
-- **Diecisiete mapas** en cinco grupos, ordenados por lo que más se falla: los dos lados, el corte, peón de torre, el rey delante y a un paso. El orden sale de 18.178 finales entre jugadores de 2400 o más (bases públicas, 1971–2026) revisados con tablas exactas: en cada grupo se dice en cuántas de cada 100 partidas alguien se equivoca.
+- **Veintiún mapas** en seis capítulos. Los cinco primeros van por lo que más se falla: los dos lados, el corte, peón de torre, el rey delante y a un paso. El sexto, **El Torreón**, es el alto nivel: el rey blanco ya está en la sexta, junto a su peón (Philidor por abajo, torre detrás o de lado, peón central o de alfil). El orden sale de 18.178 finales entre jugadores de 2400 o más (bases públicas, 1971–2026) revisados con tablas exactas: en cada grupo se dice en cuántas de cada 100 partidas alguien se equivoca.
+- **La colección**, como en el Atlas: una casilla despejada queda en gris hasta que se defiende o se gana en el tablero alguna de su **zona** (casillas juntas con el mismo resultado, `zonesOf`; una casilla suelta no cuenta). Sin niebla y con todas las zonas iluminadas, el final es holográfico. Las zonas siguen iluminadas aunque se vuelva a cubrir el mapa.
+- **Dificultad** (de una a tres torres por mapa, `hard`): cuántas veces de cada 100 se le escapa a un jugador de 2200, simulado con Maia con los dos bandos en todas las casillas (dos torres desde 40, tres desde 60).
+- **Seguir la ruta** (en orden) o **A la niebla** (al azar): eligen el siguiente final sin iluminar. «Siguiente final» sigue el modo elegido.
+- **Desafío**, al final de la página: posiciones directas, sin decir qué final es, sin avisos y sin vuelta atrás; un fallo se dice al acabar la posición. Con blancas hay que coronar, dar mate o ganar la torre; con negras, aguantar 20 jugadas. Cuentan la triple repetición y las 50 jugadas. Cada capítulo iluminado abre su número (5 posiciones); con todos, el **Desafío final** (una de cada capítulo).
 - **Cada regla se cumple en todas las casillas de su mapa**: un mapa solo entra si su frontera cabe en una frase, y `tests/finales.test.ts` lo comprueba casilla por casilla.
-- **Fallo** es la jugada que cambia el resultado, nunca «no es la del libro». Se dice en qué jugada fue y cuáles lo mantenían, y se vuelve a ella. La regla de las 50 jugadas no se cuenta.
+- **Fallo** es la jugada que cambia el resultado, nunca «no es la del libro». Se dice en qué jugada fue y cuáles lo mantenían, y se vuelve a ella. La regla de las 50 jugadas solo cuenta en el Desafío.
 - **Niveles**: *Fácil* (Trayner no suelta el resultado, pero no aprieta), *Medio* (deja siempre las menos salidas) y *Difícil* (como Medio, pero el fallo se dice al final).
 - **Academia**: al completar un mapa se abren la regla y el plan de cada bando. Los textos son propios, no de libros.
-- **Partidas reales**: tres por mapa (51), en el momento en que uno de los dos dejó escapar el resultado. Se muestran con el peón blanco y en la mitad izquierda, y se avisa si el tablero está girado respecto a la partida.
+- **Partidas reales**: tres por mapa (63), en el momento en que uno de los dos dejó escapar el resultado. Se muestran con el peón blanco y en la mitad izquierda, y se avisa si el tablero está girado respecto a la partida.
 - **Relámpago**: ocho posiciones de los mapas ya completos, solo «aguanta» o «cae», con reloj.
 - **Progreso**: se guarda en el dispositivo y, con cuenta, en el servidor (`GET`/`PUT /api/endings`, `tr:end:<cuenta>`); dos dispositivos se juntan quedándose con lo mejor de cada uno. Se borra con la cuenta. No depende del repertorio abierto.
 
@@ -251,7 +255,7 @@ Modo Netero y Campaña, con Lichess simulado (el código devuelto se toma como n
 DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
 python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas, tarjeta y sesión), visor, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
-python3 tests/qa_finales.py /tmp/qa   # Finales: los 17 mapas jugados con los dos bandos y los tres niveles, partidas reales, Relámpago, otro dispositivo, 12 tamaños (`--quick`: 3 mapas)
+python3 tests/qa_finales.py /tmp/qa   # Finales: los 21 mapas jugados con los dos bandos y los tres niveles hasta iluminarlos, ruta y niebla, partidas reales, Desafío, Relámpago, otro dispositivo, 12 tamaños, siete idiomas (`--quick`: 3 mapas)
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
 ```
 

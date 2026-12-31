@@ -6,8 +6,11 @@ import { Chess } from 'chess.js';
 import {
   inCheck, legalPos, referee, rookFen, rookMoves, sqName, sqOf, unpackShared, unpackSquare, type RookPos, type RookTables,
 } from '../shared/rookEnding';
-import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, mapBase, tablesFor } from '../shared/endingsData';
-import { betterFlash, cleanEndings, cleared, emptyEndings, flashRound, mapSize, mergeEndings, onFrontier, FLASH_SIZE } from '../shared/endings';
+import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, hardness, mapBase, tablesFor } from '../shared/endingsData';
+import {
+  betterFlash, cleanEndings, cleared, emptyEndings, flashRound, groupLit, isLit, litZones, mapSize, mergeEndings, onFrontier, trialRound, trialSize, zonesOf, FLASH_SIZE, TRIAL_HOLD, TRIAL_SIZE,
+  type EndingsDoc, type Proof,
+} from '../shared/endings';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
 import { hashSecret } from '../server/crypto';
@@ -89,6 +92,10 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     lucena: () => false,
     septima: inn('a6', 'b7', 'c7', 'g7', 'h7'),
     esquina: (q) => F(q) >= 1 && F(q) <= 3 && K(q) >= 6,
+    abajo: inn('d1', 'd2', 'd3', 'd4'),
+    ambos: (q) => (K(q) === 8 && F(q) >= 1 && F(q) <= 5 && F(q) !== 3) || inn('b6')(q),
+    delado: inn('b8', 'c8', 'b6'),
+    karstedt: inn('a8', 'b8', 'a6'),
   };
   let squares = 0;
   for (const m of ENDING_MAPS) {
@@ -105,8 +112,20 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     check(par === m.par, `${m.id}: par ${m.par} (${par})`);
     check(ENDING_GROUPS.some((g) => g.id === m.group) && ENDING_CASES.filter((c) => c.map === m.id).length === 3, `${m.id}: in a group, with three real games`);
   }
-  check(ENDING_MAPS.length === 17 && squares === ENDING_MAPS.reduce((s, m) => s + mapSize(m.sq), 0) && squares > 700, `17 maps, ${squares} squares`);
-  check(ENDING_GROUPS.every((g, i) => !i || g.fail <= ENDING_GROUPS[i - 1].fail), 'the groups go from the one failed most to the one failed least');
+  check(ENDING_MAPS.length === 21 && squares === ENDING_MAPS.reduce((s, m) => s + mapSize(m.sq), 0) && squares > 700, `21 maps, ${squares} squares`);
+  check(ENDING_GROUPS.every((g, i) => !i || g.high || g.fail <= ENDING_GROUPS[i - 1].fail) && ENDING_GROUPS.findIndex((g) => g.high) === ENDING_GROUPS.length - 1, 'the groups go from the one failed most to the one failed least, and the high level is the last');
+  check([1, 2, 3].every((n) => ENDING_MAPS.some((m) => hardness(m) === n)) && ENDING_MAPS.every((m) => m.hard > 0 && m.hard < 100), 'every map says how hard it is');
+
+  /* ---------- the zones and the collection ---------- */
+  for (const m of ENDING_MAPS) {
+    const { at, wins } = zonesOf(m.sq), sizes = wins.map((_, i) => at.filter((z) => z === i).length);
+    check(wins.length >= 2 && wins.length <= 5 && sizes.every((n) => n > 1) && at.every((z, q) => (z < 0 ? true : m.sq[q] === (wins[z] ? 'w' : 'h'))), `${m.id}: ${wins.length} zones`);
+    // one square in each zone, and as many as the fog asks for: lit
+    const one = wins.map((_, i) => at.indexOf(i)), p: Record<string, Proof> = Object.fromEntries(one.map((q) => [q, 1 as const]));
+    check(litZones(m, { p, n: 0 }).every(Boolean) && !isLit(m, { p, n: 0 }) && isLit(m, { p, n: 0, best: 4 }), `${m.id}: lit with a square in every zone and no fog left`);
+    const { [one[0]]: _, ...rest } = p;
+    check(!isLit(m, { p: rest, n: 0, best: 4 }), `${m.id}: a zone short, not lit`);
+  }
 
   /* ---------- the real games: the result was there, and the move played let it go ---------- */
   for (const c of ENDING_CASES) {
@@ -130,6 +149,18 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   check(JSON.stringify(mergeEndings(both, both)) === JSON.stringify(both), 'merging again changes nothing');
   const fogged = mergeEndings(d, cleanEndings({ v: 1, maps: { una: { p: {}, n: 1, best: 4 } } })!);
   check(Object.keys(fogged.maps.una.p).length === 0 && fogged.maps.una.n === 1 && fogged.maps.una.best === 4, 'the fog put back stays back, and the best is kept');
+  // the zones stay lit when the fog comes back, on this device or on another
+  const S7 = ENDING_MAPS.find((m) => m.id === 'largo7')!, z7 = zonesOf(S7.sq), every: Record<string, Proof> = Object.fromEntries(z7.wins.map((_, i) => [z7.at.indexOf(i), 1 as const]));
+  const lit = cleanEndings({ v: 1, maps: { largo7: { p: every, n: 0, best: 4 } } })!;
+  check(isLit(S7, lit.maps.largo7) && lit.maps.largo7.z === (1 << z7.wins.length) - 1, 'progress from before the zones counts for them');
+  const again = mergeEndings(lit, { v: 1, maps: { largo7: { p: {}, n: 1, best: 4 } }, cases: {} });
+  check(Object.keys(again.maps.largo7.p).length === 0 && isLit(S7, again.maps.largo7), 'the fog put back does not put a lit map out');
+  check(cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, z: 999 }, dos: { p: {}, n: 0, z: 'x' } } })!.maps.largo7 === undefined, 'zones that do not exist are dropped');
+  const t1 = cleanEndings({ v: 1, maps: {}, cases: {}, trial: { lado: 3, corte: 9, all: 6, nada: 1 } })!, t2 = cleanEndings({ v: 1, maps: {}, cases: {}, trial: { lado: 5, torre: 0 } })!;
+  check(JSON.stringify(t1.trial) === '{"lado":3,"all":6}' && JSON.stringify(mergeEndings(t1, t2).trial) === '{"lado":5,"torre":0,"all":6}', 'Desafío: the best of each, and only what exists');
+  const whole: EndingsDoc = { v: 1, cases: {}, maps: Object.fromEntries(ENDING_MAPS.filter((m) => m.group === 'lado').map((m) => [m.id, { p: {}, n: 0, best: 3, z: (1 << zonesOf(m.sq).wins.length) - 1 }])) };
+  check(groupLit('lado', whole) && !groupLit('corte', whole), 'a chapter is lit with all its maps');
+
   check(betterFlash([6, 10], [7, 60])![0] === 7 && betterFlash([7, 20], [7, 30])![1] === 20 && betterFlash(undefined, [1, 9])![0] === 1, 'Relámpago: more right answers, then less time');
 
   for (let i = 0; i < 40; i++) {
@@ -137,6 +168,41 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     if (round.length !== FLASH_SIZE || new Set(round.map((x) => x.map + x.q)).size !== FLASH_SIZE || round.some((x) => ENDING_MAPS.find((m) => m.id === x.map)!.sq[x.q] !== (x.wins ? 'w' : 'h'))) { check(false, 'a round of Relámpago'); break; }
   }
   check(flashRound(['lucena'], rnd).length === FLASH_SIZE && flashRound([], rnd).length === 0, 'a round over a single map, or none');
+
+  /* ---------- Desafío ---------- */
+  let odd = 0;
+  for (let i = 0; i < 60; i++) for (const id of [...ENDING_GROUPS.map((g) => g.id), 'all']) {
+    const round = trialRound(id, rnd), of = (x: string) => ENDING_MAPS.find((m) => m.id === x)!;
+    const right = round.length === trialSize(id) && new Set(round.map((x) => x.map + x.q)).size === round.length && round.every((x) => of(x.map).sq[x.q] === (x.wins ? 'w' : 'h'));
+    const from = id === 'all' ? new Set(round.map((x) => of(x.map).group)).size === ENDING_GROUPS.length : round.every((x) => of(x.map).group === id) && new Set(round.map((x) => x.map)).size === Math.min(TRIAL_SIZE, ENDING_MAPS.filter((m) => m.group === id).length);
+    // no position that is over at once, and both sides in every round
+    const alive = round.every((x) => { const m = of(x.map), p = { ...mapBase(m), [m.put]: x.q }; return p.t === 1 || !rookMoves(p).some((y) => y.x === 'r' || (!y.pr && inCheck(y.N) && !rookMoves(y.N).length)); });
+    if (!right || !from || !alive || !round.some((x) => x.wins) || !round.some((x) => !x.wins)) odd++;
+  }
+  check(odd === 0, `the rounds of Desafío (${odd} wrong)`);
+  // every one can be passed: White gets the pawn home, Black holds, against Trayner and with the draws of a real game
+  let stuck = 0, played = 0, longest = 0;
+  for (const m of ENDING_MAPS) for (const want of ['w', 'h']) {
+    const pool = [...m.sq].flatMap((c, q) => (c === want ? [q] : []));
+    for (let k = 0; k < 2 && pool.length; k++) {
+      let p: RookPos = { ...mapBase(m), [m.put]: pool[R(pool.length)] }, n = 0, over = false;
+      const side = want === 'w' ? 0 : 1, seen: Record<string, number> = {};
+      while (!over && n < 140) {
+        const moves = rookMoves(p);
+        if (!moves.length) { over = true; break; }
+        // the player: a move that keeps the result, and for White one that gets closer (the pawn, a rook taken, not seen before)
+        const good = moves.filter((x) => ref.after(x) === (side === 0));
+        const mv = p.t === side ? good.find((x) => x.pr || x.x) ?? good.find((x) => x.pc === 'p') ?? good.sort((x, y) => (seen[JSON.stringify(x.N)] ?? 0) - (seen[JSON.stringify(y.N)] ?? 0) || rnd() - 0.5)[0] : ref.reply(p, seen, false, rnd)!;
+        if (!mv) { stuck++; break; }
+        p = mv.N; n++;
+        seen[JSON.stringify(p)] = (seen[JSON.stringify(p)] ?? 0) + 1;
+        if (mv.pr || p.p < 0 || p.R < 0 || p.r < 0 || (side === 1 && n >= 2 * TRIAL_HOLD)) over = true;
+      }
+      played++; longest = Math.max(longest, n);
+      if (!over) stuck++;
+    }
+  }
+  check(stuck === 0, `Desafío can be played to the end (${stuck} of ${played} not; the longest, ${longest} half-moves)`);
 
   /* ---------- the account ---------- */
   const kv = memoryKV();
