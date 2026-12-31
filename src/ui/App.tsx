@@ -8,6 +8,7 @@ import { Portal, MasterGate } from './Portal';
 import { AdminRoom } from './AdminRoom';
 import { AtlasScreen } from './Atlas';
 import { NeteroScreen } from './NeteroScreen';
+import { FinalesScreen } from './FinalesScreen';
 import { localDay, type NeteroLog, type NeteroState, type NeteroSummary } from '../../shared/netero';
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import { Emblem } from './Emblem';
@@ -36,10 +37,11 @@ import type { ChapterDraft } from './OwnEditor';
 import { cleanPicks, emptyPicks, fromDisabledChapters, trainingOrder, type Picks } from '../lib/picks';
 import { tr, tl, getLang, plural } from '../lib/i18n';
 
-type Tab = 'train' | 'netero' | 'games' | 'library' | 'atlas' | 'settings';
+type Tab = 'train' | 'netero' | 'finales' | 'games' | 'library' | 'atlas' | 'settings';
 const TABS: { id: Tab; label: string; icon: IconName }[] = [
   { id: 'train', label: tl('Entrenar'), icon: 'train' },
   { id: 'netero', label: tl('Netero'), icon: 'netero' },
+  { id: 'finales', label: tl('Finales'), icon: 'rook' },
   { id: 'games', label: tl('Partidas'), icon: 'archive' },
   { id: 'library', label: tl('Biblioteca'), icon: 'library' },
   { id: 'atlas', label: tl('Atlas'), icon: 'medal' },
@@ -857,6 +859,13 @@ export function App() {
                 />
               </Guard>
             </div>
+            {tab === 'finales' && (
+              <div class="screen page">
+                <Guard name="los finales">
+                  <FinalesScreen userId={user?.id ?? null} boardTheme={settings.boardTheme} coords={settings.coords} active={view === 'world'} onAuthError={handleAuth} />
+                </Guard>
+              </div>
+            )}
             {tab === 'library' && (
               <div class="screen page">
                 <Guard name="la Biblioteca">

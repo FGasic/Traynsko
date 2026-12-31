@@ -5,6 +5,7 @@ import type { NeteroLog, NeteroRecord, NeteroState, NeteroSummary, SessionEntry 
 import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared/campaign';
 import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
+import type { EndingsDoc } from '../../shared/endings';
 import { tl, tr } from '../../shared/tr';
 
 /** Field names the server puts inside its messages («Falta el nombre.»). */
@@ -170,6 +171,9 @@ export const api = {
   logoutAll: () => call('POST', 'me/logout-all'),
   claimPreview: (t: string, name: string) => call<{ games: number; claimed: 'you' | 'other' | null }>('GET', 'me/claim' + q({ name }), undefined, t),
   claim: (t: string, name: string) => call<{ games: number }>('POST', 'me/claim', { name }, t),
+  /** Finales: what the account has proved (null: nothing yet). The server merges what it gets with what it has. */
+  endings: () => call<{ endings: EndingsDoc | null }>('GET', 'endings').then((r) => r.endings),
+  saveEndings: (endings: EndingsDoc, keepalive = false) => call<{ endings: EndingsDoc }>('PUT', 'endings', { endings }, undefined, keepalive).then((r) => r.endings),
   medals: () => call<{ medals: Medal[] }>('GET', 'medals').then((r) => r.medals),
   /** The player's selection of lines and sets in the open repertoire (`synced`: kept on the server for this person). */
   picks: (t: string) => call<{ picks: Picks | null; synced: boolean }>('GET', 'picks', undefined, t),

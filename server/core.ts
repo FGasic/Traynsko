@@ -16,6 +16,7 @@ import {
 import {
   addRival, applyCampaign, bumpCampaignStreak, cleanFinish, normStreak, type CampaignOutcome, type CampaignState, type CampaignView, type RivalCard, type Streak,
 } from '../shared/campaign';
+import { cleanEndings, mergeEndings } from '../shared/endings';
 import { comparable } from '../shared/progress';
 
 export interface Req {
@@ -122,6 +123,8 @@ const K = {
   campaign: (worldId: string, userId: string) => `tr:cp:${worldId}:${userId}`,
   /** grandmasters beaten or held in the Campaign, per account */
   rivals: (userId: string) => `tr:nc:${userId}`,
+  /** Finales, per account: squares and maps cleared, real games solved, the best Relámpago */
+  endings: (userId: string) => `tr:end:${userId}`,
   rl: (scope: string, ip: string) => `tr:rl:${scope}:${ip}`,
   /** every account that ever signed in (since approvals) */
   users: 'tr:users',
@@ -1055,7 +1058,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
         else await kv.hdel(K.members(w.id), ak);
       }
       const claimKeys = u.claims.map((c) => { const [w, gk] = c.split('|'); return K.claim(w, gk); });
-      await kv.del(K.userGames(u.id), K.medals(u.id), K.user(u.id), K.streak(u.id), K.rivals(u.id), ...claimKeys);
+      await kv.del(K.userGames(u.id), K.medals(u.id), K.user(u.id), K.streak(u.id), K.rivals(u.id), K.endings(u.id), ...claimKeys);
       return { status: 200, body: { ok: true, games: games.length } };
     }
 
@@ -1081,6 +1084,20 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const tag = `${world.id}|${gk}`;
       if (!user.claims.includes(tag)) await kv.set(K.user(user.id), { ...user, claims: [...user.claims, tag] });
       return { status: 200, body: { games: moved } };
+    }
+
+    /* ---------- Finales (account only) ---------- */
+    if (a === 'endings' && !b && (M === 'GET' || M === 'PUT')) {
+      const u = await userOf(kv, req, true);
+      const had = cleanEndings(await kv.get(K.endings(u.id)));
+      if (M === 'GET') return { status: 200, body: { endings: had } };
+      await limit(kv, 'endings', req.ip, 600, 3600);
+      const sent = cleanEndings(req.body?.endings);
+      if (!sent) fail(400, 'invalid', 'Progreso de Finales no válido.');
+      // another device may have proved something else since: both are kept
+      const endings = had ? mergeEndings(had, sent!) : sent!;
+      await kv.set(K.endings(u.id), endings);
+      return { status: 200, body: { endings } };
     }
 
     /* ---------- medals ---------- */
