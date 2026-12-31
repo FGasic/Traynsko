@@ -35,6 +35,12 @@ const workerName = `maia-worker.${v}.js`;
 writeFileSync(`${out}/${workerName}`, worker.outputFiles[0].text);
 for (const f of readdirSync(out)) if (/^maia-worker\.[a-z0-9]+\.js$/.test(f) && f !== workerName) unlinkSync(`${out}/${f}`);
 
+// ---------- Trayner's look-ahead in the endings (Finales) ----------
+const trayner = await build({ entryPoints: ['src/trayner-worker.ts'], bundle: true, write: false, minify: true, format: 'iife', target: 'es2020', legalComments: 'none', logLevel: 'error' });
+const traynerName = `trayner-worker.${v}.js`;
+writeFileSync(`${out}/${traynerName}`, trayner.outputFiles[0].text);
+for (const f of readdirSync(out)) if (/^trayner-worker\.[a-z0-9]+\.js$/.test(f) && f !== traynerName) unlinkSync(`${out}/${f}`);
+
 // ---------- opening names (Lichess chess-openings, CC0): position -> name, loaded only by the line builder ----------
 const { Chess } = await import('chess.js');
 const openingKey = (c) => {
@@ -76,7 +82,7 @@ for (const f of tableFiles) copyFileSync(`assets/finales/${f}`, `${out}/${finale
 const js = await build({
   entryPoints: ['src/main.tsx'], bundle: true, write: false, minify: true, format: 'iife', target: 'es2020',
   jsx: 'automatic', jsxImportSource: 'preact', legalComments: 'none',
-  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`), __OPENINGS__: JSON.stringify(`/${openingsPath}`), __FINALES__: JSON.stringify(`/${finalesPath}`) },
+  define: { __MAIA_WORKER__: JSON.stringify(`/${workerName}`), __TRAYNER_WORKER__: JSON.stringify(`/${traynerName}`), __MAIA_MODEL__: JSON.stringify(`/${modelPath}`), __OPENINGS__: JSON.stringify(`/${openingsPath}`), __FINALES__: JSON.stringify(`/${finalesPath}`) },
 });
 const code = js.outputFiles[0].text;
 const cssSrc = ['node_modules/chessground/assets/chessground.base.css', 'assets/pieces-centered.css', 'src/styles.css']
@@ -188,7 +194,7 @@ writeFileSync(`${vo}/functions/api.func/.vc-config.json`, JSON.stringify({ runti
 writeFileSync(`${vo}/config.json`, JSON.stringify({
   version: 3,
   routes: [
-    { src: '/(stockfish-.*|fonts/.*|app\\..*|maia-worker\\..*|maia/.*|ort/.*|finales/.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
+    { src: '/(stockfish-.*|fonts/.*|app\\..*|(?:maia|trayner)-worker\\..*|maia/.*|ort/.*|finales/.*)', headers: { 'Cache-Control': 'public, max-age=31536000, immutable' }, continue: true },
     { src: '/(.*)', headers: { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'strict-origin-when-cross-origin' }, continue: true },
     { src: '/api/(.*)', dest: '/api?__path=$1' },
     { handle: 'filesystem' },

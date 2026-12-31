@@ -122,9 +122,6 @@ export const prefs = {
   /** Finales: what is proved on this device, per account (`null`: without one) */
   endings: (who: string | null) => get<unknown>('endings:' + (who ?? '-'), null),
   saveEndings: (who: string | null, d: import('../../shared/endings').EndingsDoc) => put('endings:' + (who ?? '-'), d),
-  /** Finales: Trayner's level (0 Fácil, 1 Medio, 2 Difícil) */
-  endingsLevel: () => { const v = get<number>('endingsLevel', 1); return v === 0 || v === 2 ? v : 1; },
-  saveEndingsLevel: (v: 0 | 1 | 2) => put('endingsLevel', v),
   /** Finales: how the next one is chosen, in order or at random */
   endingsWay: () => (get<string>('endingsWay', 'ruta') === 'niebla' ? 'niebla' : 'ruta') as 'ruta' | 'niebla',
   saveEndingsWay: (v: 'ruta' | 'niebla') => put('endingsWay', v),
