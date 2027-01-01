@@ -122,6 +122,8 @@ export function ReviewScreen(p: Props) {
   const mine = (san: string) => mineSan(me, san);
   /** a distance, without its sign: «0,35» */
   const pawns = (cp: number) => scoreText(Math.abs(cp)).replace(/^[+−]/, '');
+  /** a move without a sign that is good, and not one that no longer matters */
+  const fine = (x: Ply, ev: number | null) => !x.best || ev === null || (me === 'w' ? 1 : -1) * (x.best.ev - ev) <= SLIGHT;
 
   /* ---------- positions ---------- */
   const fens = useRef<{ key: string; all: string[]; us: string[] }>({ key: '', all: [], us: [] });
@@ -278,10 +280,11 @@ export function ReviewScreen(p: Props) {
 
   function ask() {
     if (!cur || !memo.cur) return <><h2>{tr('Busco tu primer error')}</h2>{progress() ?? wait(tr('Un momento…'))}<button type="button" class="btn ghost" onClick={() => page('game')}>{tr('Ver la partida mientras tanto')}</button></>;
-    const settled = cur.sign !== undefined, best = cur.best, row = (s: { u: string; ev: number | null; d: number; sign?: Sign | ''; pv: string[] }, tag: string) => (
+    const settled = cur.sign !== undefined, best = cur.best;
+    const row = (s: { u: string; ev: number | null; d: number; sign?: Sign | ''; pv: string[] }, tag: string) => (
       <li class={tag === tr('partida') ? 'played' : ''}>
         <button type="button" class="rv-idea" onClick={() => openLine(cur.i, s.pv[0] === s.u ? s.pv : [s.u])}>
-          <span class="rv-mark">{s.sign === undefined ? <i class="spinner small" /> : <SignMark of={s.sign || 'ok'} title />}</span>
+          <span class="rv-mark">{s.sign === undefined ? <i class="spinner small" /> : (s.sign || fine(cur, s.ev)) && <SignMark of={s.sign || 'ok'} title />}</span>
           <Mv>{named(cur.i, s.u)}</Mv>
           <span class="rv-tag">{tag}</span>
           <span class="rv-depth">{s.d ? tr('prof. {0}', s.d) : ''}</span>
@@ -363,7 +366,7 @@ export function ReviewScreen(p: Props) {
       const alt = (job.said.get(x.i) ?? []).filter((s) => s.u !== x.u && s.sign !== undefined), best = isFault(x.sign) ? x.best! : null;
       if (!alt.length && !best) return null;
       const item = (u: string, san: string, ev: number, s: Sign | '', top: boolean, pv: string[]) => (
-        <button type="button" class={branch?.from === x.i && branch.us[0] === u ? 'current' : ''} onClick={() => openLine(x.i, pv[0] === u ? pv : [u])}>{top && <i>{tr('mejor')}</i>}<b>{label(x.fen, san)}</b>{s ? <SignMark of={s} /> : !top && <SignMark of="ok" />}<span class="rv-ev">{evText(ev)}</span></button>
+        <button type="button" class={branch?.from === x.i && branch.us[0] === u ? 'current' : ''} onClick={() => openLine(x.i, pv[0] === u ? pv : [u])}>{top && <i>{tr('mejor')}</i>}<b>{label(x.fen, san)}</b>{s ? <SignMark of={s} /> : !top && fine(x, ev) && <SignMark of="ok" />}<span class="rv-ev">{evText(ev)}</span></button>
       );
       return <div class="rv-others">{best && item(best.u, best.san, best.ev, '', true, best.pv)}{alt.filter((s) => s.u !== best?.u).map((s) => item(s.u, s.san, s.ev!, s.sign!, false, s.pv))}</div>;
     };

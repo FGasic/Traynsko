@@ -325,7 +325,7 @@ export class Review {
   private same(p: Ply, s: Said): boolean {
     if (p.sign === undefined) return false;
     const side = p.mover === 'w' ? 1 : -1;
-    if (s.u === p.u) Object.assign(s, { ev: p.ev, d: p.d, sign: isFault(p.sign) ? p.sign : '', pv: p.pv ?? [] });
+    if (s.u === p.u) Object.assign(s, { ev: p.ev, d: p.d, sign: p.sign, pv: p.pv ?? [] });
     else if (s.u === p.best!.u) Object.assign(s, { ev: p.best!.ev, d: p.d, sign: '', pv: p.best!.pv });
     else { if (s.sign !== undefined && side * s.ev! > side * p.best!.ev) s.ev = p.best!.ev; return false; }
     return true;
@@ -334,6 +334,17 @@ export class Review {
     const live = this.here();
     try {
       if (this.same(p, s)) { this.emit(); return; }
+      if (s.u === p.u) {
+        // the game's own move: its verdict, which comes sooner now, and until then what the search after it says
+        this.at(p.i, PRIO.said);
+        this.at(p.i + 1, PRIO.said).then((e) => { if (s.sign === undefined) { Object.assign(s, { ev: white(-e.cp, p.mover), d: e.d }); this.emit(); } }, () => {});
+        this.settle(p);
+        await this.verdictOf(p);
+        live();
+        this.same(p, s);
+        this.emit();
+        return;
+      }
       const top = this.at(p.i, PRIO.said);
       const mine = await this.one({ fen: p.fen, moves: [s.u], ...this.truth, prio: PRIO.said, enough: decided, onDepth: (d) => { if (d.depth >= 8 && d.lines[0]) { s.ev = white(d.lines[0].cp, p.mover); s.d = d.depth; s.pv = d.lines[0].pv; this.emit(); } } });
       const [best, played] = await this.duel(p.fen, await top, mine, PRIO.said);
@@ -400,22 +411,30 @@ export class Review {
     if (c.isGameOver()) return { cp: c.isCheckmate() ? -100_000 : 0, wdl: c.isCheckmate() ? [0, 0, 1] : [0, 1, 0], u: '', pv: [], d: this.truth.depth };
     // the only move there is needs no search of its own
     if (this.ucis[i] && c.moves().length === 1) { const e = await this.at(i + 1, prio); live(); return flip(e, this.ucis[i]); }
-    const a = this.engines().ask({ fen, ...this.truth, prio, enough: decided });
+    const a = this.engines().ask({ fen, ...this.truth, prio, enough: decided, onDepth: (d) => this.preview(i, d) });
     this.asked.set(i, a);
     const d = await a.done;
     live();
     if (!d?.lines.length) throw SLEEP;
     return evalOf(d.lines[0]);
   }
+  /** While the player waits for the verdict on their own move, what the search after it says so far. */
+  private preview(i: number, d: Deep) {
+    const p = this.ply(i - 1), s = p && this.said.get(p.i)?.find((x) => x.u === p.u && x.sign === undefined);
+    if (!p || !s || d.depth < 8 || !d.lines[0]) return;
+    Object.assign(s, { ev: white(-d.lines[0].cp, p.mover), d: d.depth, pv: [p.u, ...d.lines[0].pv] });
+    this.emit();
+  }
   /**
-   * The best move and another one: as they are when they are as good as each other, and searched side by side when one
-   * seems to give something up. Should the other come out on top, it is the best one.
+   * The best move and another one: as they are when they are as good as each other, or when one is clearly worse, and
+   * searched side by side when it is in doubt. Should the other come out on top, it is the best one.
    */
   private async duel(fen: string, best: Eval, other: Eval, prio: number): Promise<[Eval, Eval]> {
     if (other.u === best.u) return [other, other];
     // two mates, for or against: how long they take is not a fault
     if (Math.min(best.cp, other.cp) > MATE || Math.max(best.cp, other.cp) < -MATE) return [best, other];
-    if (Math.abs(best.cp - other.cp) <= CLOSE) return other.cp > best.cp ? [other, other] : [best, other];
+    const gives = best.cp - other.cp;
+    if (Math.abs(gives) <= CLOSE || gives > CLEAR) return gives < 0 ? [other, other] : [best, other];
     const live = this.here(), d = await this.engines().ask({ fen, ...this.truth, multipv: 2, moves: [best.u, other.u], prio, enough: bothDecided }).done;
     live();
     const a = d?.lines.find((l) => l.uci === best.u), b = d?.lines.find((l) => l.uci === other.u);
@@ -432,8 +451,8 @@ export class Review {
       const [a, b] = await Promise.all([this.at(p.i), this.at(p.i + 1)]);
       live();
       // what follows a move is a look at it one move deeper: only a fault in doubt needs another one
-      const own = flip(b, p.u), gives = a.cp - own.cp, doubt = a.u !== p.u && gives > CLOSE && gives <= CLEAR && (p.mine || faultOf(a, own));
-      const [best, played] = doubt ? await this.duel(p.fen, a, own, p.mine ? PRIO.close : PRIO.rival) : a.u === p.u || gives <= 0 ? [own, own] : [a, own];
+      const own = flip(b, p.u), asked = this.said.get(p.i)?.some((s) => s.u === p.u);
+      const [best, played] = a.u === p.u || own.cp >= a.cp ? [own, own] : p.mine || faultOf(a, own) ? await this.duel(p.fen, a, own, asked ? PRIO.said : p.mine ? PRIO.close : PRIO.rival) : [a, own];
       live();
       await this.judge(p, best, played);
       live();
@@ -445,9 +464,12 @@ export class Review {
     let sign: Sign | '' = fault ?? '';
     if (fault && loss > BAD) {
       // the rival had just failed, and this gives back what it was worth: a chance that was not taken
-      const q = this.ply(p.i - 1), side = p.mover === 'w' ? 1 : -1;
-      if (q) { await this.verdictOf(q); live(); }
-      if (q && isFault(q.sign) && q.loss! > BAD && side * ev >= side * q.best!.ev - SLIGHT) sign = 'x';
+      const q = this.ply(p.i - 1);
+      if (q) {
+        const before = await this.at(q.i, this.said.get(p.i)?.some((s) => s.u === p.u) ? PRIO.said : undefined), then = flip(await this.at(p.i), q.u);
+        live();
+        if (before.u !== q.u && faultOf(before, then) && before.cp - then.cp > BAD && -played.cp <= before.cp + SLIGHT) sign = 'x';
+      }
     }
     this.verdicts.set(p.i, { best, played });
     Object.assign(p, { ev, loss, sign, pv: played.pv, d: Math.min(best.d, played.d), best: { u: best.u, san: sanOf(p.fen, best.u) ?? p.san, ev: white(best.cp, p.mover), pv: best.pv } });
@@ -534,7 +556,7 @@ export class Review {
       else this.praised.delete(p.i);
     } finally { this.praising--; if (!this.praising) this.emit(); }
   }
-  private sign(p: Ply, s: Sign) { p.sign = s; this.emit(); }
+  private sign(p: Ply, s: Sign) { p.sign = s; for (const x of this.said.get(p.i) ?? []) this.same(p, x); this.emit(); }
 
   /* ---- kept with the game ---- */
 

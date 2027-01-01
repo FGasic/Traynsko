@@ -184,6 +184,22 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   job.unsay(27, 'f6e8');
   check(said().length === 2, 'and it can be taken back');
 
+  // asked about before its turn: the game's move gets its own verdict, sooner, and nothing is searched twice
+  {
+    const j = make(BOOK, people({ [key(FENS[23])]: { d8b6: 0.2, d8a5: 0.5 } }), GAME, 1, undefined, 1);
+    j.finish(); j.consider(27, 'f6g4');
+    await until(j, () => j.said.get(27)![0].ev !== null);
+    check(j.said.get(27)![0].ev === 97 && j.said.get(27)![0].sign === undefined, 'while it waits, what the search after it says so far');
+    await until(j, () => j.said.get(27)![0].sign !== undefined);
+    check(j.said.get(27)![0].sign === '?' && j.settled < 4 && !log.asked.some((a) => a.endsWith('|f6g4')), 'its verdict comes before the others, and it is the same one');
+    await until(j, () => j.done);
+    j.sleep();
+    const k = make({ best: BOOK.best, rest: { [key(FENS[23])]: 140 } }, people({ [key(FENS[23])]: { d8b6: 0.2, d8a5: 0.5 } }));
+    k.finish(); k.consider(23, 'd8b6');
+    await until(k, () => k.done);
+    check(k.ply(23)!.sign === '!' && k.said.get(23)![0].sign === '!', 'and its sign of praise, when it has one');
+    k.sleep();
+  }
   // one truth: what is as good as the best is worth the same, and what is clearly better is the best
   {
     const h5 = key(after(FENS[27], 'h7h5')), e5 = key(after(FENS[27], 'd7e5')), j = make({ ...BOOK, val: { ...BOOK.val, [h5]: 22, [e5]: -30 } });
