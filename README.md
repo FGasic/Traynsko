@@ -62,6 +62,21 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 - La Campaña empezada antes de medianoche cuenta para su día. Todo se guarda en el dispositivo tras cada paso (la partida también) y se puede continuar después de cerrar la app.
 - En Entrenar, mientras la Campaña de hoy esté pendiente, aparece un aviso que lleva a ella. Las partidas de Campaña quedan en el registro marcadas «Campaña».
 
+## Analizar con Trayner
+
+El repaso de una partida, al terminarla (Entrenar y Campaña) o desde *Mis partidas*. No la recorre entera: se para en **una** decisión, la que más enseña, y la trabaja como dos jugadores delante del tablero. El análisis está en `src/lib/postmortem.ts` y la pantalla en `src/ui/PostMortem.tsx`.
+
+- **Al terminar**: *Con Trayner* o *En Lichess* (su tablero de análisis, desde tu lado y en la jugada donde acaba la línea). Analizar la partida la guarda sola, una vez: ocupa unos 2 KB. Si no se analiza, se sigue preguntando.
+- **La parada**: entre tus seis primeras decisiones tras la línea, la que más puntos daría saber por la probabilidad de volver a llegar ahí. Si ninguna deja una idea clara, lo dice. Al final se puede mirar cualquiera de las otras.
+- **Cuatro pasos**:
+  - *Tus ideas*: la jugada que hiciste y las que miraste, comprobadas contra la respuesta real.
+  - *Las otras respuestas*: las jugadas naturales del rival en ese momento (hasta cinco, las que Maia da a su nivel, con su porcentaje). Dices qué habrías jugado contra cada una y sale la tabla: cada jugada tuya contra cada respuesta. Una casilla *sirve* (cede menos de 3 puntos de probabilidad de ganar), *cede* (de 3 a 9) o *falla* (10 o más); tocarla juega la línea en el tablero.
+  - *Qué lo decide*: las piezas que ya se movieron llevan un anillo; al tocar una vuelve a donde estaba y se ve si la idea deja de ser cierta.
+  - *La carta*: la idea queda en el reverso de la carta de esa línea.
+- **Tres lecturas** de la tabla (`readings`): **típica** (la misma jugada sirve contra todas menos una como mucho), **trampa** (una jugada natural que pierde 7 puntos o más; la tuya cuenta aunque casi nadie la haga) y **ocasión** (una respuesta natural del rival que regala algo que no todos ven).
+- **En el dispositivo**: un Stockfish propio, distinto del de Trayner (compartirlo le dejaría el análisis en memoria), que se libera al cerrar. Busca por nodos, no por tiempo, para que la misma partida dé lo mismo, y los recorta por escalones en los dispositivos lentos, menos en lo que sostiene el veredicto (`pacing`). Empieza a mirar mientras lees el resultado. Los presupuestos y umbrales están al principio del archivo.
+- **Reverso de la carta** (`shared/findings.ts`, `src/ui/CardBack.tsx`): en el Atlas, una esquina dorada doblada avisa de que hay algo detrás; la ficha se gira. Con cuenta, en el servidor (`GET`/`POST /api/findings`, `DELETE /api/findings/:id`, `tr:fnd:<repertorio>:<cuenta>`): 12 ideas por carta y 400 por repertorio; si la misma vuelve a salir, cuenta cuántas veces. Se borra con la cuenta o con el repertorio. Va ligada a la huella de la línea, como el emblema.
+
 ## Repertorios propios
 
 - **Nuevo repertorio**: nombre y color. Después, **Añadir líneas** (Biblioteca) desde un PGN subido, arrastrado o pegado: cada partida y **cada variante** es una línea, con nombre automático («Benko · Aceptada · 5.e3»).
@@ -215,7 +230,7 @@ Quien tiene un repertorio es su dueño: lo edita y lo depura como quien lo creó
 - **Entrar con Lichess** (OAuth2 + PKCE, sin registrar la app ni claves extra). El navegador obtiene el código; el servidor lo canjea y lee el nombre de usuario. No se piden permisos, así que el token no da acceso a nada privado: el servidor no lo guarda; vuelve al dispositivo, que solo lo usa para el explorador de aperturas de Lichess (que exige cuenta desde 2026) y lo revoca al cerrar sesión.
 - La sesión de cuenta es un token firmado por el propio servidor (cabecera `X-Traynsko-User`), independiente de la clave de cada repertorio.
 - **Emblemas**: completar una línea sin errores ni ayudas, empezando en la jugada 1, otorga su emblema. Se identifica por color + posición inicial + jugadas (no por el nombre): renombrar conserva el emblema; cambiar una jugada lo deja «a revalidar».
-- **Mis partidas** (`src/ui/MyGames.tsx`): el registro de partidas es la última sección del Atlas. El pergamino de arriba a la derecha lleva a ella; se ven las 5 más recientes y «Ver todas». La lista se pide al acercarse, para no frenar el Atlas. Al terminar una partida, «Ver partida» la abre directamente sobre la pantalla en la que estás. El enlace antiguo `#games` lleva a la sección.
+- **Mis partidas** (`src/ui/MyGames.tsx`): el registro de partidas es la última sección del Atlas. El pergamino de arriba a la derecha lleva a ella; se ven las 5 más recientes y «Ver todas». La lista se pide al acercarse, para no frenar el Atlas. Al terminar una partida, «Ver partida» la abre directamente sobre la pantalla en la que estás. Desde el visor también se analiza, con Trayner o en Lichess. El enlace antiguo `#games` lleva a la sección.
 - **Atlas**: una colección de cartas. Cada línea es una carta con el nombre de la variante y su número arriba, el diagrama de su posición final y cómo se ganó. **Ganada con Netero**, la carta entera sale en grises (borde, halo y elecciones incluidos; sin holograma); **ganada en una partida** (Entrenar: la línea sin errores dentro de la partida contra el bot), a todo color y con holograma (se inclina al pasar el ratón). Las que faltan son siluetas («???») que solo muestran número y jugadas, y las que cambiaron salen apagadas hasta revalidarlas. Justo bajo el tablero, tus elecciones con su número de jugada (hasta tres, primero las novedades; «+N» si hay más): violeta **Novedad** (ningún maestro la jugó ahí), celeste **Curaduría** (no es la principal de los maestros); una leyenda sobre las cartas lo explica.
   - **Número** (como un Pokédex, `dexOrder` en `shared/atlas.ts`): el árbol de jugadas del capítulo, rama a rama, primero las ramas que el rival más juega; las líneas de una familia quedan juntas.
   - **Legendarias** (`metals` en `shared/atlas.ts`; sustituyen a la rareza), nueve entre las líneas del mismo color, solo con un borde más grueso que se difumina en un halo de su metal (también si están por descubrir), sin texto en la carta: **plata** para las 3 más frecuentes (el peso de la Depuración); de las demás, **oro** para las 3 más fuertes del rival (la peor evaluación final para ti: las más críticas); de las que quedan, **bronce** para las 3 más largas. Empates: frecuencia, luego fuerza, luego longitud (más jugadas, más peso). Sin depurar no hay legendarias (el bronce solo cambiaría al conocer las otras). La ficha dice por qué con su puesto: «Plata: la 2.ª línea que más te juegan del repertorio (pesa el 13 %)».
@@ -259,7 +274,8 @@ DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev
 python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, pausa, continuar tras recargar, récord y comparación, Forja (brasas, tarjeta y sesión), visor, repetir errores, Atlas, móviles
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
 python3 tests/qa_finales.py /tmp/qa   # Finales: los mapas con una casilla ganada y otra defendida, ruta y niebla, partidas reales, triple repetición, Desafío con su reloj, Relámpago, otro dispositivo, 12 tamaños, siete idiomas (`--quick`: 3 mapas)
-python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado, Atlas, Top 3 con dos cuentas, móviles
+python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado y su análisis, Atlas, Top 3 con dos cuentas, móviles
+python3 tests/qa_postmortem.py /tmp/qa  # Analizar con Trayner: de una partida guardada al reverso de la carta, cerrar a medias, sin nada que guardar, sin red, al terminar en Entrenar, cuatro tamaños, siete idiomas (`--quick`: uno)
 ```
 
 Tablas en un final de torres (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha):
