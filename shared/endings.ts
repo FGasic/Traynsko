@@ -83,8 +83,8 @@ export function oldZones(sq: string): number[] {
 /** The first lessons (PR #47), up to four in a map: the result of each one, in the order of the bits of `l`. */
 const FIRST: Record<string, string> = {
   corto: 'hww', largo6: 'hww', largo7: 'hww', una: 'hhww', b4: 'hhw', dos: 'hww', fila: 'hww',
-  vancura: 'hww', contra: 'hw', quinta: 'hww', delantea: 'hww', philidor: 'hww', caballo: 'hw', alfil: 'hw',
-  lucena: 'ww', septima: 'hw', esquina: 'hww', abajo: 'hww', ambos: 'hhw', delado: 'hww', karstedt: 'hww',
+  vancura: 'hww', contra: 'hw', quinta: 'hww', delantea: 'hww', philidor: 'hww',
+  lucena: 'ww', septima: 'hw', esquina: 'hww', ambos: 'hhw', delado: 'hww', karstedt: 'hww',
 };
 const before = (m: Sq & { id: string }, z: number, l: number) => {
   let r = 0;
@@ -92,14 +92,14 @@ const before = (m: Sq & { id: string }, z: number, l: number) => {
   [...(FIRST[m.id] ?? '')].forEach((w, i) => { if ((l >> i) & 1) r |= bitOf(w === 'w'); });
   return r;
 };
-/** Nothing under the fog: hardly anyone fails there, so it asks for nothing and does not count. */
-export const isPlain = (map: Sq) => !lessonsOf(map).fog.size;
 /** What is lit in a map (1, a win; 2, a draw). */
 export const litMask = (map: Sq, mp?: MapProgress) => (mp?.r ?? 0) | proved(map, mp?.p);
 export const litLessons = (map: Sq, mp?: MapProgress) => { const m = litMask(map, mp); return lessonsOf(map).wins.map((w) => (m & bitOf(w)) > 0); };
 /** The whole map lit: won and held, whatever it asks for. */
 export const isLit = (map: Sq, mp?: MapProgress) => litLessons(map, mp).every(Boolean);
 export const groupLit = (group: string, doc: EndingsDoc) => ENDING_MAPS.every((m) => m.group !== group || isLit(m, doc.maps[m.id]));
+/** A chapter's Desafío opens with the whole chapter lit, and the final one with them all. Once played it stays open: a map added later does not close it. */
+export const trialOpen = (id: string, doc: EndingsDoc) => doc.trial?.[id] !== undefined || ENDING_GROUPS.every((g) => (id !== 'all' && g.id !== id) || groupLit(g.id, doc));
 /** Its rule is known: lit, or cleared of fog when that was enough. */
 export const isKnown = (map: Sq, mp?: MapProgress) => !!mp?.best || isLit(map, mp);
 /** The squares under the fog in this round: those of what is still to prove. */
@@ -195,7 +195,7 @@ const atOnce = (P: RookPos) => P.t === 0 && rookMoves(P).some((m) => m.x === 'r'
 export function trialRound(id: string, rnd: () => number = Math.random): TrialItem[] {
   const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)];
   const mix = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
-  const of = (g: string) => ENDING_MAPS.filter((m) => m.group === g && !isPlain(m));
+  const of = (g: string) => ENDING_MAPS.filter((m) => m.group === g);
   let maps: EndingMap[] = [];
   if (id === 'all') maps = mix(ENDING_GROUPS.map((g) => pick(of(g.id))));
   else while (of(id).length && maps.length < TRIAL_SIZE) maps = [...maps, ...mix(of(id))].slice(0, TRIAL_SIZE);
