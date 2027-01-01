@@ -96,6 +96,7 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6'], ['f6e8', 'a4a5', 'b6a5']]).map((x) => `${x.path.join('')} ${x.c}/${x.n}`).join() === 'b6a6 3/4', 'a single step counts too, in three of four');
   check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'd7e5'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'and not in half of them');
   check(routesOf(at27, [['f6e8', 'a1a2', 'h7h5', 'd1c2', 'b6a6'], ['f6e8', 'd1c2', 'h7h5', 'a1a2', 'b6a6'], ['f6e8', 'h2h3', 'h7h5', 'a1a2', 'b6a6']]).map((x) => x.piece).join('') === 'qp', 'pieces before pawns');
+  check(routesOf(at27, [['f6e8', 'a1a2', 'h7h5'], ['f6e8', 'd1c2', 'h7h5'], ['f6e8', 'h2h3', 'h7h5'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'a pawn move that is not in all of them says little');
   check(routesOf(at27, plan.map(() => ['f6e8', 'a1a2'])).length === 0, 'the best move alone is not a route: it is already on the board');
 
   /* ---------- words and positions ---------- */
@@ -201,12 +202,12 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
 
   /* ---------- kept with the game, and opened again ---------- */
   const saved = job.save()!, clean = cleanReview(JSON.parse(JSON.stringify(saved)), SANS.length)!;
-  check(JSON.stringify(clean) === JSON.stringify(saved) && JSON.stringify(saved).length < 300, `what is kept is small, and the server takes it as it is (${JSON.stringify(saved).length} bytes)`);
+  check(JSON.stringify(clean) === JSON.stringify(saved) && JSON.stringify(saved).length < 330, `what is kept is small, and the server takes it as it is (${JSON.stringify(saved).length} bytes)`);
   job.sleep();
   check(log.alive === 0, 'put to sleep, it frees its engines');
   const back = make(BOOK, people(), GAME, 2, clean);
   check(back.done && log.asked.length === 0 && back.plies.map((p) => p.sign || '·').join(' ') === signs() && back.ply(27)!.best!.san === 'Ne8' && back.ply(27)!.loss === 67, 'opened from the log: everything is there, and nothing is searched again');
-  check(back.odds!.join() === '0.42,0.11' && back.first!.i === 27 && back.plan![0].path.join('') === 'f6e8c7' && back.said.get(27)!.map((s) => s.san).join() === 'Qa6', 'with its first fault, its route and what they considered');
+  check(back.odds!.join() === '0.42,0.11' && back.first!.pv![0] === 'f6g4' && back.first!.best!.pv[0] === 'f6e8' && back.first!.i === 27 && back.plan![0].path.join('') === 'f6e8c7' && back.said.get(27)!.map((s) => s.san).join() === 'Qa6', 'with its first fault, its route and what they considered');
   back.consider(27, 'f6g4');
   check(back.said.get(27)!.map((s) => s.san).join() === 'Ng4,Qa6' && back.said.get(27)![0].ev === 97, 'the move played always goes first');
   check(JSON.stringify(back.save()) === JSON.stringify(saved), 'and it would be kept the same');
@@ -338,12 +339,12 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   none.sleep();
 
   /* ---------- what the server takes ---------- */
-  const SAVED = { v: 1, d: 24, from: 22, ev: [30, 30, 30, 30, 30, 97], sg: { 27: '?' }, best: { 27: ['f6e8', 30] }, said: { 27: [['f6g4', 97, '?'], ['b6a6', 40, '']] }, plan: [['n', 'f6e8c7', 3, 4]], odds: [42, 11] };
+  const SAVED = { v: 1, d: 24, from: 22, ev: [30, 30, 30, 30, 30, 97], sg: { 27: '?' }, best: { 27: ['f6e8', 30] }, said: { 27: [['f6g4', 97, '?'], ['b6a6', 40, '']] }, plan: [['n', 'f6e8c7', 3, 4]], pv: ['f6g4 a1a2', 'f6e8 h2h3 e8c7'], odds: [42, 11] };
   check(JSON.stringify(cleanReview(SAVED, 28)) === JSON.stringify(SAVED), 'a review, as the app sends it');
   const wrongReview: [string, unknown][] = [['nothing', null], ['a depth', { ...SAVED, d: 3 }], ['where it starts', { ...SAVED, from: 28 }], ['too few scores', { ...SAVED, ev: [1, 2] }], ['a score', { ...SAVED, ev: [30, 30, 30, 30, 30, 'x'] }], ['a huge score', { ...SAVED, ev: [30, 30, 30, 30, 30, 1e9] }]];
   for (const [name, x] of wrongReview) check(cleanReview(x, 28) === null, 'refused: ' + name);
-  const loose = cleanReview({ ...SAVED, sg: { 27: '?', 3: '?', 99: '!', 25: 'hola', x: '?' }, best: { 27: ['f6e8', 30], 25: ['zz', 3], 26: 3 }, said: { 27: [['f6g4', 97, '<b>'], ['no', 1, '']], 3: [] }, plan: [['n', 'f6e8c7', 3, 4], ['z', 'f6', 1, 1]], odds: [42, 'x'], extra: 'x' }, 28)!;
-  check(JSON.stringify(loose.sg) === '{"27":"?"}' && Object.keys(loose.best).join() === '27' && JSON.stringify(loose.said) === '{"27":[["f6g4",97,""]]}' && loose.plan!.length === 1 && !('odds' in loose) && !('extra' in loose), 'what does not fit is left out');
+  const loose = cleanReview({ ...SAVED, sg: { 27: '?', 3: '?', 99: '!', 25: 'hola', x: '?' }, best: { 27: ['f6e8', 30], 25: ['zz', 3], 26: 3 }, said: { 27: [['f6g4', 97, '<b>'], ['no', 1, '']], 3: [] }, plan: [['n', 'f6e8c7', 3, 4], ['z', 'f6', 1, 1]], pv: ['f6g4', '<b>'], odds: [42, 'x'], extra: 'x' }, 28)!;
+  check(JSON.stringify(loose.sg) === '{"27":"?"}' && Object.keys(loose.best).join() === '27' && JSON.stringify(loose.said) === '{"27":[["f6g4",97,""]]}' && loose.plan!.length === 1 && !('pv' in loose) && !('odds' in loose) && !('extra' in loose), 'what does not fit is left out');
 
   /* ---------- the back of the card ---------- */
   const card = lineFingerprint('b', { uci: 'd2d4 g8f6 c2c4 c7c5' });

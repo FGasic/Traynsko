@@ -1852,6 +1852,7 @@ const d: Record<string, string> = {
   "Todas tus jugadas tras la línea están a 0,20 o menos de la mejor.": "Toate mutările tale de după variantă sunt la cel mult 0,20 de cea mai bună.",
   "Jugadores de {0}, según Maia": "Jucători de {0}, după Maia",
   "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Traseu clar: {0}, contra a {1} din cele {2} răspunsuri firești.",
+  "Miro si alguna pieza tenía una ruta clara…": "Mă uit dacă vreo piesă avea un traseu clar…",
 };
 
 export default d;

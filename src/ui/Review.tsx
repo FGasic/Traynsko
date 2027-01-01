@@ -18,13 +18,13 @@ import type { Line } from '../../shared/types';
 import { traceLine } from '../../shared/repertoire';
 import { fmtClock } from '../lib/clock';
 import { explore, type DbAnswer } from '../lib/explorer';
-import { getLang, tl, tr, tx } from '../lib/i18n';
+import { getLang, locale, tl, tr, tx } from '../lib/i18n';
 import type { Deep } from '../lib/engine';
 import { after, label, sanOf, sansOf, SAME, SLIGHT, type Moment, type Ply, type Review, type ReviewGame, type Route } from '../lib/review';
 import { START_FEN } from '../lib/pgn';
 import { sound } from '../lib/sound';
 import { Board, cgColor, destsOf } from './Board';
-import { CardBack, Flip, Mv, mineSan } from './CardBack';
+import { CardBack, Flip, Mv, mineSan, wayText } from './CardBack';
 import { LichessLinkContext } from './MoveGuide';
 import { MiniBoard } from './NeteroScreen';
 import { pct, scoreText } from './format';
@@ -61,12 +61,10 @@ interface Memo {
   at: number;
   kept: Finding | null;
 }
-/** Moves tried from a position of the game: the ones before `from` are the game's. */
-interface Branch { from: number; us: string[]; at: number }
+/** Moves tried from a position of the game: the ones before `from` are the game's. `brief`: it goes back on its own. */
+interface Branch { from: number; us: string[]; at: number; brief?: boolean }
 
 const TALLY: Mark[] = [...SIGN_ORDER.slice(0, 3), 'ok', ...SIGN_ORDER.slice(3)];
-/** «Nd7-e5-c4»: a route as players write it. */
-const wayText = (r: Route) => (r.piece === 'p' ? '' : r.piece.toUpperCase()) + r.path.join('-');
 const WHY: Record<Moment['why'], string> = { think: tl('Tu jugada más pensada'), first: tl('Tu primer error'), worst: tl('Tu mayor error') };
 
 const brush = (key: string, color: string, lineWidth = 10) => ({ key, color, opacity: 0.9, lineWidth });
@@ -122,7 +120,7 @@ export function ReviewScreen(p: Props) {
   /* ---------- words ---------- */
   const named = (i: number, u?: string) => { const x = job.ply(i)!; return label(x.fen, u ? sanOf(x.fen, u) ?? u : x.san); };
   const mine = (san: string) => mineSan(me, san);
-  /** in this moment's words: «...Ne5» */
+  /** a distance, without its sign: «0,35» */
   const pawns = (cp: number) => scoreText(Math.abs(cp)).replace(/^[+−]/, '');
 
   /* ---------- positions ---------- */
@@ -136,8 +134,9 @@ export function ReviewScreen(p: Props) {
   const { all, us } = fens.current;
   const cur = memo.cur ? job.ply(memo.cur.i)! : null;
   const walk = (fen: string, moves: string[]) => moves.reduce((f, u) => after(f, u), fen);
-  /** what is on the board now */
-  const base = memo.page === 'ask' && cur ? { fen: cur.fen, last: us[cur.i - 1] } : { fen: all[memo.at + 1], last: us[memo.at] };
+  /** what is on the board now: in the summary, the first fault (when it is not on its card) */
+  const spot = memo.page === 'ask' ? cur : memo.page === 'sum' ? first : null;
+  const base = spot ? { fen: spot.fen, last: us[spot.i - 1] } : { fen: all[memo.at + 1], last: us[memo.at] };
   const shown = branch ? { fen: walk(all[branch.from], branch.us.slice(0, branch.at)), last: branch.at ? branch.us[branch.at - 1] : us[branch.from - 1] } : base;
   const here = memo.page === 'game' && !branch ? job.ply(memo.at) : undefined;
   const said = cur ? job.said.get(cur.i) ?? [] : [];
@@ -149,6 +148,7 @@ export function ReviewScreen(p: Props) {
       const best = seen && cur.best && !said.some((s) => s.u === cur.best!.u) ? [arrow(cur.best.u, 'rvBest')] : [];
       return [...said.map((s) => arrow(s.u, brushOf(s.sign))), ...best];
     }
+    if (memo.page === 'sum' && first) return [...(job.plan ?? []).flatMap((r) => r.path.slice(1).map((sq, k) => arrow(r.path[k] + sq, 'rvWay'))), arrow(first.u, brushOf(first.sign)), arrow(first.best!.u, 'rvBest')];
     const mark = here && markOf(here);
     if (mark) return [...(isFault(here!.sign) && here!.mine && here!.best ? [arrow(here!.best.u, 'rvBest')] : []), signShape(here!.u.slice(2, 4), mark)];
     return [];
@@ -156,7 +156,7 @@ export function ReviewScreen(p: Props) {
   const drawn = shapes(), look = JSON.stringify(drawn);
   useEffect(() => {
     const api = cg.current;
-    if (!api || memo.page === 'sum') return;
+    if (!api) return;
     const c = new Chess(shown.fen), turn = cgColor(c.turn());
     api.cancelMove();
     api.set({
@@ -174,7 +174,7 @@ export function ReviewScreen(p: Props) {
     stop();
     if (memo.page === 'ask' && cur && !branch) {
       job.consider(cur.i, u);
-      setBranch({ from: cur.i, us: [u], at: 1 });
+      setBranch({ from: cur.i, us: [u], at: 1, brief: true });
       later(650, () => setBranch(null));
       return;
     }
@@ -247,7 +247,6 @@ export function ReviewScreen(p: Props) {
   }, [memo.at, memo.page, branch?.from]);
 
   /* ---------- the summary ---------- */
-  const known = first !== undefined && (first === null || job.plan !== undefined);
   function finding(x: Ply, plan: Route[]): NewFinding {
     return {
       kind: 'fault', card: p.card.why ? '' : p.card.fp, base: x.fen, u: x.u, san: x.san, sign: x.sign as Sign, right: x.best!.u, rsan: x.best!.san,
@@ -259,13 +258,14 @@ export function ReviewScreen(p: Props) {
     setKeep({ state: 'saving' });
     try { const kept = await p.onKeep(finding(first, job.plan ?? [])); set({ kept }); setKeep({ state: 'idle' }); } catch (e: any) { setKeep({ state: 'bad', message: e?.message ?? tr('No se pudo guardar.') }); }
   }
+  const routed = job.plan !== undefined;
+  useEffect(() => { if (memo.page === 'sum' && first && routed) save(); }, [memo.page, first?.i, routed]);
   useEffect(() => {
-    if (memo.page !== 'sum' || !known || !first) return;
-    save();
+    if (memo.page !== 'sum' || !first) return;
     setTurned(false);
     later(700, () => setTurned(true));
     if (link.token) explore(first.fen, link.token).then((a) => setPeople({ i: first.i, masters: a.masters, lichess: a.lichess })).catch(() => {});
-  }, [memo.page, known]);
+  }, [memo.page, first?.i]);
 
   /* ---------- pieces of the pages ---------- */
   const main = (text: ComponentChildren, on: () => void) => <button type="button" class="btn primary block rv-main" onClick={on}>{text}</button>;
@@ -314,8 +314,7 @@ export function ReviewScreen(p: Props) {
     if (s === '!') return tr('Muy buena: cualquier otra era un error.');
     if (s === '!?') return tr('Interesante: pocos la ven, y la respuesta natural falla.');
     if (s === '') return b && b.u === x.u ? tr('La mejor.') : x.loss! > SLIGHT ? tr('Cede {0}, sin cambiar nada.', gave) : x.loss! > SAME ? tr('Buena: a {0} de la mejor.', gave) : tr('Tan buena como la mejor.');
-    const kept = (me === 'w' ? 1 : -1) * b!.ev >= 120;
-    const head = s === 'x' ? tr('Ocasión perdida: Trayner acababa de fallar.') : s === '??' ? (kept ? tr('Deja escapar la victoria.') : tr('Deja la partida perdida.')) : s === '?' ? tr('Mala: cede {0}.', gave) : tr('Dudosa: cede {0}.', gave);
+    const head = s === 'x' ? tr('Ocasión perdida: Trayner acababa de fallar.') : s === '??' ? ((me === 'w' ? 1 : -1) * x.ev! <= -100 ? tr('Deja la partida perdida.') : tr('Deja escapar la victoria.')) : s === '?' ? tr('Mala: cede {0}.', gave) : tr('Dudosa: cede {0}.', gave);
     return <>{head} {tx('La mejor era {0} ({1}).', <button type="button" class="linky" onClick={() => openLine(x.i, b!.pv[0] === b!.u ? b!.pv : [b!.u])}>{mine(b!.san)}</button>, scoreText(b!.ev))}</>;
   }
 
@@ -341,7 +340,7 @@ export function ReviewScreen(p: Props) {
   const counts = (side: boolean) => TALLY.map((s) => [s, job.plies.filter((x) => x.mine === side && markOf(x) === s).length] as const).filter(([, n]) => n > 0);
   const tally = () => (
     <div class="rv-tally">
-      {[true, false].map((mine_) => { const c = counts(mine_); return <p><span>{mine_ ? tr('Tú') : 'Trayner'}</span>{c.length ? c.map(([s, n]) => <span class="rv-count" title={signWord(s)}><SignMark of={s} />{n}</span>) : <em>{tr('sin errores')}</em>}</p>; })}
+      {[true, false].map((mine_) => { const c = counts(mine_); return <p><span>{mine_ ? tr('Tú') : 'Trayner'}</span>{c.length ? c.map(([s, n]) => <span class="rv-count" title={signWord(s)}><SignMark of={s} />{n}</span>) : <em>{job.settled < job.total ? '…' : tr('sin errores')}</em>}</p>; })}
     </div>
   );
 
@@ -398,15 +397,15 @@ export function ReviewScreen(p: Props) {
     );
   }
 
-  /** «Maestros (23 partidas): 21...Ne5 el 61%, 21...Rb8 el 9%» */
   const played = (d: DbAnswer | null) => (d ? d.white + d.draws + d.black : 0);
   const split = (x: Ply, best: number, own: number) => <>{mine(x.best!.san)} {pct(best)} · {mine(x.san)} {pct(own)}</>;
+  /** «Maestros (23 partidas): ...Ne5 61% · ...Rb8 9%» */
   function told(d: DbAnswer | null, name: string, least: number, x: Ply) {
     const n = played(d);
     if (!d || n < least) return null;
     const of = (san: string) => { const m = d.moves.find((y) => y.san === san); return m ? (m.white + m.draws + m.black) / n : 0; };
     const a = of(x.best!.san), b = of(x.san);
-    return a || b ? <p class="rv-people"><b>{name}</b> {tr('({0} partidas)', n)}: {split(x, a, b)}</p> : null;
+    return a || b ? <p class="rv-people"><b>{name}</b> {tr('({0} partidas)', n.toLocaleString(locale()))}: {split(x, a, b)}</p> : null;
   }
   /** a move of the first fault, with what follows it: a tap plays it on the board */
   const pair = (x: Ply, s: Mark, u: string, pv: string[] | undefined, name: string, ev: number) => {
@@ -425,7 +424,7 @@ export function ReviewScreen(p: Props) {
     return p.card.line.notes?.[n] ?? p.card.line.notes?.[n - 1];
   }
   function sum() {
-    if (!known) return <><h2>{tr('Busco tu primer error')}</h2>{progress() ?? wait(tr('Un momento…'))}</>;
+    if (first === undefined) return <><h2>{tr('Busco tu primer error')}</h2>{progress() ?? wait(tr('Un momento…'))}</>;
     const own = job.plies.filter((x) => x.mine), n = own.length, good = own.filter((x) => x.sign !== undefined && x.loss! <= SLIGHT).length, noted = own.filter((x) => x.sign);
     /** every move of theirs with a sign: a tap goes to it */
     const marked = (noted.length > 1 || !first) && noted.length > 0 && <div class="rv-marked">{noted.map((x) => <button type="button" onClick={() => { page('game'); go(x.i); }}><Mv>{named(x.i)}</Mv><SignMark of={x.sign as Sign} title /></button>)}</div>;
@@ -440,7 +439,8 @@ export function ReviewScreen(p: Props) {
           {pair(first, first.sign as Sign, first.u, first.pv, tr('la tuya'), first.ev!)}
           {pair(first, 'ok', b.u, b.pv, tr('la mejor'), b.ev)}
         </ul>
-        {(job.plan ?? []).map((r) => <p class="rv-way"><i /><span>{tx('Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.', <Mv>{mine(wayText(r))}</Mv>, r.c, r.n)}</span></p>)}
+        {!routed && wait(tr('Miro si alguna pieza tenía una ruta clara…'))}
+        {(job.plan ?? []).map((r) => <p class="rv-way"><i /><span>{tx('Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.', <Mv>{mine(wayText(r.piece, r.path))}</Mv>, r.c, r.n)}</span></p>)}
         {written(first) && <div><span class="eyebrow">{tr('Comentario del PGN')}</span><p class="vl-note">{written(first)}</p></div>}
         {people?.i === first.i && <>{told(people.masters, tr('Maestros'), 5, first)}{told(people.lichess, 'Lichess, 1800+', 50, first)}</>}
         {job.odds && played(people?.i === first.i ? people.lichess : null) < 50 && <p class="rv-people"><b>{tr('Jugadores de {0}, según Maia', game.botElo)}</b>: {split(first, job.odds[1], job.odds[0])}</p>}
@@ -459,9 +459,9 @@ export function ReviewScreen(p: Props) {
 
   const broken = () => <><h2>{tr('No he podido analizarla')}</h2><p>{tr('Comprueba la conexión y vuelve a intentarlo, o analízala en Lichess.')}</p><div class="row-actions"><button type="button" class="btn primary" onClick={p.onRetry}>{tr('Reintentar')}</button>{lichess()}</div></>;
   const empty = !job.plies.some((x) => x.mine);
-  const onCard = memo.page === 'sum' && !!first && known && !p.card.why, trace = onCard ? traceLine((p.card as { line: Line }).line) : null;
+  const onCard = memo.page === 'sum' && !!first && !p.card.why, trace = onCard ? traceLine((p.card as { line: Line }).line) : null;
   const foot = branch ? line(all[branch.from], sansOf(all[branch.from], branch.us.slice(0, branch.at), 12)).split(' ').slice(-4).join(' ')
-    : memo.page === 'ask' ? (cur ? tr('Te tocaba a ti.') : '') : memo.at >= 0 ? label(all[memo.at], game.sans[memo.at]) : tr('Inicio');
+    : memo.page !== 'game' ? (spot ? tr('Te tocaba a ti.') : '') : memo.at >= 0 ? label(all[memo.at], game.sans[memo.at]) : tr('Inicio');
   return (
     <div class="viewer-backdrop rv-backdrop" role="dialog" aria-label={tr('Analizar con Trayner')}>
       <div class="viewer rv">
@@ -487,6 +487,7 @@ export function ReviewScreen(p: Props) {
               <button type="button" class="nav-btn" aria-label={tr('Anterior')} disabled={memo.page !== 'game' && !branch} onClick={() => step(-1)}>◀</button>
               <p aria-live="polite">{foot}{here && markOf(here) && <SignMark of={markOf(here)!} />}</p>
               <button type="button" class="nav-btn" aria-label={tr('Siguiente')} disabled={branch ? branch.at >= branch.us.length : memo.page !== 'game'} onClick={() => step(1)}>▶</button>
+              {branch && !branch.brief && <button type="button" class="nav-btn" aria-label={tr('Volver')} title={tr('Volver')} onClick={() => { stop(); setBranch(null); }}>↩</button>}
               {memo.page === 'game' && !branch && <button type="button" class="nav-btn" aria-label={tr('Final')} onClick={() => go(us.length - 1)}>⏭</button>}
             </div>
           </section>
@@ -499,7 +500,7 @@ export function ReviewScreen(p: Props) {
               </button>
             </section>
           )}
-          <section class="panel rv-panel" aria-label={tr('Analizar con Trayner')}>
+          <section class={`panel rv-panel ${memo.page === 'game' && !legend && !empty && !job.failed ? 'fit' : ''}`} aria-label={tr('Analizar con Trayner')}>
             {empty ? <><h2>{tr('Nada que repasar')}</h2><p>{tr('La partida acabó sin decisiones tuyas fuera de la línea.')}</p><div class="row-actions">{lichess()}</div></>
               : job.failed ? broken() : memo.page === 'ask' ? ask() : memo.page === 'game' ? gamePage() : sum()}
           </section>

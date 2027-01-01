@@ -3,7 +3,7 @@
  * earns one, its sign, as annotators write them; and the player learns what the moves they considered were worth.
  *
  * - The judge is Stockfish, to a depth where a fifth of a pawn can be told apart (`TRUTH`). Nothing is said before.
- * - A fault is measured against the best move, both searched side by side when it is close to one.
+ * - A fault is measured against the best move, and both are searched side by side when it is in doubt.
  * - How many people would find a move comes from Maia, at the rival's level: only to tell what was not evident.
  * - What a piece does after the best move against most of the natural answers is the plan: if there is none, nothing is said.
  *
@@ -48,8 +48,8 @@ export type Fault = '?!' | '?' | '??';
 export const SLIGHT = 20, BAD = 60;
 /** … and up to here it is as good as the best. */
 export const SAME = 5;
-/** … and from here on, a move that seems to give something up is searched side by side with the best one. */
-const CLOSE = 12;
+/** … and a move that seems to give up more than the first and less than the second is searched side by side with the best one. */
+const CLOSE = 12, CLEAR = 100;
 /** What the result is worth to who moves, 0 to 1. */
 const worth = (s: Score) => s.wdl[0] + s.wdl[1] / 2;
 
@@ -93,8 +93,8 @@ export interface Route { piece: PieceSymbol; path: Square[]; c: number; n: numbe
 
 /**
  * Where my pieces go after the best move, in a line for each of the rival's answers: a route is clear when the same
- * piece reaches the same square in three of every four, without taking anything. Two at most: the longest first, and
- * pieces before pawns. Never the best move itself, which is already on the board.
+ * piece reaches the same square in three of every four, without taking anything (a pawn, in all of them). Two at most:
+ * the longest first, and pieces before pawns. Never the best move itself, which is already on the board.
  */
 export function routesOf(fen: string, lines: string[][], plies = 13): Route[] {
   const me = fen.split(' ')[1] as Color, n = lines.length;
@@ -126,7 +126,7 @@ export function routesOf(fen: string, lines: string[][], plies = 13): Route[] {
     const count = new Map<string, number>();
     for (const p of s.paths) count.set(p, (count.get(p) ?? 0) + 1);
     const path = [...count].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0].split(' ') as Square[], c = s.paths.length;
-    if (c < Math.max(3, Math.ceil(n * 0.75)) || s.quiet < c || path.join('') === first) continue;
+    if (c < Math.max(3, s.piece === 'p' ? n : Math.ceil(n * 0.75)) || s.quiet < c || path.join('') === first) continue;
     out.push({ piece: s.piece, path, c, n });
   }
   out.sort((a, b) => b.path.length - a.path.length || Number(a.piece === 'p') - Number(b.piece === 'p') || b.c - a.c);
@@ -431,7 +431,9 @@ export class Review {
     try {
       const [a, b] = await Promise.all([this.at(p.i), this.at(p.i + 1)]);
       live();
-      const [best, played] = await this.duel(p.fen, a, flip(b, p.u), p.mine ? PRIO.close : PRIO.rival);
+      // what follows a move is a look at it one move deeper: only a fault in doubt needs another one
+      const own = flip(b, p.u), gives = a.cp - own.cp, doubt = a.u !== p.u && gives > CLOSE && gives <= CLEAR && (p.mine || faultOf(a, own));
+      const [best, played] = doubt ? await this.duel(p.fen, a, own, p.mine ? PRIO.close : PRIO.rival) : a.u === p.u || gives <= 0 ? [own, own] : [a, own];
       live();
       await this.judge(p, best, played);
       live();
@@ -513,9 +515,9 @@ export class Review {
       live();
       // nothing to praise in a game that is being lost anyway
       if (share > 0.5 || (p.mover === 'w' ? 1 : -1) * p.ev! < -150) return;
-      const played = await this.one({ fen: p.fen, ...this.brief, moves: [p.u], prio: PRIO.extra });
+      const { played } = this.verdicts.get(p.i)!;
       if (p.loss! <= 10) {
-        const other = await this.one({ fen: p.fen, ...this.brief, moves: rest, prio: PRIO.extra }), fault = faultOf(played, other);
+        const other = await this.one({ fen: p.fen, ...this.brief, moves: rest, prio: PRIO.extra, enough: decided }), fault = faultOf(played, other);
         if (fault && worth(played) >= 0.3 && offered(p.fen, p.u) >= 2) { this.sign(p, '!!'); return; }
         if (fault === '?' || fault === '??') { this.sign(p, '!'); return; }
       }
@@ -524,8 +526,7 @@ export class Review {
       const natural = (await this.policy(this.upTo(p.i + 1)))[0];
       live();
       if (!natural || natural.p < 0.25) return;
-      const top = await this.at(p.i + 1);
-      const [best, answer] = await this.duel(q.fen, top, await this.one({ fen: q.fen, ...this.brief, moves: [natural.uci], prio: PRIO.extra }), PRIO.extra), fault = faultOf(best, answer);
+      const fault = faultOf(await this.at(p.i + 1), await this.one({ fen: q.fen, ...this.brief, moves: [natural.uci], prio: PRIO.extra, enough: decided }));
       if (fault === '?' || fault === '??') this.sign(p, '!?');
     } catch (e) {
       // without Maia there is no praise, and everything else stands
@@ -547,6 +548,7 @@ export class Review {
       sg: by((p) => p.sign || null), best: by((p) => (p.loss! > (p.mine ? SAME : SLIGHT) ? [p.best!.u, p.best!.ev] as [string, number] : null)),
       ...(Object.keys(said!).length ? { said } : {}),
       ...(this.plan?.length ? { plan: this.plan.map((r) => [r.piece, r.path.join(''), r.c, r.n]) } : {}),
+      ...(this.first?.pv?.length && this.first.best?.pv.length ? { pv: [this.first.pv.slice(0, 9).join(' '), this.first.best.pv.slice(0, 9).join(' ')] } : {}),
       ...(this.odds ? { odds: [Math.round(this.odds[0] * 100), Math.round(this.odds[1] * 100)] } : {}),
     };
   }
@@ -558,7 +560,9 @@ export class Review {
       this.praised.add(p.i);
     });
     for (const [i, l] of Object.entries(s.said ?? {})) { const p = this.ply(Number(i)); if (p) this.said.set(p.i, l.flatMap(([u, ev, sign]) => { const san = sanOf(p.fen, u); return san ? [{ u, san, ev, d: s.d, pv: [u], sign }] : []; })); }
+    const first = this.first;
+    if (first && s.pv) { first.pv = s.pv[0].split(' '); first.best!.pv = s.pv[1].split(' '); }
     if (s.odds) this.odds = [s.odds[0] / 100, s.odds[1] / 100];
-    this.plan = this.first ? (s.plan ?? []).map(([piece, path, c, n]) => ({ piece: piece as PieceSymbol, path: path.match(/../g) as Square[], c, n })) : null;
+    this.plan = first ? (s.plan ?? []).map(([piece, path, c, n]) => ({ piece: piece as PieceSymbol, path: path.match(/../g) as Square[], c, n })) : null;
   }
 }

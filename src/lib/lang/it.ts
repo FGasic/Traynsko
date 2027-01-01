@@ -1852,6 +1852,7 @@ const d: Record<string, string> = {
   "Todas tus jugadas tras la línea están a 0,20 o menos de la mejor.": "Tutte le tue mosse dopo la linea sono a 0,20 o meno dalla migliore.",
   "Jugadores de {0}, según Maia": "Giocatori da {0}, secondo Maia",
   "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Percorso chiaro: {0}, contro {1} delle sue {2} risposte naturali.",
+  "Miro si alguna pieza tenía una ruta clara…": "Guardo se un pezzo aveva un percorso chiaro…",
 };
 
 export default d;

@@ -2303,7 +2303,7 @@ button.acard { cursor: pointer; }
 .sg-slight { --c: #e3bd2f; color: #241a02; } .sg-bad { --c: #ea8a35; color: #241002; } .sg-lose { --c: #d23c2e; } .sg-miss { --c: #c94863; font-size: 11px; }
 
 .rv-backdrop { z-index: 46; }
-.rv { background: var(--bg); }
+.rv { background: var(--bg); height: min(calc(100dvh - 32px), 880px); }
 .rv .viewer-head { background: var(--panel-grad); }
 .rv .viewer-title h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-tabs { flex: none; }
@@ -2354,7 +2354,8 @@ button.acard { cursor: pointer; }
 .rv-engine li b { font-variant-numeric: lining-nums tabular-nums; }
 .rv-engine li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
 .rv-engine li button:hover span { color: var(--gold-hi); }
-.rv-moves { max-height: max(220px, calc(var(--vb) - 300px)); overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; border-radius: 4px; background: rgba(4, 10, 22, 0.6); border: 1px solid var(--hair-soft); font-variant-numeric: lining-nums tabular-nums; }
+.rv-panel.fit { height: calc(var(--vb) + 54px); }
+.rv-moves { flex: 1 1 auto; min-height: 150px; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; border-radius: 4px; background: rgba(4, 10, 22, 0.6); border: 1px solid var(--hair-soft); font-variant-numeric: lining-nums tabular-nums; }
 .rv-line { display: block; width: 100%; min-height: 34px; padding: 4px 12px; border: 0; background: none; text-align: left; font-size: 14.5px; color: var(--text-mute); cursor: pointer; }
 .rv-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr); }
 .rv-row .mno { align-self: center; text-align: right; padding-right: 6px; }
@@ -2401,7 +2402,7 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
 .rv-people { padding-left: 12px; font-size: 15px; color: var(--text-dim); }
 .rv-people b { color: var(--text); }
 .rv-card { display: grid; place-items: center; min-width: 0; }
-.rv-flip { width: min(360px, 100%); border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rv-flip { width: min(450px, 100%, calc(100dvh - 300px)); border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .rv-flip .acard { cursor: pointer; }
 .rv-flip .acard-sub { display: block; }
 
@@ -2438,6 +2439,7 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
   .rv-tabs { flex: 1 0 100%; padding-left: 6px; }
   .rv-tabs .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
   .rv-tabs .segmented button { padding-inline: 4px; min-height: 36px; }
+  .rv { height: 100dvh; }
   .rv-body { --vb: min(calc(100vw - 42px), calc(100dvh - 330px), 620px); grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; padding: 0 12px calc(20px + env(safe-area-inset-bottom, 0px)); }
   .rv-board { width: 100%; align-items: center; gap: 6px; padding: 10px 0 2px; background: var(--bg); z-index: 4; }
   .rv-play { grid-template-columns: 10px var(--vb); }
@@ -2445,6 +2447,7 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
   .rv-nav .nav-btn { flex: 1 1 52px; }
   .rv-nav p { flex: 2 1 120px; }
   .rv-panel { width: min(100%, max(calc(var(--vb) + 18px), 440px)); padding: 14px; }
+  .rv-panel.fit { height: auto; }
   .rv-moves { max-height: none; overflow: visible; }
   .rv-card { width: 100%; padding-top: 14px; }
   .rv-flip { width: min(350px, 82vw); }
@@ -2462,7 +2465,9 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
   .rv-body { --vb: calc(100dvh - 112px); gap: 14px; padding: 8px 12px; }
   .rv-board { position: sticky; top: 0; gap: 4px; }
   .rv-nav .nav-btn { height: 34px; }
+  .rv { height: 100dvh; }
   .rv-panel { padding: 12px; }
+  .rv-panel.fit { height: auto; }
   .rv-moves { max-height: none; overflow: visible; }
   .rv-flip { width: min(100%, calc(100dvh - 164px)); }
 }

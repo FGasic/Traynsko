@@ -2,7 +2,7 @@
  * The back of a card (shared/findings.ts): in front, the line known by heart; behind, the player's first fault in a game
  * from it. The position, the move they played, the best one and, when it was clear, where the pieces went.
  */
-import { Chess } from 'chess.js';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
 import type { ComponentChildren } from 'preact';
 import type { Finding } from '../../shared/findings';
 import { after, label, sanOf } from '../lib/review';
@@ -54,6 +54,9 @@ export function ShotBoard({ fen, color, last, arrows = [], rings = [], pads = []
   );
 }
 
+/** «Nd7-e5-c4»: a route as players write it. */
+export const wayText = (piece: PieceSymbol, path: string[]) => (piece === 'p' ? '' : piece.toUpperCase()) + path.join('-');
+
 /** What is drawn and written for a finding; null when it can no longer be replayed. */
 function told(f: Finding, me: 'w' | 'b') {
   const mine = (san: string) => mineSan(me, san), his = (u: string) => label(f.base, sanOf(f.base, u) ?? u);
@@ -64,7 +67,7 @@ function told(f: Finding, me: 'w' | 'b') {
       head: <>{tx('{0}, no {1}', mine(f.rsan!), <>{mine(f.san)}<SignMark of={f.sign!} /></>)}</>, say: tr('{0}, no {1}', mine(f.rsan!), mine(f.san)),
       rows: [
         tr('{0} frente a {1}, prof. {2}', scoreText(f.ev![1]), scoreText(f.ev![0]), f.d!),
-        ...way.map((w) => tr('Luego, {0}', (w.match(/../g) ?? []).join('-'))),
+        ...way.map((w) => tr('Luego, {0}', mine(wayText(new Chess(f.base).get(w.slice(0, 2) as Square)?.type ?? 'p', w.match(/../g) ?? [])))),
       ] as ComponentChildren[],
     };
   }

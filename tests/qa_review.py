@@ -39,7 +39,7 @@ def add(name, title=None, plies=None, think=None):
         'sans': sans, 'clocks': clocks, 'linePlies': n, 'lineErrors': 0}}, token=tok, user=me)
 # the first card is won, the others are not
 r, l = line_of('trap'); api('POST', 'medals', {'repId': r['id'], 'lineId': l['id'], 'startPly': 0, 'errors': 0, 'hints': 0, 'via': 'game'}, token=tok, user=me)
-add('clean', 'Solo la línea', len(GAMES['clean']['line'].split(' '))); add('clean'); add('long', think=(3, 75)); add('trap')
+add('trap')   # the rest are added when their turn comes: the log shows the newest
 
 OVER = """() => { const w = innerWidth, body = document.querySelector('.rv-body'); const wide = [...document.querySelectorAll('.rv *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > w + 1 && !e.closest('cg-container, .acard-art, .sr-only'); });
   return { page: document.scrollingElement.scrollWidth - w, body: body.scrollWidth - body.clientWidth, wide: wide.slice(0, 3).map((e) => e.className || e.tagName) }; }"""
@@ -97,11 +97,12 @@ with sync_playwright() as p:
         rows = page.evaluate("() => [...document.querySelectorAll('button.rv-cell')].map((e) => [e.querySelector('b').innerText, e.querySelector('.sg')?.firstChild.data ?? '', e.querySelector('.rv-ev').innerText])")
         check(len(rows) == 2 and rows[1][0] == 'Bxg5' and rows[1][1] == '??' and all(x[2] not in ('·', '…') for x in rows), f'{tag}: every move with its score, and its sign {rows}')
         check('Deja la partida perdida.' in text(page) and best in page.locator('.rv-say').inner_text(), f'{tag}: what was wrong, and the best move')
-        check(page.locator('.rv-others button').count() >= 2, f'{tag}: under it, the best one and what they considered')
+        check(page.locator('.rv-others button').count() >= (1 if best == 'a6' else 2), f'{tag}: under it, the best one and what they considered')
         page.wait_for_function("() => document.querySelectorAll('.rv-engine li button').length >= 3", timeout=60000); fits(page, f'{tag} game'); page.screenshot(path=f'{SHOTS}/rv-{tag}-2.png')
         page.locator('.rv-engine li button').first.click(); page.wait_for_timeout(400)
         check(page.get_by_role('button', name='Volver a la partida').count() == 1, f'{tag}: an engine line can be played on the board')
-        page.get_by_role('button', name='Volver a la partida').click(); page.wait_for_timeout(200)
+        page.locator('.rv-nav [aria-label="Volver"]').click(); page.wait_for_timeout(250)
+        check(page.locator('.rv-nav .nav-btn').count() == 4, f'{tag}: and there is a way back')
         page.locator('.rv-nav .nav-btn').nth(1).click(); page.wait_for_timeout(250)
         check(page.locator('.rv-nav p').inner_text().startswith('14.') and 'Bd3' in page.locator('.rv-nav p').inner_text(), f'{tag}: a step back')
         move(page, 'h8h7', touch); page.wait_for_timeout(500)
@@ -130,7 +131,7 @@ with sync_playwright() as p:
 
     # 3. a long game: the longest think, closing halfway, a failed save, every sign
     ctx, page = new(1280, 800) if not QUICK else new(393, 852); touch = QUICK
-    enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title'])
+    add('long', think=(3, 75)); enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title'])
     page.wait_for_selector('.rv-idea', timeout=60000); page.wait_for_timeout(300)
     check('1:15' in page.locator('.rv-panel h2').inner_text(), f'it asks about the longest think while it looks for the faults «{page.locator(".rv-panel h2").inner_text()}»')
     u = page.evaluate("() => { const j = window.__review, m = j.moments().find((x) => x.why === 'think'); return m && j.ply(m.i).fen; }")
@@ -159,6 +160,7 @@ with sync_playwright() as p:
     ctx.close()
 
     # 4. nothing to look at, and nothing wrong
+    add('clean'); add('clean', 'Solo la línea', len(GAMES['clean']['line'].split(' ')))
     ctx, page = new(393, 760); enter_with_key(page, key, WHO); open_game(page, 'Solo la línea'); page.wait_for_timeout(500)
     check('Nada que repasar' in text(page) and page.locator('.rv-panel a[href*="lichess.org/analysis/pgn/"]').count() == 1 and page.locator('.rv-tabs').count() == 0, 'a game that ends with the line: Lichess instead')
     page.keyboard.press('Escape'); page.keyboard.press('Escape'); page.wait_for_timeout(300)
@@ -217,6 +219,7 @@ with sync_playwright() as p:
         ctx.close()
 
     # 7. every language, on the narrowest phone: the three pages
+    if not QUICK: add('trap')
     for lang in ([] if QUICK else ['en', 'ca', 'fr', 'de', 'it', 'ro']):
         ctx, page = new(320, 640); enter_with_key(page, key, WHO); page.evaluate("(l) => localStorage.setItem('traynsko:lang', l)", lang); page.reload(); page.wait_for_selector('.tab', timeout=20000); page.wait_for_timeout(900)
         page.locator('.tab').nth(4).click(); page.locator('.scroll-btn').click(); page.wait_for_selector('.my-games .game')

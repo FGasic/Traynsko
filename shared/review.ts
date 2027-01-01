@@ -21,11 +21,14 @@ export interface SavedReview {
   said?: Record<string, [uci: string, ev: number, sign: Sign | ''][]>;
   /** the clear routes after the best move at the player's first fault: piece, squares («d7e5c4»), against how many of the natural answers, of how many */
   plan?: [piece: string, path: string, c: number, n: number][];
+  /** what follows that fault, and what follows the best move there («e7g5 h4g5 …») */
+  pv?: [played: string, best: string];
   /** of every hundred players of the rival's level, how many make that fault and how many find the best move */
   odds?: [played: number, best: number];
 }
 
 const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+const LINE = /^[a-h][1-8][a-h][1-8][qrbn]?(?: [a-h][1-8][a-h][1-8][qrbn]?){0,11}$/;
 const score = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 100_000;
 
 /** Validate untrusted input for a game of `plies` half-moves. Null when it is not a review of it. */
@@ -57,6 +60,7 @@ export function cleanReview(raw: unknown, plies: number): SavedReview | null {
     best: at(r.best, (x): [string, number] | null => (move(x) ? [x[0], x[1]] : null)),
     ...(Object.keys(said).length ? { said } : {}),
     ...(plan.length ? { plan: plan.map((x) => [x[0], x[1], x[2], x[3]]) } : {}),
+    ...(Array.isArray(r.pv) && r.pv.length === 2 && r.pv.every((x) => typeof x === 'string' && LINE.test(x)) ? { pv: [r.pv[0], r.pv[1]] as [string, string] } : {}),
     ...(Array.isArray(r.odds) && r.odds.length === 2 && r.odds.every((x) => Number.isInteger(x) && x >= 0 && x <= 100) ? { odds: [r.odds[0], r.odds[1]] as [number, number] } : {}),
   };
 }
