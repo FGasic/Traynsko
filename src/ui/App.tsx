@@ -4,7 +4,8 @@ import { TrainScreen, type AwardResult, type SaveResult } from './TrainScreen';
 import { BotsPanel } from './BotsScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { LibraryScreen } from './WorldScreens';
-import { GameViewer } from './GameViewer';
+import { GameViewer, variantName } from './GameViewer';
+import { PostMortemScreen, type PmCard } from './PostMortem';
 import { Portal, MasterGate } from './Portal';
 import { AdminRoom } from './AdminRoom';
 import { AtlasScreen } from './Atlas';
@@ -23,6 +24,9 @@ import { lineKey } from '../../shared/picks';
 import { dueKeys, lineClock } from '../../shared/progress';
 import { hotKeys } from '../../shared/forja';
 import { Engine } from '../lib/engine';
+import { PostMortem, positionAt } from '../lib/postmortem';
+import { lichessAnalysis } from '../lib/pgnOut';
+import type { Finding, NewFinding } from '../../shared/findings';
 import { Maia } from '../lib/maia';
 import { BOTS } from '../lib/bots';
 import { setSoundEnabled, primeSound } from '../lib/sound';
@@ -74,6 +78,10 @@ export function App() {
   const [neteroErr, setNeteroErr] = useState<string | null>(null);
   /** Progreso in the open repertoire: each line's last attempts (account only), tagged like Netero's state; read when the Atlas opens */
   const [progress, setProgress] = useState<{ world: string; log: NeteroLog } | null>(null);
+  /** the back of the cards in the open repertoire (account only), tagged and read like Progreso */
+  const [findings, setFindings] = useState<{ world: string; list: Finding[] } | null>(null);
+  /** «Ver en el Atlas» from a post mortem: the card to open, on its back */
+  const [cardBack, setCardBack] = useState<string | null>(null);
   /** «Repasar» from the Atlas: lines to open in Netero, for one repertoire */
   const [review, setReview] = useState<{ id: number; world: string; keys: string[] } | null>(null);
   /** the Campaign in the open repertoire, the streak and the rivals (account only) */
@@ -274,6 +282,12 @@ export function App() {
   };
   useEffect(loadProgress, [user?.token, session?.token, loaded, tab]);
   const progressLog = session && progress?.world === session.world.id ? progress.log : null;
+  const loadFindings = () => {
+    if (!user || !session || !loaded || tab !== 'atlas') return;
+    const wid = session.world.id;
+    api.findings(session.token).then((list) => setFindings({ world: wid, list })).catch((e) => { handleAuth(e); });
+  };
+  useEffect(loadFindings, [user?.token, session?.token, loaded, tab]);
 
   async function saveNetero(s: NeteroSummary): Promise<NeteroResult> {
     if (!session) throw new Error(tr('Entra a un repertorio.'));
@@ -682,6 +696,53 @@ export function App() {
     catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
   }
 
+  /* ---------- «Analizar con Trayner» ---------- */
+  /** the post mortem in hand: one at a time, kept (with what the player said) until another game takes its place */
+  const pmRef = useRef<{ key: string; job: PostMortem } | null>(null);
+  const [pm, setPm] = useState<{ game: NewGame; job: PostMortem } | null>(null);
+  const pmOpen = useRef(false);
+  pmOpen.current = !!pm;
+  function postMortem(g: NewGame): PostMortem {
+    const key = [g.startFen ?? '', g.linePlies, g.userColor, g.botElo, g.sans.join(' ')].join('|');
+    if (pmRef.current?.key !== key) {
+      pmRef.current?.job.sleep();
+      pmRef.current = { key, job: new PostMortem(g, { engine: () => new Engine(), policy: async (fens, elo) => (await maia().policy(fens, elo, elo, 120_000)).moves }) };
+      (window as any).__postMortem = pmRef.current.job;   // read by the automated checks
+    }
+    return pmRef.current.job;
+  }
+  /** A game is over: while its result is read, its post mortem looks for the stop. Null: on to the next one. */
+  function gameOver(g: NewGame | null) {
+    const net = maiaRef.current?.state;
+    if (g) { if (net === 'ready' || net === 'loading') postMortem(g).warm(); } else if (!pmOpen.current) pmRef.current?.job.sleep();
+  }
+  /** The card of a game: its line as it is now, or the one that ends in the same position (another order of moves). */
+  function cardOf(g: NewGame): PmCard {
+    if (!user) return { why: 'guest' };
+    const rep = reps.find((r) => r.id === g.repId), end = positionAt(g, g.linePlies);
+    if (rep && rep.color !== g.userColor) return { why: 'color' };
+    const ends = (l: Line) => traceLine(l)?.endFen.split(' ').slice(0, 4).join(' ') === end;
+    const own = rep?.lines.find((l) => l.id === g.lineId);
+    const line = own && ends(own) ? own : reps.filter((r) => r.color === g.userColor).flatMap((r) => r.lines).find(ends);
+    if (!line) return { why: 'gone' };
+    const fp = lineFingerprint(g.userColor, line);
+    return { line, fp, won: medalFps.has(fp) };
+  }
+  async function keepFinding(f: NewFinding): Promise<Finding> {
+    if (!session) throw new Error(tr('Entra a un repertorio.'));
+    const wid = session.world.id;
+    try {
+      const kept = await api.keepFinding(session.token, f);
+      setFindings((x) => (x?.world === wid ? { ...x, list: [...x.list.filter((y) => y.id !== kept.id), kept] } : x));
+      return kept;
+    } catch (e) { handleAuth(e); throw e; }
+  }
+  async function dropFinding(id: string) {
+    if (!session) return;
+    try { await api.dropFinding(session.token, id); setFindings((x) => (x ? { ...x, list: x.list.filter((y) => y.id !== id) } : x)); toast(tr('Idea borrada.')); }
+    catch (e: any) { if (!handleAuth(e)) toast(e.message, 'bad'); }
+  }
+
   /* ---------- master ---------- */
   function openMaster() {
     if (adminToken) guard(() => setView('room'), tr('Abrir la Sala del maestro')); else setMasterGate(true);
@@ -826,6 +887,8 @@ export function App() {
                   onAwardMedal={awardMedal}
                   onSaveGame={saveGame}
                   onOpenGame={openGame}
+                  onAnalyse={(g) => setPm({ game: g, job: postMortem(g) })}
+                  onGameOver={gameOver}
                   onUpdateSettings={updateSettings}
                   onOpenMaster={openMaster}
                   goTo={goTo}
@@ -867,6 +930,8 @@ export function App() {
                   onFinishCampaign={finishCampaign}
                   onSaveGame={saveGame}
                   onOpenGame={openGame}
+                  onAnalyse={(g) => setPm({ game: g, job: postMortem(g) })}
+                  onGameOver={gameOver}
                   maia={maia}
                   review={review?.world === session.world.id ? review : null}
                   onReviewTaken={() => setReview(null)}
@@ -911,7 +976,9 @@ export function App() {
                   <AtlasScreen reps={reps0} user={user} medals={medals} error={medalErr} signingIn={signingIn} onLogin={() => login()} onRetry={loadMedals} worldId={session.world.id} worldName={session.world.name} netero={neteroState} progress={progressLog} campaign={campaignView} dep={dep?.world === session.world.id ? dep.dep : undefined} onOpenNetero={() => setTab('netero')}
                     onReview={(keys) => { setReview({ id: Date.now(), world: session.world.id, keys }); setTab('netero'); }}
                     games={{ token: session.token, player: playerName, refreshKey: gamesKey, toast, onAuthError: handleAuth, onOpen: openGame }}
-                    showGames={toGames} onGamesShown={() => setToGames(false)} />
+                    showGames={toGames} onGamesShown={() => setToGames(false)}
+                    findings={findings?.world === session.world.id ? findings.list : null} onDropFinding={dropFinding}
+                    showBack={cardBack} onBackShown={() => setCardBack(null)} />
                 </Guard>
               </div>
             )}
@@ -953,7 +1020,15 @@ export function App() {
           </main>
           {game && game.worldId === session.world.id && view === 'world' && (
             <Guard name="la partida">
-              <GameViewer key={game.id} game={game} boardTheme={settings.boardTheme} toast={toast} onClose={() => setGame(null)} onDelete={() => deleteGame(game.id)} />
+              <GameViewer key={game.id} game={game} boardTheme={settings.boardTheme} toast={toast} onClose={() => setGame(null)} onDelete={() => deleteGame(game.id)} onAnalyse={() => setPm({ game, job: postMortem(game) })} />
+            </Guard>
+          )}
+          {pm && view === 'world' && (
+            <Guard name="el repaso">
+              <PostMortemScreen key={pmRef.current?.key} game={pm.game} job={pm.job} title={variantName(pm.game)} eyebrow={pm.game.lineEvent || pm.game.repName} card={cardOf(pm.game)}
+                theme={settings.boardTheme} coords={settings.coords} lichess={lichessAnalysis(pm.game, pm.game.linePlies)} onKeep={keepFinding} onClose={() => setPm(null)}
+                onRetry={() => { if (maiaRef.current?.state === 'failed') maiaRef.current = null; pm.job.retry(); }}
+                onAtlas={() => { const c = cardOf(pm.game); setPm(null); setGame(null); if (!c.why) setCardBack(c.fp); goTo('atlas'); }} />
             </Guard>
           )}
         </>

@@ -3,10 +3,10 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import { Chess } from 'chess.js';
 import { Board } from './Board';
-import { BotAvatar, Icon } from './parts';
+import { AnalyseActions, BotAvatar, Icon } from './parts';
 import { botById } from '../lib/bots';
 import type { GameRecord } from '../../shared/types';
-import { gameToPgn } from '../lib/pgnOut';
+import { gameToPgn, lichessAnalysis } from '../lib/pgnOut';
 import { fmtClock } from '../lib/clock';
 import { START_FEN } from '../lib/pgn';
 import { tr, tx, locale } from '../lib/i18n';
@@ -16,6 +16,8 @@ interface Props {
   boardTheme: string;
   onClose(): void;
   onDelete?(): void;
+  /** «Analizar con Trayner» (the player's own games) */
+  onAnalyse?(): void;
   toast(text: string, kind?: 'info' | 'good' | 'bad'): void;
 }
 
@@ -27,7 +29,7 @@ export const outcomeOf = (g: Pick<GameRecord, 'result' | 'userColor'>): 'win' | 
 export const variantName = (g: Pick<GameRecord, 'lineWhite' | 'lineBlack'>) =>
   [g.lineWhite, g.lineBlack].filter((s) => s && s !== '?').join(' · ') || tr('Sin nombre');
 
-export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props) {
+export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toast }: Props) {
   const cg = useRef<Api | null>(null);
   const startFen = game.startFen ?? START_FEN;
   const plies = useMemo<Ply[]>(() => {
@@ -84,9 +86,6 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
   const bot = botById(game.botId);
   const firstNo = Number(startFen.split(' ')[5]) || 1;
   const blackFirst = startFen.split(' ')[1] === 'b';
-  const lichess = 'https://lichess.org/analysis/pgn/' + encodeURIComponent(
-    plies.map((p, i) => { const ply = i + (blackFirst ? 1 : 0); return (ply % 2 === 0 ? `${firstNo + ply / 2}. ` : '') + p.san; }).join(' '),
-  ).replace(/%20/g, '_');
 
   async function copy() {
     try { await navigator.clipboard.writeText(pgn); toast(tr('PGN copiado.'), 'good'); }
@@ -156,8 +155,8 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, toast }: Props
               ))}
             </div>
             <div class="legend">{tx('{0}Línea de repertorio{1}Partida libre', <span class="lg lg-line" />, <span class="lg lg-free" />)}</div>
+            <div class="viewer-analyse"><AnalyseActions lichess={lichessAnalysis(game, idx + 1)} onAnalyse={onAnalyse} /></div>
             <div class="viewer-actions">
-              <a class="btn primary small" href={lichess} target="_blank" rel="noopener">{tr('Analizar en Lichess')}</a>
               <button type="button" class="btn ghost small" onClick={download}><Icon name="download" size={16} />{tr('PGN')}</button>
               <button type="button" class="btn ghost small" onClick={copy}><Icon name="copy" size={16} />{tr('Copiar')}</button>
               {onDelete && !confirmDel && <button type="button" class="btn ghost small" onClick={() => setConfirmDel(true)}><Icon name="trash" size={16} /></button>}

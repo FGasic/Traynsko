@@ -4,6 +4,7 @@
  */
 import type { CampaignOutcome, CampaignResult } from '../../shared/campaign';
 import { daysBetween } from '../../shared/netero';
+import type { NewGame } from './api';
 import type { GameSnap } from './session';
 
 export type CampaignPhase = 'memory' | 'game' | 'saving' | 'done';
@@ -33,6 +34,8 @@ export interface CampaignLocal {
   outcome?: CampaignOutcome;
   /** the game in the player's log, once saved */
   gameId?: string;
+  /** the game itself, to analyse it from the result */
+  played?: NewGame;
 }
 
 /** A Campaign kept on the device is still playable if it started today or yesterday (the server allows one day). */

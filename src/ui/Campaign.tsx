@@ -3,13 +3,14 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { Square } from 'chess.js';
 import { Board, cgColor, destsOf } from './Board';
-import { Icon, Segmented } from './parts';
+import { AnalyseActions, Icon, Segmented } from './parts';
 import { PlayerStrip, buildRows } from './TrainScreen';
 import { BOTS } from '../lib/bots';
 import { Session, type GameSnap } from '../lib/session';
 import { Engine } from '../lib/engine';
 import type { Maia } from '../lib/maia';
 import type { NewGame } from '../lib/api';
+import { lichessAnalysis } from '../lib/pgnOut';
 import type { Settings } from '../lib/prefs';
 import type { CampaignLocal } from '../lib/campaign';
 import { sound } from '../lib/sound';
@@ -396,8 +397,11 @@ export function CampaignResultSheet(p: {
   onClose(): void;
   onGame(): void;
   onAtlas(): void;
+  /** analysing the game here or on Lichess: `keep` makes sure it is in the log */
+  onAnalyse(g: NewGame): void;
+  keep(): void;
 }) {
-  const f = p.local.finish;
+  const f = p.local.finish, g = p.local.played;
   const o: CampaignOutcome | undefined = p.local.outcome;
   const st = p.view ? streakToday(p.view.streak, p.today) : null;
   if (!f) return null;
@@ -433,10 +437,11 @@ export function CampaignResultSheet(p: {
             {o.rivalNew && <li class="good"><Icon name="medal" size={16} />{tr('{0} entra en tu colección de rivales.', p.local.rival)}</li>}
           </ul>
         )}
+        {g && <div class="save-ask an-ask"><AnalyseActions lichess={lichessAnalysis(g, g.linePlies)} onLichess={p.keep} onAnalyse={g.sans.length >= g.linePlies + 2 ? () => { p.keep(); p.onAnalyse(g); } : undefined} /></div>}
         <div class="sheet-foot">
           <button type="button" class="btn ghost" onClick={p.onGame}><Icon name="archive" size={18} />{tr('Ver partida')}</button>
           <button type="button" class="btn ghost" onClick={p.onAtlas}><Icon name="medal" size={18} />{tr('Atlas')}</button>
-          <button type="button" class="btn primary" onClick={p.onClose} disabled={p.saving}>{tr('Cerrar')}</button>
+          <button type="button" class={`btn ${g ? 'ghost' : 'primary'}`} onClick={p.onClose} disabled={p.saving}>{tr('Cerrar')}</button>
         </div>
       </div>
     </div>

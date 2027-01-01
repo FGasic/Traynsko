@@ -18,6 +18,7 @@ import type { ForkFn } from '../../shared/tourney';
 import { CAMPAIGN, type CampaignFinish, type CampaignOutcome, type CampaignView } from '../../shared/campaign';
 import { lineKey } from '../../shared/picks';
 import { CampaignCard, CampaignGame, CampaignResultSheet, type GameEnd } from './Campaign';
+import type { NewGame } from '../lib/api';
 import { liveCampaign, type CampaignLocal } from '../lib/campaign';
 import type { Maia } from '../lib/maia';
 import type { SaveResult } from './TrainScreen';
@@ -69,6 +70,9 @@ interface Props {
   onSaveGame(g: GameEnd['game']): Promise<SaveResult>;
   /** a saved game in the viewer, over this screen */
   onOpenGame(id: string): void;
+  /** «Analizar con Trayner» for the Campaign's game, over this screen; `onGameOver`: it may start looking (null: it is left behind) */
+  onAnalyse(g: NewGame): void;
+  onGameOver(g: NewGame | null): void;
   /** the network behind Trayner, shared with Entrenar */
   maia: () => Maia;
   /** «Orden indistinto»: which of the player's later moves may come first (null: only the line's order) */
@@ -449,13 +453,24 @@ export function NeteroScreen(p: Props) {
   function gameEnded(e: GameEnd) {
     const c = campRef.current;
     if (!c) return;
-    setCamp({ ...c, phase: 'saving', finish: { result: e.result, moves: e.moves, resigned: e.resigned }, game: undefined });
-    gameSaving.current = pRef.current.onSaveGame(e.game).then((r) => {
+    setCamp({ ...c, phase: 'saving', finish: { result: e.result, moves: e.moves, resigned: e.resigned }, game: undefined, played: e.game });
+    saveGame(e.game, c);
+    sendFinish();
+    pRef.current.onGameOver(e.game);
+  }
+
+  function saveGame(g: NewGame, c: CampaignLocal) {
+    gameSaving.current = pRef.current.onSaveGame(g).then((r) => {
       const now = campRef.current;
       if (r.gameId && now?.finish && now.day === c.day && now.worldId === c.worldId) setCamp({ ...now, gameId: r.gameId });
       return r.gameId;
     }, () => undefined /* the Campaign's result still goes */);
-    sendFinish();
+  }
+  /** analysing the game: if its first save did not get through, it is tried again */
+  async function keepGame() {
+    await gameSaving.current;
+    const c = campRef.current;
+    if (c?.played && !c.gameId) saveGame(c.played, c);
   }
 
   async function sendFinish() {
@@ -481,6 +496,7 @@ export function NeteroScreen(p: Props) {
   }
 
   function closeCampaignResult() {
+    pRef.current.onGameOver(null);
     setCampSave({ saving: false, error: null, open: false });
     setShowGame(false);
   }
@@ -671,6 +687,8 @@ export function NeteroScreen(p: Props) {
             onRetry={sendFinish}
             onClose={closeCampaignResult}
             onGame={openCampaignGame}
+            onAnalyse={p.onAnalyse}
+            keep={keepGame}
             onAtlas={() => { closeCampaignResult(); p.goTo('atlas'); }}
           />
         )}
