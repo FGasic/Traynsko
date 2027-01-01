@@ -1,5 +1,6 @@
-"""«Finales» in the browser: every map lit with one square won and another held, the real games, the plain maps, the
-route and the fog, Desafío (locked, a chapter's round with its clock, the final one), Relámpago, the progress on the account, and nothing off screen on phones, tablets and desktop.
+"""«Finales» in the browser: every map lit with one square won and another held, the real games, the route and the fog,
+Desafío (locked, a chapter's round with its clock, the final one), Relámpago, the progress on the account, and nothing off
+screen on phones, tablets and desktop. --quick: the first chapter and the two Philidors from below.
 
 Run against `npm run dev` (DEV_FAKE_LICHESS=1):  python3 tests/qa_finales.py [outdir] [--quick]
 """
@@ -137,10 +138,10 @@ with sync_playwright() as p:
     pg.locator('.tab', has_text='Finales').click(); pg.wait_for_selector('.fn-tile')
     pg.screenshot(path=f'{OUT}/list0.png')
     ids = pg.eval_on_selector_all('.fn-tile', 'e => e.map((x) => x.dataset.map)')
-    plain = pg.eval_on_selector_all('.fn-tile.plain', 'e => e.map((x) => x.dataset.map)'); fogged = [x for x in ids if x not in plain]
-    print(len(ids), 'maps, plain:', plain)
+    todo = ids[:3] + [x for x in ids if x.startswith('abajo')] if QUICK else ids
+    print(len(ids), 'maps,', len(todo), 'to play')
     if pg.locator('.fn-numeral:not([disabled])').count() or not pg.locator('.fn-final[disabled]').count(): problems.append('Desafío is open from the start')
-    if pg.locator('.fn-tile.dark').count() != len(fogged): problems.append('some tile is not grey at the start')
+    if pg.locator('.fn-tile.dark').count() != len(ids): problems.append('some tile is not grey at the start')
     pg.locator('.fn-trial').scroll_into_view_if_needed(); pg.wait_for_timeout(100); pg.screenshot(path=f'{OUT}/trial_locked.png')
     # the route goes in order and the fog at random, and «Siguiente» follows the way chosen
     name = lambda: pg.locator('.fn-top h1').inner_text()
@@ -153,12 +154,7 @@ with sync_playwright() as p:
     if len(got) < 4: problems.append(f'at random: only {got}')
     pg.locator('.fn-top .icon-btn').click(); btnw('Seguir la ruta').click(); pg.locator('.fn-top .icon-btn').click()
     random.seed(5)
-    # hardly anyone fails there: all in sight, playable, and it asks for nothing
-    for mid in plain:
-        pg.locator(f'.fn-tile[data-map={mid}]').click(); pg.wait_for_selector('.fn-board square.fn-easy', state='attached')
-        if pg.locator('.fn-board square.fn-fog').count() or 'sin niebla' not in pg.locator('.fn-panel h2').inner_text().lower() or pg.locator('.fn-case').count() != 3: problems.append(f'{mid}: not in sight')
-        pg.screenshot(path=f'{OUT}/plain.png'); pg.locator('.fn-top .icon-btn').click(); pg.wait_for_selector('.fn-tile')
-    for i, mid in enumerate(fogged[:3] if QUICK else fogged):
+    for i, mid in enumerate(todo):
         lessons = pg.locator(f'.fn-tile[data-map={mid}] .fn-zones i').count()
         pg.locator(f'.fn-tile[data-map={mid}]').click(); pg.wait_for_selector('.fn-board square.fn-fog', state='attached')
         if pg.locator('.fn-top .fn-hard').inner_text().strip().lower() != 'dificultad': problems.append(f'{mid}: the difficulty has no name')
@@ -195,13 +191,14 @@ with sync_playwright() as p:
         if i == 0:   # going round in circles does not win
             pg.evaluate('() => { window.__puppet = [15, 23]; FN.fresh(); }')   # the black king between h2 and h3
             click(pg, 'h2'); btn(pg, 'Jugar').click(); told = False   # a plain square
-            for _ in range(60):
+            for _ in range(240):
                 st = state(pg)
                 if 'triple' in st['h'].lower(): told = True; break
+                # (a check, and the black king cannot follow the string: Trayner answers, and it may end there)
+                if 'demostrada' in st['h'].lower(): pg.evaluate('() => FN.fresh()'); btn(pg, 'Repetir').click(); continue
                 if st['turn'] != 'you': continue
                 mv = pg.evaluate('([a, t]) => FN.pick(a, t, false, true)', [st['at'], 0])
                 if mv: click(pg, mv[0]); click(pg, mv[1])
-                elif 'demostrada' in st['h'].lower(): break
             pg.evaluate('() => { window.__puppet = null; }'); pg.screenshot(path=f'{OUT}/round.png')
             if not told: problems.append(f'three times the same position, and nothing said ({st["h"]})')
             else: btn(pg, 'Volver a esa jugada').click(); btn(pg, 'Dejarlo').click()
@@ -246,7 +243,7 @@ with sync_playwright() as p:
     c2 = new_context(b, 1280, 800); p2 = c2.new_page(); p2.on('pageerror', lambda e: errors.append(str(e)))
     enter_with_key(p2, key, WHO); p2.locator('.tab', has_text='Finales').click(); p2.wait_for_selector('.fn-tile.lit', timeout=8000)
     n1, n2 = pg.evaluate("() => JSON.stringify(Object.entries(localStorage).find(([k]) => k.startsWith('traynsko:endings:') && !k.endsWith('-')))"), p2.locator('.fn-tile.lit').count()
-    want = 3 if QUICK else len(fogged)
+    want = len(todo)
     if n2 != want: problems.append(f'second device: {n2} maps, not {want}')
     if p2.locator('.fn-tile.lit').count() != want or not p2.locator('.fn-numeral.won[data-trial=lado]').count(): problems.append('second device: the lit maps or Desafío are missing')
     p2.wait_for_timeout(300); p2.screenshot(path=f'{OUT}/desk_list.png')
@@ -264,7 +261,7 @@ with sync_playwright() as p:
         tabs = p3.evaluate("() => [...document.querySelectorAll('.tab')].map((t) => t.getBoundingClientRect()).filter((r) => r.right > innerWidth + 1 || r.left < -1).length")
         cut = p3.evaluate("() => [...document.querySelectorAll('.fn-ways .btn span, .fn-ways small, .fn-numeral, .fn-final, .fn-tile strong')].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline').map((e) => e.innerText)")
         if cut: problems.append(f'{w}x{h}: cut {cut[:3]}')
-        p3.locator('.fn-tile').nth(3).click(); p3.wait_for_timeout(500)
+        p3.locator('.fn-tile[data-map=abajolargo]').click(); p3.wait_for_timeout(500)   # the longest name
         m = p3.evaluate("() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return [b.x, b.y, b.width, b.height, b.bottom, b.right].map(Math.round); }; const s = document.querySelector('.fn-page').closest('.screen'); return { b: r('.fn-board cg-board'), p: r('.fn-panel'), over: s.scrollWidth - s.clientWidth }; }")
         fog = p3.eval_on_selector_all('.fn-board square.fn-fog', 'e => e.map((x) => x.cgKey)')
         q = None

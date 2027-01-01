@@ -1,5 +1,5 @@
 /**
- * «Finales»: rook and pawn against rook as maps. What nobody gets wrong is plain from the start, in a quiet colour; fog
+ * «Finales»: rook and pawn against rook as maps. What hardly anyone gets wrong is plain from the start, in a quiet grey; fog
  * covers only the squares where people do go wrong. The player places a piece on one, says whether Black holds there and
  * proves it against Trayner. A map never asks for more than two: one to win and one to hold. Then it is lit: its rule
  * in one sentence, real games to try it on, and a place in «Relámpago».
@@ -25,7 +25,7 @@ import { api } from '../lib/api';
 import { inCheck, posKey, rookFen, rookMoves, sqName, sqOf, type Referee, type RookMove, type RookPos } from '../../shared/rookEnding';
 import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, hardness, mapBase, mapById, tablesFor, type EndingCase, type EndingMap } from '../../shared/endingsData';
 import {
-  TRIAL_CLOCK, TRIAL_HOLD, betterFlash, flashRound, fogOf, groupLit, isKnown, isLit, isPlain, kingSteps, lessonsOf, litLessons, litMask, mergeEndings, trialRound, trialSize,
+  TRIAL_CLOCK, TRIAL_HOLD, betterFlash, flashRound, fogOf, groupLit, isKnown, isLit, kingSteps, lessonsOf, litLessons, litMask, mergeEndings, trialOpen, trialRound, trialSize,
   type EndingsDoc, type FlashItem, type Proof, type TrialItem,
 } from '../../shared/endings';
 
@@ -87,16 +87,16 @@ export function FinalesScreen({ userId, boardTheme, coords, active, onAuthError 
     timer.current = setTimeout(() => send(), 1200);
   };
 
-  const full = ENDING_MAPS.filter((m) => !isPlain(m) && isKnown(m, doc.maps[m.id])).map((m) => m.id);
+  const full = ENDING_MAPS.filter((m) => isKnown(m, doc.maps[m.id])).map((m) => m.id);
   /** The next map, one still to light while there is any. */
   const go = (w: Way, from?: string) => {
     const at = ENDING_MAPS.findIndex((m) => m.id === from), rest = [...ENDING_MAPS.slice(at + 1), ...ENDING_MAPS.slice(0, Math.max(0, at))];
-    const dark = rest.filter((m) => !isLit(m, doc.maps[m.id])), pool = dark.length ? dark : rest.filter((m) => !isPlain(m));
+    const dark = rest.filter((m) => !isLit(m, doc.maps[m.id])), pool = dark.length ? dark : rest;
     prefs.saveEndingsWay(w);
     setWay(w);
     setOpen(pool[w === 'ruta' ? 0 : Math.floor(Math.random() * pool.length)].id);
   };
-  const trial = open?.startsWith('trial:') ? open.slice(6) : null, trialOpen = !!trial && (trial === 'all' ? ENDING_GROUPS.every((g) => groupLit(g.id, doc)) : groupLit(trial, doc));
+  const trial = open?.startsWith('trial:') ? open.slice(6) : null;
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => { top.current?.closest('.screen')?.scrollTo(0, 0); }, [open]);
 
@@ -106,7 +106,7 @@ export function FinalesScreen({ userId, boardTheme, coords, active, onAuthError 
       {open === 'flash' && full.length > 0 ? (
         <FlashView ids={full} best={doc.flash} theme={boardTheme} coords={coords} active={active} onBack={() => setOpen(null)}
           onRound={(r) => change({ ...docRef.current, flash: betterFlash(docRef.current.flash, r) })} />
-      ) : trial && trialOpen ? (
+      ) : trial && trialOpen(trial, doc) ? (
         <TrialView key={trial} id={trial} best={doc.trial?.[trial]} theme={boardTheme} coords={coords} active={active} onBack={() => setOpen(null)}
           onRound={(n) => change({ ...docRef.current, trial: { ...docRef.current.trial, [trial]: Math.max(n, docRef.current.trial?.[trial] ?? 0) } })} />
       ) : map ? (
@@ -139,6 +139,11 @@ function Mini({ map, lit }: { map: EndingMap; lit: boolean[] }) {
     </svg>
   );
 }
+/** A map's name: where it does not fit on one line, it breaks after the comma. */
+function Name({ text }: { text: string }) {
+  const [a, ...b] = text.split(', ');
+  return b.length ? <><span class="fn-part">{a},</span> <span class="fn-part">{b.join(', ')}</span></> : <>{a}</>;
+}
 /** What the map asks for, to win (1) and to hold (½): grey until it is done on the board. */
 function Marks({ map, lit }: { map: EndingMap; lit: boolean[] }) {
   const { wins } = lessonsOf(map);
@@ -155,8 +160,8 @@ function Hard({ map }: { map: EndingMap }) {
 }
 
 function Overview({ doc, full, onOpen, onGo }: { doc: EndingsDoc; full: string[]; onOpen(id: string): void; onGo(w: Way): void }) {
-  const asks = ENDING_MAPS.filter((m) => !isPlain(m)), lit = asks.filter((m) => isLit(m, doc.maps[m.id])).length, begun = Object.keys(doc.maps).length > 0;
-  const open = ENDING_GROUPS.map((g) => groupLit(g.id, doc)), all = open.every(Boolean);
+  const lit = ENDING_MAPS.filter((m) => isLit(m, doc.maps[m.id])).length, size = ENDING_MAPS.length, begun = Object.keys(doc.maps).length > 0;
+  const open = ENDING_GROUPS.map((g) => trialOpen(g.id, doc)), all = trialOpen('all', doc);
   return (
     <>
       <header class="page-head">
@@ -171,26 +176,26 @@ function Overview({ doc, full, onOpen, onGo }: { doc: EndingsDoc; full: string[]
           {full.length > 0 && <button type="button" class="btn ghost" onClick={() => onOpen('flash')}><span>{tr('Relámpago')}</span><small>{tr('Contrarreloj')}</small></button>}
         </div>
       </header>
-      {begun && <p class="summary">{tr('{0} de {1} finales iluminados.', lit, asks.length)}</p>}
+      {begun && <p class="summary">{tr('{0} de {1} finales iluminados.', lit, size)}</p>}
       <p class="fn-hard-key"><span><strong>{tr('Dificultad')}.</strong> {tr('De cada 10 intentos de un jugador de 2200, fallan:')}</span><span class="fn-scale">{[6, 8, 9].map((n, i) => <span><Rooks n={i + 1} /><b>{n}</b></span>)}</span></p>
       {ENDING_GROUPS.map((g, i) => (
         <section class={`panel fn-group ${g.high ? 'high' : ''}`} key={g.id} data-group={g.id}>
           <div class="fn-group-head">
-            <h2 class="section-title"><span class={`fn-roman ${open[i] ? 'on' : ''}`}>{ROMAN[i]}</span> {tr(g.name)}</h2>
+            <h2 class="section-title"><span class={`fn-roman ${groupLit(g.id, doc) ? 'on' : ''}`}>{ROMAN[i]}</span> {tr(g.name)}</h2>
             {g.high && <p class="fn-high">{tr('Alto nivel: el rey blanco ya está en la sexta, junto a su peón.')}</p>}
             <p class="help">{tr('Entre jugadores de 2400 o más, alguien falla aquí en {0} de cada 100 partidas.', g.fail)}</p>
           </div>
           <div class="fn-maps">
             {ENDING_MAPS.filter((m) => m.group === g.id).map((m) => {
-              const mp = doc.maps[m.id], lessons = litLessons(m, mp), on = lessons.filter(Boolean).length, plain = isPlain(m), holo = !plain && isLit(m, mp);
+              const mp = doc.maps[m.id], lessons = litLessons(m, mp), on = lessons.filter(Boolean).length, holo = isLit(m, mp);
               const cs = ENDING_CASES.filter((c) => c.map === m.id), done = cs.filter((c) => doc.cases[c.id]).length;
               return (
-                <button type="button" class={`fn-tile ${plain ? 'plain' : holo ? 'lit' : on ? '' : 'dark'}`} key={m.id} data-map={m.id} onClick={() => onOpen(m.id)}>
+                <button type="button" class={`fn-tile ${holo ? 'lit' : on ? '' : 'dark'}`} key={m.id} data-map={m.id} onClick={() => onOpen(m.id)}>
                   <Mini map={m} lit={lessons} />
                   <span class="fn-tile-text">
-                    <strong>{tr(m.name)}</strong>
-                    <span>{plain ? tr('Sin niebla: casi nadie lo falla') : holo ? (done < cs.length ? tr('Iluminado · {0} de {1} partidas reales', done, cs.length) : tr('Iluminado, con sus partidas reales')) : on ? (lessons[0] ? tr('Falta defender una') : tr('Falta ganar una')) : tr('Bajo la niebla')}</span>
-                    {!plain && <span class="fn-tile-row"><Marks map={m} lit={lessons} /><Hard map={m} /></span>}
+                    <strong><Name text={tr(m.name)} /></strong>
+                    <span>{holo ? (done < cs.length ? tr('Iluminado · {0} de {1} partidas reales', done, cs.length) : tr('Iluminado, con sus partidas reales')) : on ? (lessons[0] ? tr('Falta defender una') : tr('Falta ganar una')) : tr('Bajo la niebla')}</span>
+                    <span class="fn-tile-row"><Marks map={m} lit={lessons} /><Hard map={m} /></span>
                   </span>
                   {holo && <span class="fn-foil" aria-hidden="true" />}
                 </button>
@@ -206,13 +211,13 @@ function Overview({ doc, full, onOpen, onGo }: { doc: EndingsDoc; full: string[]
         </div>
         <div class="fn-numerals">
           {ENDING_GROUPS.map((g, i) => {
-            const best = doc.trial?.[g.id], size = trialSize(g.id);
+            const best = doc.trial?.[g.id], of = trialSize(g.id);
             return (
-              <button type="button" class={`fn-numeral ${open[i] ? 'open' : ''} ${best === size ? 'won' : ''}`} key={g.id} data-trial={g.id} disabled={!open[i]} onClick={() => onOpen(`trial:${g.id}`)}
-                aria-label={`${tr('Desafío')} ${ROMAN[i]}, ${tr(g.name)}. ${open[i] ? tr('{0} de {1}', best ?? 0, size) : tr('Bloqueado')}`}>
+              <button type="button" class={`fn-numeral ${open[i] ? 'open' : ''} ${best === of ? 'won' : ''}`} key={g.id} data-trial={g.id} disabled={!open[i]} onClick={() => onOpen(`trial:${g.id}`)}
+                aria-label={`${tr('Desafío')} ${ROMAN[i]}, ${tr(g.name)}. ${open[i] ? tr('{0} de {1}', best ?? 0, of) : tr('Bloqueado')}`}>
                 <b>{ROMAN[i]}</b>
-                <span>{open[i] ? `${best ?? 0}/${size}` : <Icon name="lock" size={16} />}</span>
-                {best === size && <span class="fn-foil" aria-hidden="true" />}
+                <span>{open[i] ? `${best ?? 0}/${of}` : <Icon name="lock" size={16} />}</span>
+                {best === of && <span class="fn-foil" aria-hidden="true" />}
               </button>
             );
           })}
@@ -220,7 +225,7 @@ function Overview({ doc, full, onOpen, onGo }: { doc: EndingsDoc; full: string[]
         <button type="button" class={`btn ${all ? 'primary' : ''} fn-final`} data-trial="all" disabled={!all} onClick={() => onOpen('trial:all')}>
           {!all && <Icon name="lock" size={17} />}{tr('Desafío final')}{all && doc.trial?.all !== undefined ? ` · ${doc.trial.all}/${trialSize('all')}` : ''}
         </button>
-        <p class="help small">{all ? tr('Una posición de cada capítulo, mezcladas.') : tr('El Desafío final se abre con toda la colección iluminada: {0} de {1} finales.', lit, asks.length)}</p>
+        <p class="help small">{all ? tr('Una posición de cada capítulo, mezcladas.') : tr('El Desafío final se abre con toda la colección iluminada: {0} de {1} finales.', lit, size)}</p>
       </section>
       <p class="help small fn-source">{tr('Orden y porcentajes: finales de torre y peón contra torre entre jugadores de 2400 o más, de bases públicas (1971–2026), comprobados con tablas exactas. La dificultad y la niebla salen de miles de intentos contra Trayner de un jugador de 2200, simulado con Maia.')}</p>
     </>
@@ -336,7 +341,7 @@ function MapView({ map, doc, theme, coords, active, way, onBack, onNext, onDoc }
   const mp = doc.maps[map.id], proofs = mp?.p ?? {};
   const fog = useMemo(() => fogOf(map, mp), [map.id, mp]);
   const wins = (q: number) => map.sq[q] === 'w';
-  const lessons = litLessons(map, mp), plain = isPlain(map), holo = !plain && lessons.every(Boolean), hard = lessonsOf(map).fog;
+  const lessons = litLessons(map, mp), holo = lessons.every(Boolean), hard = lessonsOf(map).fog;
   /** what is left under the fog, when all of it has the same result: no longer a question */
   const rest = [...fog], same = rest.length > 0 && rest.every((q) => wins(q) === wins(rest[0]));
   /** straight into one of them, without choosing it */
@@ -475,14 +480,13 @@ function MapView({ map, doc, theme, coords, active, way, onBack, onNext, onDoc }
   let body;
   if (mode.k === 'map') body = fog.size === 0 ? (
     <>
-      <h2>{plain ? tr('Sin niebla') : tr('Final iluminado')}</h2>
-      {plain && <p class="help">{tr('Casi nadie falla aquí: se enseña entero y no cuenta para la colección.')}</p>}
+      <h2>{tr('Final iluminado')}</h2>
       <p class="fn-rule">{tr(map.rule)}</p>
       {legend}
       {real}
       <button type="button" class="btn primary" data-next onClick={onNext}>{way === 'ruta' ? tr('Siguiente final') : tr('Otro al azar')}</button>
       {academy}
-      {!plain && <button type="button" class="btn ghost" onClick={fogAgain}>{tr('Volver a cubrirlo de niebla')}</button>}
+      <button type="button" class="btn ghost" onClick={fogAgain}>{tr('Volver a cubrirlo de niebla')}</button>
     </>
   ) : (
     <>
@@ -513,7 +517,7 @@ function MapView({ map, doc, theme, coords, active, way, onBack, onNext, onDoc }
               <button type="button" class="btn fn-b-win" disabled={!ref} onClick={() => start({ q, said: true })}>1 {tr('Cae')}</button>
             </div>
           )}
-        <p class="help">{plain || hard.has(q) ? tr('Puedes tocar otra casilla antes de decidir.') : tr('No es de las decisivas: no ilumina nada, pero puedes jugarla.')}</p>
+        <p class="help">{hard.has(q) ? tr('Puedes tocar otra casilla antes de decidir.') : tr('No es de las decisivas: no ilumina nada, pero puedes jugarla.')}</p>
       </>
     );
   } else if (mode.k === 'play') {
@@ -577,7 +581,7 @@ function MapView({ map, doc, theme, coords, active, way, onBack, onNext, onDoc }
     <>
       <header class="fn-top">
         <button type="button" class="icon-btn" aria-label={tr('Todos los mapas')} title={tr('Todos los mapas')} onClick={onBack}><Icon name="back" size={22} /></button>
-        <div class="fn-title"><h1>{tr(map.name)}</h1>{!plain && <Hard map={map} />}</div>
+        <div class="fn-title"><h1><Name text={tr(map.name)} /></h1><Hard map={map} /></div>
       </header>
       <div class="fn-play">
         <div class={`board-area fn-board ${holo && (mode.k === 'map' || (mode.k === 'end' && mode.holo)) ? 'holo' : ''}`}>

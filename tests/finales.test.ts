@@ -8,7 +8,7 @@ import {
 } from '../shared/rookEnding';
 import { ENDING_CASES, ENDING_GROUPS, ENDING_MAPS, caseGoal, casePos, hardness, mapBase, tablesFor } from '../shared/endingsData';
 import {
-  betterFlash, cleanEndings, emptyEndings, flashRound, fogOf, groupLit, isKnown, isLit, isPlain, lessonsOf, litLessons, litMask, mergeEndings, oldZones, trialRound, trialSize, FLASH_SIZE, TRIAL_HOLD, TRIAL_SIZE,
+  betterFlash, cleanEndings, emptyEndings, flashRound, fogOf, groupLit, isKnown, isLit, lessonsOf, litLessons, litMask, mergeEndings, oldZones, trialOpen, trialRound, trialSize, FLASH_SIZE, TRIAL_HOLD, TRIAL_SIZE,
   type EndingsDoc, type Proof,
 } from '../shared/endings';
 import { isEasy, tenacity } from '../shared/tenacity';
@@ -131,12 +131,11 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     quinta: (q) => F(q) <= 4 && K(q) >= 3 && K(q) <= 7,
     delantea: (q) => F(q) >= 1 && F(q) <= 3 && K(q) >= 5,
     philidor: (q) => K(q) === 8 && F(q) >= 1 && F(q) <= 4,
-    caballo: (q) => K(q) === 8 || F(q) === 0,
-    alfil: (q) => F(q) === 1 && K(q) < 6,
+    abajocorto: (q) => (F(q) === 3 && K(q) <= 4) || F(q) === 6,
+    abajolargo: (q) => (F(q) === 3 || F(q) === 0) && K(q) <= 4,
     lucena: () => false,
     septima: inn('a6', 'b7', 'c7', 'g7', 'h7'),
     esquina: (q) => F(q) >= 1 && F(q) <= 3 && K(q) >= 6,
-    abajo: inn('d1', 'd2', 'd3', 'd4'),
     ambos: (q) => (K(q) === 8 && F(q) >= 1 && F(q) <= 5 && F(q) !== 3) || inn('b6')(q),
     delado: inn('b8', 'c8', 'b6'),
     karstedt: inn('a8', 'b8', 'a6'),
@@ -150,16 +149,34 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     squares += t.size;
     check(ENDING_GROUPS.some((g) => g.id === m.group) && ENDING_CASES.filter((c) => c.map === m.id).length === 3, `${m.id}: in a group, with three real games`);
   }
-  check(ENDING_MAPS.length === 21 && squares > 700, `21 maps, ${squares} squares`);
+  check(ENDING_MAPS.length === 20 && squares > 700, `20 maps, ${squares} squares`);
+  // the two Philidors from below: what their Academia advises is what keeps the result
+  const keeps = (s: string, t: 0 | 1, want: string[], only = false) => {
+    const p = P(s, t), w = ref.wins(p), good = rookMoves(p).filter((m) => ref.after(m) === w).map((m) => ref.san(p, m).replace('+', ''));
+    return w === (t === 0) && want.some((m) => good.includes(m)) && (!only || good.length === 1);
+  };
+  const ranks = [1, 2, 3, 4], false_: string[] = [], say = (c: boolean, m: string) => { if (!c) false_.push(m); };
+  for (const r of ranks) {
+    for (const f of 'abce') say(keeps(`Kd6 kb7 Rh8 r${f}${r} pd5`, 0, ['Kd7']), `short ${f}${r}`);
+    for (const f of 'bcefg') say(keeps(`Kd6 kf7 Rh8 r${f}${r} pd5`, 0, ['Kd7']), `long ${f}${r}`);
+    for (const k of ['d7', 'e7']) say(keeps(`K${k} kb7 Rh8 rd${r} pd5`, 1, ['Rxd5']), `short, behind, K${k}`);
+    say(keeps(`Ke6 kb7 Rh8 rd${r} pd5`, 1, ['Kc7']), 'short, behind, Ke6');
+    for (const k of ['e6', 'd7', 'e7']) say(keeps(`K${k} kb7 Rh8 rg${r} pd5`, 1, ['Rg6', 'Rg7']), `short, aside, K${k}`);
+    say(keeps(`Kd6 kf7 Rd8 rd${r} pd5`, 1, [`Ra${r}`], true), 'long, behind, Rd8');
+    for (const f of 'bc') say(keeps(`Kd6 kf7 R${f}8 ra${r} pd5`, 1, [`Rd${r}`]), `long, aside, R${f}8`);
+    for (const R of [2, 3, 4, 5, 6].filter((x) => x !== r)) for (const f of 'ad') say(keeps(`Kd6 kf7 Rh${R} r${f}${r} pd5`, 1, ['Ke8']), `long, ${f}${r}, Rh${R}`);
+  }
+  for (const r of [1, 2, 3, 4, 5, 7]) say(keeps(`Kd6 kb7 Rh8 rf${r} pd5`, 0, ['Ke6']), `short f${r}`);
+  say(keeps('Kd6 kf7 Rh8 ra5 pd5', 0, ['Rh7']), 'long a5');
+  check(!false_.length, `what the two Philidors from below advise (${false_.join(', ')})`);
   check(ENDING_GROUPS.every((g, i) => !i || g.high || g.fail <= ENDING_GROUPS[i - 1].fail) && ENDING_GROUPS.findIndex((g) => g.high) === ENDING_GROUPS.length - 1, 'the groups go from the one failed most to the one failed least, and the high level is the last');
-  check([1, 2, 3].every((n) => ENDING_MAPS.some((m) => hardness(m) === n)) && ENDING_MAPS.every((m) => (isPlain(m) ? m.hard === 0 : m.hard > 30 && m.hard <= 100)), 'every map says how hard it is');
+  check([1, 2, 3].every((n) => ENDING_MAPS.some((m) => hardness(m) === n)) && ENDING_MAPS.every((m) => m.hard > 30 && m.hard <= 100), 'every map says how hard it is');
 
   /* ---------- the lessons and the collection ---------- */
   let foggy = 0;
   for (const m of ENDING_MAPS) {
     const { fog, wins } = lessonsOf(m), of = (w: boolean) => [...fog].filter((q) => (m.sq[q] === 'w') === w);
     check(m.les.length === 64 && [...m.les].every((c, q) => (c === '.') === (m.sq[q] === '.') && '.01'.includes(c)), `${m.id}: a mark for every square`);
-    if (isPlain(m)) { check(isLit(m, undefined) && fogOf(m, { p: {}, n: 2 }).size === 0, `${m.id}: hardly anyone fails, and it asks for nothing`); continue; }
     check(wins.length >= 1 && wins.length <= 2 && wins.every((w) => of(w).length > 1), `${m.id}: one to win and one to hold at most (${of(true).length}, ${of(false).length})`);
     foggy += fog.size;
     // one square of each, and nothing else, lights it
@@ -170,7 +187,7 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     const plain = [...m.les].indexOf('0');
     if (plain >= 0) check(litMask(m, { p: { [plain]: 1 }, n: 0 }) === 0, `${m.id}: a plain square lights nothing`);
   }
-  check(ENDING_GROUPS.every((g) => ENDING_MAPS.some((m) => m.group === g.id && !isPlain(m))), 'every chapter asks for something');
+  check(ENDING_GROUPS.every((g) => ENDING_MAPS.filter((m) => m.group === g.id).length >= 3), 'every chapter has three maps or more');
   check(foggy < squares * 0.3, `the fog covers ${foggy} of ${squares} squares`);
 
   /* ---------- the real games: the result was there, and the move played let it go ---------- */
@@ -203,7 +220,8 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     const z = oldZones(m.sq), all = 2 ** (Math.max(...z) + 1) - 1, old = cleanEndings({ v: 1, maps: { [m.id]: { p: {}, n: 0, best: 4, z: all } } })!.maps[m.id];
     check(isLit(m, old) && isKnown(m, old) && isLit(m, { p: {}, n: 3, r: old.r }) && old.r! > 0, `${m.id}: lit by zones, lit now`);
     const first = cleanEndings({ v: 1, maps: { [m.id]: { p: {}, n: 1, l: 15 } } }), one = cleanEndings({ v: 1, maps: { [m.id]: { p: {}, n: 0, l: 3 } } })!.maps[m.id];
-    check(!!first && isLit(m, one) === (lessonsOf(m).wins.length < 2 || one.r === 3), `${m.id}: what the first lessons lit`);
+    // (two maps came after those lessons: nothing to read)
+    check(m.id.startsWith('abajo') ? !one : !!first && isLit(m, one) === (lessonsOf(m).wins.length < 2 || one.r === 3), `${m.id}: what the first lessons lit`);
   }
   check(!isLit(S7, cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, best: 4 } } })!.maps.largo7) && isKnown(S7, { p: {}, n: 0, best: 4 }), 'cleared before, but not lit: its rule stays known');
   check(cleanEndings({ v: 1, maps: { largo7: { p: {}, n: 0, z: 9999, l: 99, r: 9 }, dos: { p: {}, n: 0, l: 'x' } } })!.maps.largo7 === undefined, 'lessons that do not exist are dropped');
@@ -211,6 +229,11 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   check(JSON.stringify(t1.trial) === '{"lado":3,"all":6}' && JSON.stringify(mergeEndings(t1, t2).trial) === '{"lado":5,"torre":0,"all":6}', 'Desafío: the best of each, and only what exists');
   const whole: EndingsDoc = { v: 1, cases: {}, maps: Object.fromEntries(ENDING_MAPS.filter((m) => m.group === 'lado').map((m) => [m.id, { p: {}, n: 0, r: 3 }])) };
   check(groupLit('lado', whole) && !groupLit('corte', whole), 'a chapter is lit with all its maps');
+  const full: EndingsDoc = { ...whole, maps: Object.fromEntries(ENDING_MAPS.map((m) => [m.id, { p: {}, n: 0, r: 3 }])) };
+  check(trialOpen('lado', whole) && !trialOpen('corte', whole) && !trialOpen('all', whole) && trialOpen('all', full), 'a chapter lit opens its Desafío, and all of them the final one');
+  check(trialOpen('corte', { ...whole, trial: { corte: 0 } }) && trialOpen('all', { ...whole, trial: { all: 2 } }) && !trialOpen('torre', { ...whole, trial: { corte: 0 } }), 'once played it stays open, though maps be added');
+  const gone = cleanEndings({ v: 1, maps: { abajo: { p: {}, n: 0, r: 3 }, caballo: { p: {}, n: 0 }, philidor: { p: {}, n: 0, r: 3 } }, cases: { abajo1: 1, philidor3: 1 } })!;
+  check(Object.keys(gone.maps).join() === 'philidor' && Object.keys(gone.cases).join() === 'philidor3', 'maps and games no longer here are dropped, the rest stays');
 
   check(betterFlash([6, 10], [7, 60])![0] === 7 && betterFlash([7, 20], [7, 30])![1] === 20 && betterFlash(undefined, [1, 9])![0] === 1, 'Relámpago: more right answers, then less time');
 
@@ -225,7 +248,7 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
   for (let i = 0; i < 60; i++) for (const id of [...ENDING_GROUPS.map((g) => g.id), 'all']) {
     const round = trialRound(id, rnd), of = (x: string) => ENDING_MAPS.find((m) => m.id === x)!;
     const right = round.length === trialSize(id) && new Set(round.map((x) => x.map + x.q)).size === round.length && round.every((x) => of(x.map).sq[x.q] === (x.wins ? 'w' : 'h') && lessonsOf(of(x.map)).fog.has(x.q));
-    const from = id === 'all' ? new Set(round.map((x) => of(x.map).group)).size === ENDING_GROUPS.length : round.every((x) => of(x.map).group === id) && new Set(round.map((x) => x.map)).size === Math.min(TRIAL_SIZE, ENDING_MAPS.filter((m) => m.group === id && !isPlain(m)).length);
+    const from = id === 'all' ? new Set(round.map((x) => of(x.map).group)).size === ENDING_GROUPS.length : round.every((x) => of(x.map).group === id) && new Set(round.map((x) => x.map)).size === Math.min(TRIAL_SIZE, ENDING_MAPS.filter((m) => m.group === id).length);
     // no position that is over at once, and both sides in every round
     const alive = round.every((x) => { const m = of(x.map), p = { ...mapBase(m), [m.put]: x.q }; return p.t === 1 || !rookMoves(p).some((y) => y.x === 'r' || (!y.pr && inCheck(y.N) && !rookMoves(y.N).length)); });
     if (!right || !from || !alive || !round.some((x) => x.wins) || !round.some((x) => !x.wins)) odd++;
@@ -238,7 +261,7 @@ const P = (s: string, t: 0 | 1): RookPos => { const o = { K: -1, k: -1, R: -1, r
     for (let k = 0; k < 2 && pool.length; k++) {
       let p: RookPos = { ...mapBase(m), [m.put]: pool[R(pool.length)] }, n = 0, over = false;
       const side = want === 'w' ? 0 : 1, seen: Record<string, number> = {};
-      while (!over && n < 400) {
+      while (!over && n < 1200) {   // (he wins without looking ahead: some take long)
         const moves = rookMoves(p);
         if (!moves.length) { over = true; break; }
         // the player: a move that keeps the result, and for White one that gets closer (the pawn, a rook taken, not seen before)

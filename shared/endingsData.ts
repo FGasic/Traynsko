@@ -24,8 +24,9 @@ export interface EndingMap {
   /** the attack is proved by promoting (8) or by reaching this rank with the win still there */
   goal: 6 | 7 | 8;
   /** of every 100 times, in how many a careful 2200 lets the result go in its critical squares, against Trayner as he
-   *  plays now (shared/tenacity.ts; the player simulated with Maia, to win and to hold counting the same). 0: a plain
-   *  map, where hardly anyone fails */
+   *  plays now (shared/tenacity.ts; the player simulated with Maia, to win and to hold counting the same). In the classic
+   *  Philidor the simulated player knows its two steps (the rook on the sixth, and down when the pawn gets there), as
+   *  the real ones do: they slipped in 14 of 663 games, and in 52 of 575 with White's king already on the sixth */
   hard: number;
   rule: string;
   /** Academia: what each side is after */
@@ -34,8 +35,8 @@ export interface EndingMap {
   /**
    * Which squares are critical, one by one as in `sq`: «1» goes under the fog, «0» is plain from the start. They are the
    * ones on both sides of the line where the result changes (or the hardest ones, where there is no line) that a 2200
-   * gets wrong most often. Every square was played twice against Trayner by a player simulated with Maia, and the
-   * critical ones four times more. A map asks for one to win and one to hold; for nothing, when hardly anyone fails.
+   * gets wrong most often. Every square was played twice or more against Trayner by a player simulated with Maia, and
+   * the critical ones four times more. A map asks for one to win and one to hold.
    */
   les: string;
 }
@@ -56,7 +57,8 @@ export const ENDING_GROUPS: EndingGroup[] = [
   { id: 'lado', name: tl('Los dos lados'), games: 1490, fail: 13 },
   { id: 'corte', name: tl('El corte'), games: 4042, fail: 10 },
   { id: 'torre', name: tl('Peón de torre'), games: 4462, fail: 8 },
-  { id: 'delante', name: tl('El rey delante'), games: 5611, fail: 5 },
+  // a pawn on the fifth of files c or d, Black's king at most two files away on the last two ranks, White's next to the pawn
+  { id: 'delante', name: tl('Philidor'), games: 2016, fail: 7 },
   { id: 'septima', name: tl('A un paso'), games: 4277, fail: 2 },
   // White's king already on the sixth, next to a pawn on the fifth of files c or d
   { id: 'torreon', name: tl('El Torreón'), games: 1239, fail: 10, high: true },
@@ -130,22 +132,22 @@ export const ENDING_MAPS: EndingMap[] = [
     white: tl('Pon la torre en la columna b para abrirle paso a tu rey.'),
   },
   {
-    id: 'philidor', group: 'delante', name: tl('Philidor'), put: 'k', set: { K: 'e5', R: 'a7', r: 'b6', p: 'd5' }, turn: 0, goal: 8, hard: 84, sq: '.wwwwwww.wwwwwww.wwwwwww.ww...ww.ww...ww......ww.........hhhhwww', les: '.0000000.0000000.0000000.00...00.11...00......00.........1111100',
+    id: 'philidor', group: 'delante', name: tl('Philidor clásico'), put: 'k', set: { K: 'e5', R: 'a7', r: 'b6', p: 'd5' }, turn: 0, goal: 8, hard: 56, sq: '.wwwwwww.wwwwwww.wwwwwww.ww...ww.ww...ww......ww.........hhhhwww', les: '.0000000.0000000.0000000.00...00.11...00......00.........1111100',
     rule: tl('El rey negro aguanta en la octava, delante del peón o hacia el lado corto. Si queda al otro lado, cae.'),
     black: tl('Rey delante del peón y torre en la sexta, sin prisa. Cuando el peón avance y ya no tape a su rey, la torre baja a dar jaques por detrás.'),
     white: tl('Con el rey negro lejos del peón, avanza y mete tu rey delante. Al final, la torre hace de puente contra los jaques.'),
   },
   {
-    id: 'caballo', group: 'delante', name: tl('Torre pasiva, peón de caballo'), put: 'r', set: { K: 'a6', k: 'b8', R: 'h7', p: 'b6' }, turn: 0, goal: 8, hard: 0, sq: 'hwwwwww.hwwwwww.hwwwwww.hwwwwww...wwwww...wwwww.........h.hhhhh.', les: '0000000.0000000.0000000.0000000...00000...00000.........0.00000.',
-    rule: tl('Con peón de caballo, la torre aguanta quieta en la octava. También vale dar jaque desde abajo por la columna a. En lo demás, cae.'),
-    black: tl('Torre en la octava y paciencia: el rey blanco no tiene sitio al otro lado del peón.'),
-    white: tl('Si la torre negra no guarda la octava, la tuya entra ahí y es mate.'),
+    id: 'abajocorto', group: 'delante', name: tl('Philidor por abajo, lado corto'), put: 'r', set: { K: 'd6', k: 'c8', R: 'h8', p: 'd5' }, turn: 1, goal: 8, hard: 97, sq: 'wwwhwwh.wwwhwwh.wwwhwwh.wwwhwwh.www.wwh.........www.wwh.ww......', les: '0011111.0011111.0011111.0011111.000.011.........000.011.00......',
+    rule: tl('Con el rey en el lado corto, la torre aguanta detrás del peón, de d1 a d4, o de lado y lejos, en la columna g. En lo demás cae.'),
+    black: tl('El rey sale a b7. Con la torre detrás, el peón cae en cuanto el rey blanco deja de defenderlo; si va a e6, el tuyo vuelve a c7. Con la torre en la columna g, jaques de lado.'),
+    white: tl('Si la torre negra no está detrás del peón ni en la columna g, tu rey pasa por d7, o por e6 si está en la f, y el peón avanza.'),
   },
   {
-    id: 'alfil', group: 'delante', name: tl('Torre pasiva, peón de alfil'), put: 'r', set: { K: 'b6', k: 'c8', R: 'h7', p: 'c6' }, turn: 0, goal: 8, hard: 0, sq: 'whwwwww.whwwwww.whwwwww.whwwwww....wwww....wwww.........ww.wwww.', les: '0000000.0000000.0000000.0000000....0000....0000.........00.0000.',
-    rule: tl('Un peón más al centro y la octava ya no basta: solo salva el jaque desde abajo, por la columna b.'),
-    black: tl('Jaques desde lejos por detrás. La torre quieta en la octava pierde.'),
-    white: tl('Aquí sí hay sitio al otro lado del peón: pasa la torre a la columna a y amenaza mate en la octava.'),
+    id: 'abajolargo', group: 'delante', name: tl('Philidor por abajo, lado largo'), put: 'r', set: { K: 'd6', k: 'e8', R: 'h8', p: 'd5' }, turn: 1, goal: 8, hard: 77, sq: 'hwwhwww.hwwhwww.hwwhwww.hwwhwww.www.www.........www.www.www.....', les: '1111100.1111100.1111100.1111100.100.000.........000.000.000.....',
+    rule: tl('Con el rey en el lado largo, la torre aguanta desde abajo, de la primera fila a la cuarta: detrás del peón o en la columna a. En lo demás cae.'),
+    black: tl('El rey sale a f7. Si la torre blanca va a d8, la tuya pasa a la columna a; cuando la blanca se aparta de d8, la tuya vuelve detrás del peón. Y si deja la octava, tu rey vuelve a e8.'),
+    white: tl('Si la torre negra no está en su sitio, tu rey pasa por d7 y el peón avanza; si ella ataca el peón desde a5, primero da jaque en h7. Y contra la torre detrás del peón, prueba torre d8: al negro le queda una sola jugada.'),
   },
   {
     id: 'lucena', group: 'septima', name: tl('Lucena'), put: 'r', set: { K: 'd8', k: 'f7', R: 'e1', p: 'd7' }, turn: 1, goal: 8, hard: 54, sq: '........wwww.wwwwwww.wwwwwww.wwwwwww.wwwwwww.wwwwww...ww........', les: '........0000.0000000.0110000.1110000.0000000.000000...00........',
@@ -164,12 +166,6 @@ export const ENDING_MAPS: EndingMap[] = [
     rule: tl('El rey blanco está encerrado. Con el negro entre las columnas b y d, de la sexta fila hacia arriba, no sale. Desde la e, sale.'),
     black: tl('Rey en c7 o c8 y torre en la columna b: el rey blanco no puede salir de la esquina.'),
     white: tl('Lleva la torre a b8 para abrir la puerta, y luego saca al rey.'),
-  },
-  {
-    id: 'abajo', group: 'torreon', name: tl('Philidor por abajo'), put: 'r', set: { K: 'd6', k: 'e8', R: 'a8', p: 'd5' }, turn: 1, goal: 8, hard: 92, sq: '.wwhwwww.wwhwwww.wwhwwww.wwhwwww.ww.wwww.........ww.wwww.....www', les: '.0111000.0111000.0110000.0110000.00.0000.........00.0000.....000',
-    rule: tl('Con el rey blanco ya en la sexta, la torre negra solo aguanta detrás del peón: de d1 a d4.'),
-    black: tl('Cuando el rey blanco pisa la sexta, baja la torre detrás del peón. Con su rey delante, el peón no avanza; cuando se aparta, tu rey se acerca a e7.'),
-    white: tl('Si la torre negra no está detrás del peón, tu rey pasa por d7 y el peón avanza.'),
   },
   {
     id: 'ambos', group: 'torreon', name: tl('Peón central, torre detrás'), put: 'k', set: { K: 'd6', R: 'a7', r: 'd1', p: 'd5' }, turn: 0, goal: 8, hard: 90, sq: '.ww.wwww.wwwwwww.wwwwwww.wwwwwww.w...www.h...www.........hhwhhww', les: '.00.0000.0000000.0000000.0000000.1...100.1...000.........1101110',
@@ -217,15 +213,15 @@ export const ENDING_CASES: EndingCase[] = [
   { id: 'largo71', map: 'largo7', set: { K: 'c8', k: 'a8', R: 'e7', r: 'h1', p: 'c7' }, turn: 1, by: 'b', played: 'h1d1', w: "Studer", b: "Gupta", year: 2018, ev: "PRO League", turned: true },
   { id: 'largo72', map: 'largo7', set: { K: 'c8', k: 'b6', R: 'd7', r: 'h1', p: 'c7' }, turn: 1, by: 'w', played: 'h1h8', w: "Novikov", b: "Khismatullin", year: 2017, ev: "Russian Rapid Ch.", turned: true },
   { id: 'largo73', map: 'largo7', set: { K: 'c8', k: 'b6', R: 'd7', r: 'h1', p: 'c7' }, turn: 1, by: 'b', played: 'h1h8', w: "Shomoev", b: "Goganov", year: 2009, ev: "Chigorin Memorial" },
-  { id: 'philidor1', map: 'philidor', set: { K: 'c6', k: 'd8', R: 'h2', r: 'b4', p: 'd5' }, turn: 1, by: 'b', played: 'b4c4', w: "Tregubov", b: "Almasi", year: 2014, ev: "European Ch.", turned: true },
-  { id: 'philidor2', map: 'philidor', set: { K: 'c6', k: 'c8', R: 'h6', r: 'f1', p: 'c5' }, turn: 1, by: 'b', played: 'c8d8', w: "Ohanyan", b: "Gukesh", year: 2023, ev: "Junior Speed Chess" },
+  { id: 'philidor4', map: 'philidor', set: { K: 'c5', k: 'c8', R: 'h7', r: 'g6', p: 'd6' }, turn: 1, by: 'b', played: 'g6f6', w: "Sychev", b: "Gabrielian", year: 2020, ev: "Online Blitz", turned: true },
+  { id: 'philidor5', map: 'philidor', set: { K: 'c5', k: 'c7', R: 'a6', r: 'e5', p: 'd5' }, turn: 1, by: 'b', played: 'e5h5', w: "Kamsky", b: "Kramnik", year: 2009, ev: "Amber Blindfold, Nice", turned: true },
   { id: 'philidor3', map: 'philidor', set: { K: 'e5', k: 'e7', R: 'h5', r: 'b6', p: 'd5' }, turn: 0, by: 'w', played: 'h5h7', w: "Keymer", b: "Alonso Rosell", year: 2023, ev: "Chessable Masters" },
-  { id: 'alfil1', map: 'alfil', set: { K: 'd6', k: 'b8', R: 'g1', r: 'c7', p: 'c6' }, turn: 1, by: 'w', played: 'c7h7', w: "Grischuk", b: "Moiseenko", year: 2022, ev: "World Blitz", turned: true },
-  { id: 'alfil2', map: 'alfil', set: { K: 'b6', k: 'c8', R: 'f7', r: 'c1', p: 'c6' }, turn: 1, by: 'w', played: 'c1d1', w: "Sjugirov", b: "Paravyan", year: 2022, ev: "Rapid Chess Ch.", turned: true },
-  { id: 'alfil3', map: 'alfil', set: { K: 'b6', k: 'b8', R: 'g7', r: 'h1', p: 'c6' }, turn: 1, by: 'w', played: 'b8c8', w: "Vetokhin", b: "Vachier-Lagrave", year: 2025, ev: "Online Blitz", turned: true },
-  { id: 'caballo1', map: 'caballo', set: { K: 'b6', k: 'b8', R: 'f6', r: 'd8', p: 'b5' }, turn: 1, by: 'b', played: 'b8a8', w: "Andreikin", b: "Firouzja", year: 2025, ev: "Titled Tuesday", turned: true },
-  { id: 'caballo2', map: 'caballo', set: { K: 'c6', k: 'b8', R: 'e7', r: 'f1', p: 'b5' }, turn: 1, by: 'b', played: 'f1b1', w: "Shankland", b: "Dardha", year: 2024, ev: "Titled Tuesday", turned: true },
-  { id: 'caballo3', map: 'caballo', set: { K: 'b6', k: 'c8', R: 'h7', r: 'g6', p: 'b5' }, turn: 0, by: 'w', played: 'b6a5', w: "Gledura", b: "Xiong", year: 2019, ev: "Junior Speed Chess" },
+  { id: 'abajocorto1', map: 'abajocorto', set: { K: 'd6', k: 'b6', R: 'h7', r: 'b1', p: 'd5' }, turn: 1, by: 'b', played: 'b1g1', w: "Dvoretsky", b: "Filipowicz", year: 1973, ev: "Rubinstein Memorial", turned: true },
+  { id: 'abajocorto2', map: 'abajocorto', set: { K: 'd6', k: 'c8', R: 'h7', r: 'c4', p: 'd5' }, turn: 1, by: 'w', played: 'c4c1', w: "Xiong", b: "Le Tuan Minh", year: 2022, ev: "Titled Tuesday", turned: true },
+  { id: 'abajocorto3', map: 'abajocorto', set: { K: 'd6', k: 'b7', R: 'h8', r: 'f1', p: 'd5' }, turn: 0, by: 'b', played: 'h8e8', w: "Zawadzki", b: "Rasik", year: 2004, ev: "Brno", turned: true },
+  { id: 'abajolargo1', map: 'abajolargo', set: { K: 'd6', k: 'e8', R: 'h7', r: 'e1', p: 'd5' }, turn: 1, by: 'w', played: 'e1g1', w: "Khademalsharieh", b: "Kosteniuk", year: 2020, ev: "Women's Speed Chess", turned: true },
+  { id: 'abajolargo2', map: 'abajolargo', set: { K: 'd6', k: 'f7', R: 'd8', r: 'd1', p: 'd5' }, turn: 1, by: 'b', played: 'd1d2', w: "Aryan Chopra", b: "Debashis Das", year: 2020, ev: "Chess.com, India" },
+  { id: 'abajolargo3', map: 'abajolargo', set: { K: 'd6', k: 'f7', R: 'd8', r: 'd2', p: 'd5' }, turn: 0, by: 'b', played: 'd6c6', w: "Bluebaum", b: "Hjartarson", year: 2023, ev: "Titled Tuesday", turned: true },
   { id: 'vancura1', map: 'vancura', set: { K: 'd4', k: 'h6', R: 'a7', r: 'f5', p: 'a6' }, turn: 1, by: 'w', played: 'h6g6', w: "Nepomniachtchi", b: "Firouzja", year: 2023, ev: "AI Cup", turned: true },
   { id: 'vancura2', map: 'vancura', set: { K: 'e3', k: 'f6', R: 'a7', r: 'g5', p: 'a6' }, turn: 1, by: 'b', played: 'g5a5', w: "Short", b: "Amonatov", year: 2012, ev: "Bangkok Open" },
   { id: 'vancura3', map: 'vancura', set: { K: 'f5', k: 'g7', R: 'a8', r: 'a3', p: 'a6' }, turn: 1, by: 'b', played: 'a3f3', w: "Bologan", b: "Berg", year: 2008, ev: "Olympiad" },
@@ -247,9 +243,6 @@ export const ENDING_CASES: EndingCase[] = [
   { id: 'esquina1', map: 'esquina', set: { K: 'b7', k: 'd6', R: 'c3', r: 'b1', p: 'a7' }, turn: 0, by: 'w', played: 'b7a8', w: "Anton", b: "Guliyev", year: 2024, ev: "Champions Chess Tour", turned: true },
   { id: 'esquina2', map: 'esquina', set: { K: 'a8', k: 'd6', R: 'b8', r: 'a2', p: 'a7' }, turn: 0, by: 'w', played: 'b8b3', w: "Goryachkina", b: "Makarian", year: 2025, ev: "Titled Tuesday", turned: true },
   { id: 'esquina3', map: 'esquina', set: { K: 'a8', k: 'c8', R: 'b1', r: 'a4', p: 'a7' }, turn: 1, by: 'w', played: 'c8c7', w: "Steinberg", b: "Suyarov", year: 2024, ev: "Titled Tuesday", turned: true },
-  { id: 'abajo1', map: 'abajo', set: { K: 'e6', k: 'd8', R: 'h7', r: 'a1', p: 'd5' }, turn: 1, by: 'b', played: 'a1e1', w: "Sarana", b: "Duda", year: 2024, ev: "Titled Tuesday", turned: true },
-  { id: 'abajo2', map: 'abajo', set: { K: 'c6', k: 'd8', R: 'g7', r: 'h4', p: 'd5' }, turn: 1, by: 'w', played: 'h4h8', w: "Rustemov", b: "Nepomniachtchi", year: 2025, ev: "Titled Tuesday", turned: true },
-  { id: 'abajo3', map: 'abajo', set: { K: 'd6', k: 'e8', R: 'a7', r: 'c4', p: 'd5' }, turn: 1, by: 'b', played: 'c4b4', w: "Graf", b: "Kovacevic", year: 2005, ev: "European Ch." },
   { id: 'ambos1', map: 'ambos', set: { K: 'd6', k: 'f7', R: 'b5', r: 'd4', p: 'd5' }, turn: 0, by: 'w', played: 'b5b7', w: "Carlsen", b: "Vetokhin", year: 2025, ev: "Titled Tuesday", turned: true },
   { id: 'ambos2', map: 'ambos', set: { K: 'e6', k: 'c7', R: 'h7', r: 'd1', p: 'd5' }, turn: 1, by: 'b', played: 'c7b6', w: "Van den Doel", b: "Van Wely", year: 2005, ev: "Rapid, Vlaardingen", turned: true },
   { id: 'ambos3', map: 'ambos', set: { K: 'd6', k: 'b8', R: 'e1', r: 'd3', p: 'd5' }, turn: 0, by: 'w', played: 'e1e8', w: "Banusz", b: "Zilka", year: 2013, ev: "Austrian League", turned: true },
