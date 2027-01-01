@@ -1832,7 +1832,6 @@ const d: Record<string, string> = {
   "Jugaste con el color contrario: no va a ninguna carta.": "Ai jucat cu cealaltă culoare: nu ajunge pe nicio carte.",
   "Entra con Lichess para guardarlo en tu Atlas.": "Intră cu Lichess ca să-l păstrezi în Atlas.",
   "la tuya": "a ta",
-  "Ruta clara: {0}, en {1} de {2} líneas del módulo.": "Traseu clar: {0}, în {1} din {2} variante ale motorului.",
   "En el reverso de su carta: la verás en el Atlas cuando la ganes.": "Pe versoul cărții: o vei vedea în Atlas când o câștigi.",
   "En el reverso de su carta, en tu Atlas.": "Pe versoul cărții, în Atlasul tău.",
   "Te tocaba a ti.": "Era rândul tău.",
@@ -1852,6 +1851,7 @@ const d: Record<string, string> = {
   "Cede {0}, sin cambiar nada.": "Cedează {0}, fără să schimbe nimic.",
   "Todas tus jugadas tras la línea están a 0,20 o menos de la mejor.": "Toate mutările tale de după variantă sunt la cel mult 0,20 de cea mai bună.",
   "Jugadores de {0}, según Maia": "Jucători de {0}, după Maia",
+  "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Traseu clar: {0}, contra a {1} din cele {2} răspunsuri firești.",
 };
 
 export default d;

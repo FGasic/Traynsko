@@ -11,7 +11,7 @@ export interface Searcher {
 }
 export interface Ask {
   fen: string; depth: number; nodes?: number; multipv?: number; moves?: string[];
-  /** the lowest goes first */
+  /** the lowest goes first; below `URGENT`, without waiting for an engine to be free */
   prio: number;
   onDepth?(d: Deep): void;
   /** true when what it has is enough: it ends there, as done */
@@ -19,6 +19,9 @@ export interface Ask {
 }
 /** `done` is null when it was cancelled; it rejects when no engine works here, or none is left. */
 export interface Asked { done: Promise<Deep | null>; cancel(): void; prio(p: number): void }
+
+/** The player is waiting for it. Anything else waits its turn: what an engine leaves halfway has to be started again. */
+export const URGENT = 10;
 
 interface Job extends Ask { seq: number; on: Searcher | null; over: boolean; resolve(d: Deep | null): void; reject(e: unknown): void }
 
@@ -58,10 +61,11 @@ export class Pool {
   private end(j: Job) { j.over = true; this.jobs = this.jobs.filter((x) => x !== j); }
   private static before = (a: Job, b: Job) => a.prio - b.prio || a.seq - b.seq;
 
-  /** Gives engines to the first ones in line; the last ones at work give theirs up when they must. */
+  /** Gives engines to what is urgent, to what is at work already and then to the first in line. The last ones at work give theirs up when they must. */
   private deal() {
     if (this.dead) return;
-    const n = Math.min(this.asked, this.max), line = [...this.jobs].sort(Pool.before), first = new Set(line.slice(0, n));
+    const n = Math.min(this.asked, this.max), line = [...this.jobs].sort(Pool.before), rest = line.filter((j) => j.prio >= URGENT);
+    const first = new Set([...line.filter((j) => j.prio < URGENT), ...rest.filter((j) => j.on), ...rest.filter((j) => !j.on)].slice(0, n));
     for (const j of line) if (j.on && !first.has(j)) j.on.halt();   // it comes back to the line when it has stopped
     for (const j of first) {
       if (j.on) continue;

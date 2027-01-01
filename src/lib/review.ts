@@ -5,7 +5,7 @@
  * - The judge is Stockfish, to a depth where a fifth of a pawn can be told apart (`TRUTH`). Nothing is said before.
  * - A fault is measured against the best move, both searched side by side when it is close to one.
  * - How many people would find a move comes from Maia, at the rival's level: only to tell what was not evident.
- * - What repeats in Stockfish's lines after the best move is the plan: if nothing does, nothing is said.
+ * - What a piece does after the best move against most of the natural answers is the plan: if there is none, nothing is said.
  *
  * What is above `Review` is pure. The review can follow a game while it is played (on the player's time), be put to
  * sleep and woken up. What the player sees of it is in the README.
@@ -55,15 +55,16 @@ const worth = (s: Score) => s.wdl[0] + s.wdl[1] / 2;
 
 /**
  * What a move did wrong, against the best one. Dubious: it gives up more than a fifth of a pawn. Bad: more than three
- * fifths. Losing: it changes the result (a game that was not lost, or a win that is gone). Where the game is already
- * decided, a few tenths mean nothing and nothing is said.
+ * fifths. Losing: it changes the result (a game that was not lost, or a win that is gone). Where one side is already
+ * winning, a few tenths mean nothing unless they give something back (a pawn and a half does, whatever the score), and
+ * where the game is decided nothing is said.
  */
 export function faultOf(best: Score, played: Score): Fault | null {
   const loss = best.cp - played.cp, drop = worth(best) - worth(played);
   if (loss <= SLIGHT || best.cp <= -400 || played.cp >= 400) return null;
   if (loss > BAD && drop >= 0.35) return '??';
   if (loss > BAD && (drop >= 0.03 || loss >= 300)) return '?';
-  return drop >= 0.01 ? '?!' : null;
+  return loss >= 150 || drop >= (best.cp <= -150 || played.cp >= 150 ? 0.03 : 0.01) ? '?!' : null;
 }
 
 /* ---------------- sacrifices ---------------- */
@@ -85,15 +86,15 @@ export function offered(fen: string, u: string): number {
   return most - (m.captured ? VALUE[m.captured] : 0);
 }
 
-/* ---------------- the plan: what repeats in the lines ---------------- */
+/* ---------------- the plan: what repeats, whatever they answer ---------------- */
 
-/** A piece of mine that goes the same way in the engine's lines: the squares it goes through, and in how many of how many. */
+/** A piece of mine that goes the same way whatever they answer: the squares it goes through, and against how many of how many. */
 export interface Route { piece: PieceSymbol; path: Square[]; c: number; n: number }
 
 /**
- * Where my pieces go after the best move, against each of the rival's answers: a route is clear when the same piece
- * reaches the same square in three of every four lines. Two at most: the longest and most repeated. A single step
- * only counts when it is in all of them, and never the best move itself, which is already on the board.
+ * Where my pieces go after the best move, in a line for each of the rival's answers: a route is clear when the same
+ * piece reaches the same square in three of every four, without taking anything. Two at most: the longest first, and
+ * pieces before pawns. Never the best move itself, which is already on the board.
  */
 export function routesOf(fen: string, lines: string[][], plies = 13): Route[] {
   const me = fen.split(' ')[1] as Color, n = lines.length;
@@ -126,10 +127,9 @@ export function routesOf(fen: string, lines: string[][], plies = 13): Route[] {
     for (const p of s.paths) count.set(p, (count.get(p) ?? 0) + 1);
     const path = [...count].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0].split(' ') as Square[], c = s.paths.length;
     if (c < Math.max(3, Math.ceil(n * 0.75)) || s.quiet < c || path.join('') === first) continue;
-    if (path.length === 2 && c < n) continue;
     out.push({ piece: s.piece, path, c, n });
   }
-  out.sort((a, b) => b.path.length - a.path.length || b.c - a.c);
+  out.sort((a, b) => b.path.length - a.path.length || Number(a.piece === 'p') - Number(b.piece === 'p') || b.c - a.c);
   const from = new Set<string>();
   return out.filter((r) => !from.has(r.path[0]) && from.add(r.path[0])).slice(0, 2);
 }
@@ -171,13 +171,13 @@ export interface Deps {
 
 /**
  * The depth of every verdict, and the most nodes it may take. Measured on 72 moves of simulated games against the full
- * Stockfish with 8 million nodes a move: at 24 the sign is the same in 60 (at 18, in 54), it is never more than a step
+ * Stockfish with 8 million nodes a move: at 24 the sign is the same in 62 (at 18, in 56), it is never more than a step
  * away, and no serious fault is missed. What is left is around the fifth of a pawn, where the full one, with half the
- * nodes, does not agree with itself in 7.
+ * nodes, does not agree with itself in 8 either.
  */
 export const TRUTH = { depth: 24, nodes: 10_000_000 };
-/** What goes first: what the player waits for, what settles a fault, and then the game in order. */
-const PRIO = { said: 0, look: 1, plan: 20, close: 30, quick: 40, doubt: 60, game: 100, rival: 1100, extra: 2000 };
+/** What goes first: what the player waits for, what settles a fault of theirs, and then the game in order, which is how the first one is found. */
+const PRIO = { said: 0, look: 1, plan: 20, close: 30, game: 100, rival: 1100, extra: 2000 };
 
 interface Eval extends Score { u: string; pv: string[]; d: number }
 /** A game that is decided by far needs no more depth: nothing is said there, and the time goes where it matters. */
@@ -198,7 +198,7 @@ export class Review {
   failed = false;
   /** what the player considered, by half-move */
   readonly said = new Map<number, Said[]>();
-  /** what repeats after the best move at the first fault: undefined while it is not known, null when there is no fault */
+  /** the clear routes after the best move at the first fault: undefined while they are not known, null when there is no fault */
   plan?: Route[] | null;
   /** how many players of the rival's level would make the first fault, and how many would find the best move (0 to 1) */
   odds?: [played: number, best: number];
@@ -219,7 +219,6 @@ export class Review {
   private busy = new Set<number>();
   /** what each verdict rests on */
   private verdicts = new Map<number, { best: Eval; played: Eval }>();
-  private scanned = false;
   private planning = false;
   /** good moves looked at for a sign of praise, and how many are being looked at */
   private praised = new Set<number>();
@@ -372,7 +371,6 @@ export class Review {
     if (!n && !this.pool) return;
     this.engines().limit(n);
     if (!n) return;
-    if (this.over) this.scan();
     for (const p of this.plies) this.settle(p);
     for (const [i, list] of this.said) for (const s of list) if (s.sign === undefined) { const p = this.ply(i); if (p) this.weigh(p, s); }
     this.close();
@@ -425,21 +423,6 @@ export class Review {
     return b.cp > a.cp ? [evalOf(b), evalOf(b)] : [evalOf(a), evalOf(b)];
   }
 
-  /** A quick look at the whole game: what seems a fault is settled first. */
-  private async scan() {
-    if (this.scanned || this.total - this.settled < 8) return;
-    this.scanned = true;
-    try {
-      const quick = (i: number) => { const c = new Chess(this.fens[i]); return c.isGameOver() ? null : this.engines().ask({ fen: this.fens[i], depth: 12, prio: PRIO.quick }).done; };
-      const from = this.g.linePlies, all = await Promise.all(this.fens.slice(from).map((_, k) => quick(from + k)));
-      for (const p of this.plies) {
-        const a = all[p.i - from]?.lines[0], b = all[p.i - from + 1]?.lines[0];
-        if (!p.mine || p.sign !== undefined || !a || !b || a.uci === p.u || a.cp + b.cp < 30) continue;
-        for (const i of [p.i, p.i + 1]) this.asked.get(i)?.prio(PRIO.doubt + (p.i - from) / 100);
-      }
-    } catch { /* they are settled in order, then */ }
-  }
-
   /** The verdict on a move. */
   private async settle(p: Ply) {
     if (p.sign !== undefined || this.busy.has(p.i)) return;
@@ -488,30 +471,34 @@ export class Review {
   private async drawPlan(p: Ply) {
     const live = this.here();
     try {
-      const fen = after(p.fen, p.best!.u);
-      const d = new Chess(fen).isGameOver() ? null : await this.engines().ask({ fen, ...this.brief, multipv: 4, prio: PRIO.plan }).done;
-      live();
-      // against answers that hold: the others prove nothing
-      const top = d?.lines[0]?.cp ?? 0, lines = (d?.lines ?? []).filter((l) => top - l.cp <= 100);
-      this.plan = routesOf(p.fen, lines.map((l) => [p.best!.u, ...l.pv]));
-      this.praising++;
-      this.emit();
+      const best = p.best!.u, fen = after(p.fen, best);
+      let answers: string[] = [];
       try {
-        const all = await this.policy(p.i), of = (u: string) => all.find((m) => m.uci === u)?.p ?? 0;
+        const all = await this.policy(this.upTo(p.i)), of = (u: string) => all.find((m) => m.uci === u)?.p ?? 0;
         live();
-        this.odds = [of(p.u), of(p.best!.u)];
-      } catch { /* without Maia, nobody knows */ } finally { this.praising--; if (!this.praising) this.emit(); }
+        this.odds = [of(p.u), of(best)];
+        // the answers people would give, up to five
+        if (!new Chess(fen).isGameOver()) answers = (await this.policy([...this.upTo(p.i), fen])).slice(0, 5).filter((m) => m.p >= 0.03).map((m) => m.uci);
+        live();
+      } catch (e) { if (e === SLEEP) throw e; /* without Maia, nobody knows */ }
+      const lines = await Promise.all(answers.filter((u) => !new Chess(after(fen, u)).isGameOver()).map(async (u) => ({ u, e: await this.one({ fen: after(fen, u), ...this.brief, prio: PRIO.plan }) })));
+      // what a mistake allows is no plan
+      const hold = Math.min(...lines.map((l) => l.e.cp));
+      this.plan = routesOf(p.fen, lines.filter((l) => l.e.cp <= hold + 150).map((l) => [best, l.u, ...l.e.pv]));
+      this.emit();
     } catch (e) { this.oops(e); }
   }
 
   /* ---- the signs of praise ---- */
 
   /** One question at a time: a slow device would give up on a long queue. */
-  private policy(i: number): Promise<PolicyMove[]> {
-    const p = this.asking.then(() => this.deps.policy(this.fens.slice(Math.max(0, i - 7), i + 1), maiaElo(this.g.botElo)));
+  private policy(fens: string[]): Promise<PolicyMove[]> {
+    const p = this.asking.then(() => this.deps.policy(fens.slice(-8), maiaElo(this.g.botElo)));
     this.asking = p.catch(() => {});
     return p;
   }
+  /** the game up to the position before the half-move `i` */
+  private upTo(i: number) { return this.fens.slice(Math.max(0, i - 7), i + 1); }
   /**
    * A good move that most players of that level would not find: brilliant when it gives material, great when any other
    * is a mistake, and interesting when few would think of it and the natural answer fails.
@@ -522,9 +509,10 @@ export class Review {
     try {
       const c = new Chess(p.fen), rest = c.moves({ verbose: true }).map(uciOf).filter((u) => u !== p.u);
       if (!rest.length) return;
-      const share = (await this.policy(p.i)).find((m) => m.uci === p.u)?.p ?? 0;
+      const share = (await this.policy(this.upTo(p.i))).find((m) => m.uci === p.u)?.p ?? 0;
       live();
-      if (share > 0.5) return;
+      // nothing to praise in a game that is being lost anyway
+      if (share > 0.5 || (p.mover === 'w' ? 1 : -1) * p.ev! < -150) return;
       const played = await this.one({ fen: p.fen, ...this.brief, moves: [p.u], prio: PRIO.extra });
       if (p.loss! <= 10) {
         const other = await this.one({ fen: p.fen, ...this.brief, moves: rest, prio: PRIO.extra }), fault = faultOf(played, other);
@@ -533,7 +521,7 @@ export class Review {
       }
       const q = this.ply(p.i + 1);
       if (share > 0.15 || !q) return;
-      const natural = (await this.policy(p.i + 1))[0];
+      const natural = (await this.policy(this.upTo(p.i + 1)))[0];
       live();
       if (!natural || natural.p < 0.25) return;
       const top = await this.at(p.i + 1);

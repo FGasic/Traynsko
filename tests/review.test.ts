@@ -75,6 +75,7 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(faultOf(S(0), S(-150)) === '??' && faultOf(S(200), S(20)) === '??' && faultOf(S(200), S(130)) === '?', 'it loses the game, or a win: losing');
   check(faultOf(S(-420), S(-900)) === null && faultOf(S(900), S(410)) === null, 'in a game that is already decided nothing is said');
   check(faultOf(S(390), S(60)) === '??' && faultOf(S(-300), S(-700)) === '?', 'but a win that is let go is, and so is giving up the last resistance');
+  check(faultOf(S(-168), S(-194)) === null && faultOf(S(194), S(168)) === null && faultOf(S(200), S(150)) === '?!' && faultOf(S(379), S(171)) === '?!', 'where one side is winning, a few tenths are nothing unless they give something back');
   check(faultOf({ cp: 60, wdl: [0, 1, 0] }, { cp: 30, wdl: [0, 1, 0] }) === null, 'tenths that change nothing in a dead draw are not a fault');
   check(isFault('?!') && isFault('x') && !isFault('!') && !isFault('') && !isFault(undefined), 'which signs are faults');
 
@@ -89,11 +90,12 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   const at27 = FENS[27];   // ...Ne8 and then ...Nc7, whatever they do
   const plan = [['f6e8', 'a1a2', 'e8c7', 'h2h3', 'c7b5'], ['f6e8', 'd1c2', 'e8c7', 'h2h3', 'd7e5'], ['f6e8', 'h2h3', 'e8c7', 'a4a5', 'd7e5'], ['f6e8', 'a1a3', 'd7e5', 'f3e5', 'd6e5']];
   const r = routesOf(at27, plan);
-  check(r.length === 1 && r[0].piece === 'n' && r[0].path.join('-') === 'f6-e8-c7' && r[0].c === 3 && r[0].n === 4, 'a knight that goes the same way in three lines of four has a route');
-  check(routesOf(at27, plan.slice(0, 2)).length === 0, 'two lines prove nothing');
+  check(r.map((x) => x.path.join('')).join() === 'f6e8c7,d7e5' && r[0].piece === 'n' && r[0].path.join('-') === 'f6-e8-c7' && r[0].c === 3 && r[0].n === 4, 'a knight that goes the same way against three answers of four has a route, and the longest goes first');
+  check(routesOf(at27, plan.slice(0, 2)).length === 0, 'two answers prove nothing');
   check(!r.some((x) => x.path.includes('b5')), 'a capture is not a route');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6']]).map((x) => x.path.join('')).join() === 'b6a6', 'a single step, when it is in all of them');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'and not when it is in most');
+  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6'], ['f6e8', 'a4a5', 'b6a5']]).map((x) => `${x.path.join('')} ${x.c}/${x.n}`).join() === 'b6a6 3/4', 'a single step counts too, in three of four');
+  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'd7e5'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'and not in half of them');
+  check(routesOf(at27, [['f6e8', 'a1a2', 'h7h5', 'd1c2', 'b6a6'], ['f6e8', 'd1c2', 'h7h5', 'a1a2', 'b6a6'], ['f6e8', 'h2h3', 'h7h5', 'a1a2', 'b6a6']]).map((x) => x.piece).join('') === 'qp', 'pieces before pawns');
   check(routesOf(at27, plan.map(() => ['f6e8', 'a1a2'])).length === 0, 'the best move alone is not a route: it is already on the board');
 
   /* ---------- words and positions ---------- */
@@ -110,6 +112,9 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
     const first = ask(4, 0);
     await first.done;
     check(log.halted >= 1, 'what the player waits for takes an engine from what can wait');
+    const quiet = log.halted;
+    ask(20, 15);
+    check(log.halted === quiet && log.now === 2, 'what is not urgent waits for one to be free: nothing is left halfway for it');
     await Promise.all(all.map((a) => a.done));
     check(order.length === 4 && order.indexOf(3) < order.indexOf(0) && log.most === 2, 'the rest is done in order of need, and what was stopped starts again');
     const soon = await pool.ask({ fen: FENS[0], depth: 20, prio: 0, enough: (d) => d.depth >= 8 }).done;
@@ -143,11 +148,11 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   const ne8 = after(FENS[27], 'f6e8');
   const BOOK: Book = {
     val: { [key(FENS[28])]: 97 }, best: { [key(FENS[27])]: 'f6e8', [key(FENS[23])]: 'd8b6', [key(FENS[25])]: 'f8b8', [key(FENS[22])]: 'a2a4', [key(FENS[24])]: 'h1e1', [key(FENS[26])]: 'c3b5' },
-    lines: { [key(ne8)]: [['a1a2', 'e8c7'], ['d1c2', 'e8c7'], ['h2h3', 'e8c7'], ['a1a3', 'd7e5']] },
+    lines: Object.fromEntries([['a1a2', 'e8c7'], ['d1c2', 'e8c7'], ['h2h3', 'e8c7'], ['a1a3', 'd7e5']].map(([u, v]) => [key(after(ne8, u)), [[v]]])),
   };
   let log = newLog();
   const make = (book: Book, pol = people(), g: ReviewGame = GAME, engines = 2, saved?: any, pace = 0) => new Review(g, { engine: scripted(book, (log = newLog()), pace), engines, policy: pol }, saved);
-  let job = make(BOOK, people({ [key(FENS[27])]: { f6g4: 0.42, f6e8: 0.11 } }));
+  let job = make(BOOK, people({ [key(FENS[27])]: { f6g4: 0.42, f6e8: 0.11 }, [key(ne8)]: { a1a2: 0.3, d1c2: 0.3, h2h3: 0.2, a1a3: 0.1 } }));
   check(job.total === 6 && job.settled === 0 && log.alive === 0 && job.first === undefined && !job.done, 'a review waits to be told');
   check(job.plies.map((p) => `${p.san}${p.mine ? '*' : ''}`).join(' ') === 'a4 Qb6* Re1 Rfb8* Nb5 Ng4*', 'the moves after the line, and whose they are');
   check(job.ply(27)!.ms === 2000 + 5000 && job.ply(22)!.i === 22 && job.ply(3) === undefined, 'the time spent on each: from one clock to the next, with the increment');
@@ -162,6 +167,7 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(log.asked.filter((a) => a.startsWith(`${key(FENS[26])}|${TRUTH.depth}|1|`)).length === 1, 'each position is searched once, for the two moves it joins');
   check(job.first === ng4 && job.plan!.map((x) => x.path.join('')).join() === 'f6e8c7', 'the first fault, and the route that was there');
   check(job.odds!.join() === '0.42,0.11', 'and how many of that level would play each');
+  check(['a1a2', 'd1c2', 'h2h3', 'a1a3'].every((u) => log.asked.some((a) => a.startsWith(key(after(ne8, u)) + '|'))), 'looked for against the answers people would give, each on its own');
   check(job.moments().map((m) => `${m.i}${m.why}`).join() === '27first', 'where to ask: the first fault; no move took long enough to ask about it');
   check(log.most <= 2, 'never more engines than it was given');
 
@@ -247,6 +253,11 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   job.finish();
   await until(job, () => job.done);
   check(job.ply(25)!.sign === '!?', `a good move few would play, with a trap in it (${job.ply(25)!.sign})`);
+  job.sleep();
+  job = make({ ...only, val: Object.fromEntries(FENS.slice(22).map((f) => [key(f), 220])), rest: { [key(FENS[23])]: 380 } }, people({ [key(FENS[23])]: { d8b6: 0.2, d8a5: 0.5 } }));
+  job.finish();
+  await until(job, () => job.done);
+  check(job.ply(23)!.sign === '', 'the only move in a game that is being lost anyway is not praised');
   job.sleep();
   const warn = console.warn; console.warn = () => {};
   job = make(BOOK, async () => { throw new Error('maia unavailable'); });

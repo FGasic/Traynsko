@@ -440,7 +440,7 @@ export function ReviewScreen(p: Props) {
           {pair(first, first.sign as Sign, first.u, first.pv, tr('la tuya'), first.ev!)}
           {pair(first, 'ok', b.u, b.pv, tr('la mejor'), b.ev)}
         </ul>
-        {(job.plan ?? []).map((r) => <p class="rv-way"><i /><span>{tx('Ruta clara: {0}, en {1} de {2} líneas del módulo.', <Mv>{mine(wayText(r))}</Mv>, r.c, r.n)}</span></p>)}
+        {(job.plan ?? []).map((r) => <p class="rv-way"><i /><span>{tx('Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.', <Mv>{mine(wayText(r))}</Mv>, r.c, r.n)}</span></p>)}
         {written(first) && <div><span class="eyebrow">{tr('Comentario del PGN')}</span><p class="vl-note">{written(first)}</p></div>}
         {people?.i === first.i && <>{told(people.masters, tr('Maestros'), 5, first)}{told(people.lichess, 'Lichess, 1800+', 50, first)}</>}
         {job.odds && played(people?.i === first.i ? people.lichess : null) < 50 && <p class="rv-people"><b>{tr('Jugadores de {0}, según Maia', game.botElo)}</b>: {split(first, job.odds[1], job.odds[0])}</p>}

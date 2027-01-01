@@ -19,7 +19,7 @@ export interface SavedReview {
   sg: Record<string, Sign>;
   best: Record<string, [uci: string, ev: number]>;
   said?: Record<string, [uci: string, ev: number, sign: Sign | ''][]>;
-  /** what repeats after the best move at the player's first fault: piece, squares («d7e5c4»), in how many lines, of how many */
+  /** the clear routes after the best move at the player's first fault: piece, squares («d7e5c4»), against how many of the natural answers, of how many */
   plan?: [piece: string, path: string, c: number, n: number][];
   /** of every hundred players of the rival's level, how many make that fault and how many find the best move */
   odds?: [played: number, best: number];

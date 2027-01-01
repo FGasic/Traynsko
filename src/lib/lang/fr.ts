@@ -1832,7 +1832,6 @@ const d: Record<string, string> = {
   "Jugaste con el color contrario: no va a ninguna carta.": "Vous jouiez l'autre camp : rien ne va sur la carte.",
   "Entra con Lichess para guardarlo en tu Atlas.": "Connectez-vous avec Lichess pour le garder dans votre Atlas.",
   "la tuya": "le vôtre",
-  "Ruta clara: {0}, en {1} de {2} líneas del módulo.": "Trajet clair : {0}, dans {1} des {2} lignes du module.",
   "En el reverso de su carta: la verás en el Atlas cuando la ganes.": "Au dos de sa carte : vous la verrez dans l'Atlas quand vous l'aurez gagnée.",
   "En el reverso de su carta, en tu Atlas.": "Au dos de sa carte, dans votre Atlas.",
   "Te tocaba a ti.": "C'était à vous.",
@@ -1852,6 +1851,7 @@ const d: Record<string, string> = {
   "Cede {0}, sin cambiar nada.": "Cède {0}, sans rien changer.",
   "Todas tus jugadas tras la línea están a 0,20 o menos de la mejor.": "Tous vos coups après la ligne sont à 0,20 ou moins du meilleur.",
   "Jugadores de {0}, según Maia": "Joueurs à {0}, selon Maia",
+  "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Trajet clair : {0}, contre {1} de ses {2} réponses naturelles.",
 };
 
 export default d;
