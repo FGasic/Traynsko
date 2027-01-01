@@ -10,7 +10,7 @@
  * - What decides it: each piece that has moved goes back, as if it had not been played, and the table is asked again.
  *
  * What is above `PostMortem` is pure; the job feeds it with both engines, in the background, and can be put to sleep
- * and woken up. Method and numbers: claude/analisis-post-partida-exploracion.md.
+ * and woken up. What the player sees of it is in the README.
  */
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 import type { GameRecord } from '../../shared/types';
@@ -138,7 +138,7 @@ export interface Reading {
 /**
  * Worth a stop, in points each time. The quick look is only a sieve: its short searches make every lesson look smaller,
  * so it lets through what seems worth 0,8 (it sees 9 of 10 of those worth 1,5 to a long search). What passes is looked
- * at longer and has to be worth more (measured on 124 positions: claude/analisis-post-partida-exploracion.md).
+ * at longer and has to be worth more (measured on 124 positions of 22 simulated games).
  */
 const MAYBE = 0.8, ENOUGH = 1.2;
 /** Before saying there is nothing, up to three more decisions are looked at longer: whatever seemed worth this, generously. */
@@ -311,7 +311,7 @@ const STOP = Symbol('stop');
 
 export class PostMortem {
   readonly decisions: Decision[];
-  /** `looking`: for the stop; `ready`: there is one; `nothing`: no decision is worth it; `failed`: it can't run here */
+  /** `looking`: for the stop; `ready`: there is one; `nothing`: no decision is worth it; `failed`: one of the engines did not answer (`retry`) */
   phase: 'looking' | 'ready' | 'nothing' | 'failed' = 'looking';
   study: Study | null = null;
   /** what the quick look saw in each decision */
