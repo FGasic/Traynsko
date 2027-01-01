@@ -60,6 +60,16 @@ export function gameToPgn(g: GameRecord): string {
   return tags.map(([k, v]) => `[${k} "${esc(v)}"]`).join('\n') + '\n\n' + lines.join('\n') + '\n';
 }
 
+/** The game on Lichess's analysis board, seen from the player's side and standing at half-move `ply`. */
+export function lichessAnalysis(g: Pick<GameRecord, 'sans' | 'startFen' | 'userColor'>, ply: number): string {
+  const fen = g.startFen && g.startFen !== START_FEN ? g.startFen : undefined;
+  const no = fen ? Number(fen.split(' ')[5]) || 1 : 1, first = fen?.split(' ')[1] === 'b' ? 1 : 0;
+  const moves = g.sans.map((san, i) => { const p = i + first; return (p % 2 === 0 ? `${no + p / 2}. ` : i === 0 ? `${no}... ` : '') + san; }).join(' ');
+  const pgn = (fen ? `[SetUp "1"] [FEN "${fen}"] ` : '') + moves;
+  const at = 2 * (no - 1) + first + Math.max(0, Math.min(g.sans.length, ply));   // Lichess counts from move 1, whatever the start
+  return `https://lichess.org/analysis/pgn/${encodeURIComponent(pgn).replace(/%20/g, '_')}?color=${g.userColor === 'w' ? 'white' : 'black'}#${at}`;
+}
+
 export function gamesToPgn(games: GameRecord[]): string {
   return [...games].sort((a, b) => a.date.localeCompare(b.date)).map(gameToPgn).join('\n');
 }

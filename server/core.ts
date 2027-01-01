@@ -17,6 +17,7 @@ import {
   addRival, applyCampaign, bumpCampaignStreak, cleanFinish, normStreak, type CampaignOutcome, type CampaignState, type CampaignView, type RivalCard, type Streak,
 } from '../shared/campaign';
 import { cleanEndings, mergeEndings } from '../shared/endings';
+import { addFinding, cleanFinding, FINDINGS, findingId, type Finding } from '../shared/findings';
 import { comparable } from '../shared/progress';
 
 export interface Req {
@@ -121,6 +122,8 @@ const K = {
   streak: (userId: string) => `tr:ns:${userId}`,
   /** the Campaign in a repertoire: the rival's Level and the history, per account */
   campaign: (worldId: string, userId: string) => `tr:cp:${worldId}:${userId}`,
+  /** the back of the cards: what each post mortem left, per account and repertoire (field: the finding's id) */
+  findings: (worldId: string, userId: string) => `tr:fnd:${worldId}:${userId}`,
   /** grandmasters beaten or held in the Campaign, per account */
   rivals: (userId: string) => `tr:nc:${userId}`,
   /** Finales, per account: squares and maps cleared, real games solved, the best Relámpago */
@@ -653,7 +656,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
     const gameIds = await kv.zrevrange(K.worldGames(w.id), 0, -1);
     // each account's Netero data in this repertoire (accounts that entered are members)
     const accounts = Object.keys(await kv.hgetall<Member>(K.members(w.id))).filter((id) => id.startsWith(ACCOUNT_PREFIX));
-    if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.neteroLog(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length))]));
+    if (accounts.length) await kv.del(...accounts.flatMap((id) => [K.netero(w.id, id.slice(ACCOUNT_PREFIX.length)), K.neteroLog(w.id, id.slice(ACCOUNT_PREFIX.length)), K.campaign(w.id, id.slice(ACCOUNT_PREFIX.length)), K.findings(w.id, id.slice(ACCOUNT_PREFIX.length))]));
     await kv.del(K.neteroTop(w.id));
     await kv.del(...gameIds.map(K.game), ...w.reps.map((r) => K.rep(r.id)), K.worldGames(w.id), K.stats(w.id), K.world(w.id), K.members(w.id), K.picks(w.id), K.log(w.id));
     if (w.owner) await kv.srem(K.owned(w.owner), w.id);
@@ -1045,7 +1048,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const ak = accountKey(u.id);
       for (const w of await allWorlds(kv)) {
         await kv.hdel(K.picks(w.id), ak);
-        await kv.del(K.netero(w.id, u.id), K.neteroLog(w.id, u.id), K.campaign(w.id, u.id));
+        await kv.del(K.netero(w.id, u.id), K.neteroLog(w.id, u.id), K.campaign(w.id, u.id), K.findings(w.id, u.id));
         const tops = await kv.hgetall<TopTable>(K.neteroTop(w.id));
         for (const [field, table] of Object.entries(tops)) {
           if (!table[u.id]) continue;
@@ -1264,6 +1267,24 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       const { world, user } = await worldUser(kv, req);
       const log = (await kv.get<NeteroLog>(K.neteroLog(world.id, user.id))) ?? emptyLog();
       return { status: 200, body: { progress: log } };
+    }
+
+    /* ---------- the back of the cards: what a post mortem left (account only) ---------- */
+    if (a === 'findings' && !c) {
+      const { world, user } = await worldUser(kv, req);
+      const key = K.findings(world.id, user.id);
+      if (!b && M === 'GET') return { status: 200, body: { findings: Object.values(await kv.hgetall<Finding>(key)) } };
+      if (!b && M === 'POST') {
+        await limit(kv, 'findings', req.ip, 120, 3600);
+        const f = cleanFinding(req.body?.finding);
+        if (!f) fail(400, 'invalid', 'Idea no válida.');
+        const all = await kv.hgetall<Finding>(key), id = findingId(f!), had = all[id] ?? null;
+        if (!had && (Object.keys(all).length >= FINDINGS.total || Object.values(all).filter((x) => x.card === f!.card).length >= FINDINGS.perCard)) fail(409, 'full', 'El reverso de esta carta está lleno: borra alguna idea para guardar otra.');
+        const finding = addFinding(had, f!, new Date().toISOString().slice(0, 10));
+        await kv.hset(key, id, finding);
+        return { status: 200, body: { finding } };
+      }
+      if (b && M === 'DELETE') { await kv.hdel(key, b); return { status: 200, body: { ok: true } }; }
     }
 
     /* ---------- the Campaign (account only) ---------- */

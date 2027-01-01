@@ -5,7 +5,7 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import type { Square } from 'chess.js';
 import { Board, cgColor, destsOf } from './Board';
-import { BotAvatar, GearIcon, Icon, Segmented } from './parts';
+import { AnalyseActions, BotAvatar, GearIcon, Icon, Segmented } from './parts';
 import { BOTS, type Bot } from '../lib/bots';
 import { randomRival, rememberRival, shorterNames } from '../lib/rivals';
 import { Session, type PlayedMove } from '../lib/session';
@@ -20,6 +20,7 @@ import { useBoardFit } from '../lib/fit';
 import { lineFingerprint } from '../../shared/atlas';
 import { lineKey } from '../../shared/picks';
 import { nextInOrder, type OrderItem } from '../lib/picks';
+import { lichessAnalysis } from '../lib/pgnOut';
 import { MedalBadge } from './Atlas';
 import { tr, tx, getLang } from '../lib/i18n';
 
@@ -59,6 +60,10 @@ interface Props {
   onSaveGame(g: NewGame): Promise<SaveResult>;
   /** a saved game in the viewer, over this screen */
   onOpenGame(id: string): void;
+  /** «Analizar con Trayner», over this screen */
+  onAnalyse(g: NewGame): void;
+  /** a game is over, and its post mortem may start looking; null: on to the next one */
+  onGameOver(g: NewGame | null): void;
   onUpdateSettings(p: Partial<Settings>): void;
   onOpenMaster(): void;
   goTo(tab: string): void;
@@ -179,6 +184,7 @@ export function TrainScreen(p: Props) {
     const prev = meta.current;
     sess.current?.destroy();
     sess.current = null;
+    pRef.current.onGameOver(null);
     setSheetOpen(false);
     setSave({ state: 'idle' });
     setConfirmResign(false);
@@ -257,7 +263,8 @@ export function TrainScreen(p: Props) {
           if (sess.current && sess.current.lineIdx >= sess.current.lineMoves.length) lineDone();
           sync();   // the final position: nothing selectable, no leftover selection
           sound.end();
-          setTimeout(() => setSheetOpen(true), 450);
+          const over = sess.current;
+          setTimeout(() => { setSheetOpen(true); const g = sess.current === over ? record() : null; if (g) pRef.current.onGameOver(g); }, 450);
           releaseWake();
         },
         engineError() { setEngineErr(true); },
@@ -414,11 +421,11 @@ export function TrainScreen(p: Props) {
     paintHint();
   }
 
-  async function doSave() {
+  /** The game just finished, as the log keeps it. */
+  function record(): NewGame | null {
     const se = sess.current, m = meta.current;
-    if (!se || !m || !se.result) return;
-    setSave({ state: 'saving' });
-    const record: NewGame = {
+    if (!se || !m || !se.result) return null;
+    return {
       repId: m.rep.id,
       repName: m.rep.name,
       lineId: m.line.id,
@@ -431,16 +438,24 @@ export function TrainScreen(p: Props) {
       botElo: se.cfg.elo,
       result: se.result,
       termination: se.termination ?? '',
-      timeControl: `${settings.baseMin * 60}+${settings.incSec}`,
+      timeControl: `${Math.round(se.cfg.baseMs / 1000)}+${Math.round(se.cfg.incMs / 1000)}`,
       ...(m.line.fen ? { startFen: m.line.fen } : {}),
       sans: se.played.map((x) => x.san),
       clocks: se.played.map((x) => Math.round(x.clock)),
       linePlies: se.linePlies,
       lineErrors: se.mistakes,
     };
-    const res = await p.onSaveGame(record);
-    setSave({ state: res.ok ? 'saved' : 'idle', res });
   }
+
+  async function doSave() {
+    const g = record(), owner = sess.current;
+    if (!g) return;
+    setSave({ state: 'saving' });
+    const res = await p.onSaveGame(g);
+    if (sess.current === owner) setSave({ state: res.ok ? 'saved' : 'idle', res });
+  }
+  /** Analysing a game keeps it: it takes about 2 KB. */
+  function keepIt() { if (save.state === 'idle' || save.state === 'discarded') doSave(); }
 
   /* ---------- render helpers ---------- */
   const m = meta.current;
@@ -568,6 +583,9 @@ export function TrainScreen(p: Props) {
               onNext={nextLine}
               onClose={() => setSheetOpen(false)}
               onOpenGame={p.onOpenGame}
+              lichess={lichessAnalysis({ sans: s.played.map((x) => x.san), startFen: m.line.fen, userColor: s.cfg.userColor }, s.linePlies)}
+              onLichess={keepIt}
+              onAnalyse={s.played.length >= s.linePlies + 2 ? () => { const g = record(); if (g) { keepIt(); p.onAnalyse(g); } } : undefined}
             />
           )}
         </div>
@@ -813,6 +831,7 @@ function EndSheet(props: {
   line: Line; rep: RepMeta; bot: Bot; elo: number; mistakes: number; hints: number; userMoves: number; linePlies: number;
   medal: MedalState; color: 'w' | 'b'; onRetryMedal(): void; onOpenAtlas(): void;
   save: { state: string; res?: SaveResult }; onSave(): void; onDiscard(): void; onNext(): void; onClose(): void; onOpenGame(id: string): void;
+  lichess: string; onLichess(): void; onAnalyse?(): void;
 }) {
   const { line, bot, save } = props;
   return (
@@ -843,24 +862,25 @@ function EndSheet(props: {
           </dl>
         </div>
 
-        {save.state === 'idle' && (
-          <div class="save-ask">
-            <p>{tr('¿Guardar esta partida en tu registro?')}</p>
-            {save.res && !save.res.ok && <p class="save-msg bad">{save.res.message}</p>}
-            <div class="save-actions">
-              <button type="button" class="btn primary" onClick={props.onSave}><Icon name="check" size={18} />{tr('Guardar')}</button>
-              <button type="button" class="btn ghost" onClick={props.onDiscard}>{tr('No guardar')}</button>
+        <div class="save-ask an-ask">
+          <AnalyseActions lichess={props.lichess} onLichess={props.onLichess} onAnalyse={props.onAnalyse} keeps={save.state !== 'saved'} />
+          {save.state === 'idle' && save.res && !save.res.ok && <p class="save-msg bad">{save.res.message}</p>}
+          {save.state === 'idle' && (
+            <div class="an-save">
+              <span>{tr('¿Solo guardarla?')}</span>
+              <button type="button" class="btn ghost small" onClick={props.onSave}>{tr('Guardar')}</button>
+              <button type="button" class="btn ghost small" onClick={props.onDiscard}>{tr('No guardar')}</button>
             </div>
-          </div>
-        )}
-        {save.state === 'saving' && <div class="save-ask"><p class="save-msg">{tx('{0}Guardando…', <span class="spinner small" />)}</p></div>}
-        {save.state === 'saved' && save.res && (
-          <div class="save-ask">
-            <p class="save-msg good"><Icon name="check" size={16} />{save.res.message}</p>
-            {save.res.gameId && <button type="button" class="btn ghost small" onClick={() => props.onOpenGame(save.res!.gameId!)}><Icon name="archive" size={16} />{tr('Ver partida')}</button>}
-          </div>
-        )}
-        {save.state === 'discarded' && <div class="save-ask"><p class="save-msg">{tr('Partida descartada.')}</p></div>}
+          )}
+          {save.state === 'saving' && <p class="save-msg">{tx('{0}Guardando…', <span class="spinner small" />)}</p>}
+          {save.state === 'saved' && save.res && (
+            <div class="an-save">
+              <p class="save-msg good"><Icon name="check" size={16} />{save.res.message}</p>
+              {save.res.gameId && <button type="button" class="btn ghost small" onClick={() => props.onOpenGame(save.res!.gameId!)}><Icon name="archive" size={16} />{tr('Ver partida')}</button>}
+            </div>
+          )}
+          {save.state === 'discarded' && <p class="save-msg">{tr('Partida descartada.')}</p>}
+        </div>
 
         <div class="sheet-foot">
           <button type="button" class="btn ghost" onClick={props.onClose}>{tr('Ver tablero')}</button>

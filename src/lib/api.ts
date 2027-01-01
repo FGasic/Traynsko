@@ -6,6 +6,7 @@ import type { CampaignFinish, CampaignOutcome, CampaignView } from '../../shared
 import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
 import type { EndingsDoc } from '../../shared/endings';
+import type { Finding, NewFinding } from '../../shared/findings';
 import { tl, tr } from '../../shared/tr';
 
 /** Field names the server puts inside its messages («Falta el nombre.»). */
@@ -184,6 +185,10 @@ export const api = {
   /** Modo Netero in the open repertoire: records, best times, lines to review and the daily streak (account only). */
   netero: (t: string) => call<{ netero: NeteroState }>('GET', 'netero', undefined, t).then((r) => r.netero),
   saveNetero: (t: string, session: NeteroSummary) => call<{ netero: NeteroState; result: NeteroResult }>('POST', 'netero', { session }, t),
+  /** The back of the cards (account only): what each post mortem left in the open repertoire. */
+  findings: (t: string) => call<{ findings: Finding[] }>('GET', 'findings', undefined, t).then((r) => r.findings),
+  keepFinding: (t: string, finding: NewFinding) => call<{ finding: Finding }>('POST', 'findings', { finding }, t).then((r) => r.finding),
+  dropFinding: (t: string, id: string) => call('DELETE', 'findings/' + id, undefined, t),
   /** Progreso in the open repertoire: each line's last attempts and the Netero sessions (account only). */
   progress: (t: string) => call<{ progress: NeteroLog }>('GET', 'progress', undefined, t).then((r) => r.progress),
   /** The Campaign in the open repertoire, the streak and the collection of rivals (account only). */

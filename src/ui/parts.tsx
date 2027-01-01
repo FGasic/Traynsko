@@ -166,3 +166,19 @@ export function useAfterPaint(): boolean {
   }, []);
   return ready;
 }
+
+/**
+ * «Analizar la partida», when one ends: with Trayner, here, or on Lichess's board, which opens where the line ended.
+ * Either way the game is kept in the log (`keeps`: it still isn't). The link is a real one: no blocker stops it.
+ */
+export function AnalyseActions({ lichess, onLichess, onAnalyse, keeps }: { lichess: string; onLichess?(): void; onAnalyse?(): void; keeps?: boolean }) {
+  return (
+    <>
+      <div class="an-head"><span class="eyebrow">{tr('Analizar la partida')}</span>{keeps && <span class="hint-text">{tr('queda guardada')}</span>}</div>
+      <div class="an-btns">
+        {onAnalyse && <button type="button" class="btn primary" aria-label={tr('Analizar con Trayner')} onClick={onAnalyse}>{tr('Con Trayner')}</button>}
+        <a class="btn ghost" href={lichess} target="_blank" rel="noopener" aria-label={tr('Analizar en Lichess')} onClick={onLichess}>{tr('En Lichess')}<Icon name="external" size={16} /></a>
+      </div>
+    </>
+  );
+}

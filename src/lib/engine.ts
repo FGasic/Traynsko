@@ -5,6 +5,11 @@ const MULTIPV = 5;
 /** A search: its candidates, and every move's score at each depth it was reported. */
 export interface Analysis { cands: Candidate[]; byDepth: Map<string, Map<number, number>>; depth: number }
 
+/** A move of a search by nodes, with what follows it. Scores as in `parseInfo`: for the side to move, mates mapped. */
+export interface PvLine { uci: string; cp: number; depth: number; pv: string[] }
+/** Its moves, the best first, and how fast this device went through them. */
+export interface LineSearch { lines: PvLine[]; nodes: number; ms: number }
+
 /** WASM build first; the asm.js build is a slower fallback for browsers or hosts that refuse WebAssembly. */
 export const ENGINE_FILES = ['stockfish-19-lite-single.js', 'stockfish-19-asm.js'];
 
@@ -100,6 +105,40 @@ export class Engine {
         if (only) this.send(`setoption name MultiPV value ${Math.min(only.length, 20)}`);
         this.send(`position fen ${fen}`);
         this.send(`go movetime ${Math.max(100, Math.round(ms))}${only ? ' searchmoves ' + only.join(' ') : ''}`);
+      });
+    };
+    const p = this.busy.then(run, run);
+    this.busy = p.catch(() => {});
+    return p;
+  }
+
+  /**
+   * A search by nodes (the same on every device) that keeps the whole line of each move. With `moves`, only those.
+   * For the post mortem, which has an engine of its own.
+   */
+  lines(fen: string, o: { nodes: number; multipv: number; moves?: string[] }): Promise<LineSearch> {
+    const run = async () => {
+      await this.ready;
+      return new Promise<LineSearch>((resolve) => {
+        const latest = new Map<string, PvLine & { seq: number }>();   // one entry per move: its latest score
+        let seq = 0, nodes = 0, ms = 0;
+        const onLine = (line: string) => {
+          const info = parseInfo(line);
+          if (info) {
+            nodes = Number(/ nodes (\d+)/.exec(line)?.[1] ?? nodes);
+            ms = Number(/ time (\d+)/.exec(line)?.[1] ?? ms);
+            latest.set(info.uci, { seq: ++seq, uci: info.uci, cp: info.cp, depth: info.depth, pv: line.split(' pv ')[1].trim().split(/\s+/) });
+          } else if (line.startsWith('bestmove')) {
+            this.listeners.delete(onLine);
+            this.send(`setoption name MultiPV value ${MULTIPV}`);
+            const lines = [...latest.values()].sort((a, b) => b.seq - a.seq).slice(0, o.multipv).sort((a, b) => b.cp - a.cp);
+            resolve({ lines: lines.map(({ seq: _, ...x }) => x), nodes, ms });
+          }
+        };
+        this.listeners.add(onLine);
+        this.send(`setoption name MultiPV value ${o.multipv}`);
+        this.send(`position fen ${fen}`);
+        this.send(`go nodes ${Math.round(o.nodes)}${o.moves?.length ? ' searchmoves ' + o.moves.join(' ') : ''}`);
       });
     };
     const p = this.busy.then(run, run);
