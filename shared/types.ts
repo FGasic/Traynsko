@@ -1,4 +1,5 @@
 /** Types shared by the browser app and the server. */
+import type { SavedReview } from './review';
 
 export interface Line {
   id: string;
@@ -209,9 +210,11 @@ export interface GameRecord {
   /** played as the game of a Campaign */
   mode?: 'campaign';
   date: string;
+  /** its review («Analizar con Trayner»), once it was finished */
+  review?: SavedReview;
 }
 
-export type GameSummary = Omit<GameRecord, 'sans' | 'clocks'> & { plies: number };
+export type GameSummary = Omit<GameRecord, 'sans' | 'clocks' | 'review'> & { plies: number };
 
 export const playerKey = (name: string) =>
   name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');

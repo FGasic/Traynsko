@@ -5,10 +5,14 @@ const MULTIPV = 5;
 /** A search: its candidates, and every move's score at each depth it was reported. */
 export interface Analysis { cands: Candidate[]; byDepth: Map<string, Map<number, number>>; depth: number }
 
-/** A move of a search by nodes, with what follows it. Scores as in `parseInfo`: for the side to move, mates mapped. */
-export interface PvLine { uci: string; cp: number; depth: number; pv: string[] }
-/** Its moves, the best first, and how fast this device went through them. */
-export interface LineSearch { lines: PvLine[]; nodes: number; ms: number }
+/** A move of a search, with what follows it. Scores as in `parseInfo`: for the side to move, mates mapped. */
+export interface PvLine {
+  uci: string; cp: number; depth: number; pv: string[];
+  /** Stockfish's own estimate of the result with best play, for the side to move: wins, draws, losses (0..1) */
+  wdl: [number, number, number];
+}
+/** What a search has at some depth: its moves, the best first. `done`: it got where it was asked to, and was not stopped. */
+export interface Deep { depth: number; lines: PvLine[]; nodes: number; ms: number; done: boolean }
 
 /** WASM build first; the asm.js build is a slower fallback for browsers or hosts that refuse WebAssembly. */
 export const ENGINE_FILES = ['stockfish-19-lite-single.js', 'stockfish-19-asm.js'];
@@ -113,38 +117,51 @@ export class Engine {
   }
 
   /**
-   * A search by nodes (the same on every device) that keeps the whole line of each move. With `moves`, only those.
-   * For the post mortem, which has an engine of its own.
+   * A search to a depth that tells what it has at each one; `halt` ends it, and what it had comes back. With `moves`,
+   * only those. `nodes`: the most it may take, for the few positions where a depth never comes. For the review of a
+   * game, which has engines of its own.
    */
-  lines(fen: string, o: { nodes: number; multipv: number; moves?: string[] }): Promise<LineSearch> {
+  deepen(fen: string, o: { depth: number; nodes?: number; multipv?: number; moves?: string[] }, onDepth?: (d: Deep) => void): Promise<Deep> {
     const run = async () => {
       await this.ready;
-      return new Promise<LineSearch>((resolve) => {
-        const latest = new Map<string, PvLine & { seq: number }>();   // one entry per move: its latest score
-        let seq = 0, nodes = 0, ms = 0;
+      return new Promise<Deep>((resolve, reject) => {
+        const w = this.worker, died = () => { this.listeners.delete(onLine); this.failed = true; reject(new Error('engine died')); };
+        w?.addEventListener('error', died, { once: true });
+        const want = o.multipv ?? 1, at = new Map<number, PvLine>();   // one entry per place: its latest line
+        let nodes = 0, ms = 0;
+        this.halted = false;
+        const now = (done: boolean): Deep => {
+          const lines = [...at.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l);
+          return { depth: lines[0]?.depth ?? 0, lines, nodes, ms, done };
+        };
         const onLine = (line: string) => {
           const info = parseInfo(line);
           if (info) {
             nodes = Number(/ nodes (\d+)/.exec(line)?.[1] ?? nodes);
             ms = Number(/ time (\d+)/.exec(line)?.[1] ?? ms);
-            latest.set(info.uci, { seq: ++seq, uci: info.uci, cp: info.cp, depth: info.depth, pv: line.split(' pv ')[1].trim().split(/\s+/) });
+            const r = / wdl (\d+) (\d+) (\d+)/.exec(line);
+            at.set(info.multipv, { uci: info.uci, cp: info.cp, depth: info.depth, pv: line.split(' pv ')[1].trim().split(/\s+/), wdl: r ? [Number(r[1]) / 1000, Number(r[2]) / 1000, Number(r[3]) / 1000] : [0, 1, 0] });
+            if (info.multipv === want || info.multipv === at.size) onDepth?.(now(false));
           } else if (line.startsWith('bestmove')) {
             this.listeners.delete(onLine);
-            this.send(`setoption name MultiPV value ${MULTIPV}`);
-            const lines = [...latest.values()].sort((a, b) => b.seq - a.seq).slice(0, o.multipv).sort((a, b) => b.cp - a.cp);
-            resolve({ lines: lines.map(({ seq: _, ...x }) => x), nodes, ms });
+            w?.removeEventListener('error', died);
+            resolve(now(!this.halted));
           }
         };
         this.listeners.add(onLine);
-        this.send(`setoption name MultiPV value ${o.multipv}`);
+        this.send('setoption name UCI_ShowWDL value true');
+        this.send(`setoption name MultiPV value ${want}`);
         this.send(`position fen ${fen}`);
-        this.send(`go nodes ${Math.round(o.nodes)}${o.moves?.length ? ' searchmoves ' + o.moves.join(' ') : ''}`);
+        this.send(`go depth ${o.depth}${o.nodes ? ' nodes ' + Math.round(o.nodes) : ''}${o.moves?.length ? ' searchmoves ' + o.moves.join(' ') : ''}`);
       });
     };
     const p = this.busy.then(run, run);
     this.busy = p.catch(() => {});
     return p;
   }
+  private halted = false;
+  /** Ends a `deepen` under way: it comes back with what it had. */
+  halt() { this.halted = true; this.send('stop'); }
 
   stop() { this.send('stop'); }
 

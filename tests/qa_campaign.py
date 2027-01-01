@@ -149,10 +149,10 @@ with sync_playwright() as p:
     # «Analizar la partida»: on Lichess or with Trayner, over the result; the game is kept once
     href = page.locator('.camp-result .an-btns a').get_attribute('href')
     check(href.startswith('https://lichess.org/analysis/pgn/1._d4_Nf6') and 'color=black#' in href, 'result: the game on Lichess')
-    page.locator('.camp-result').get_by_role('button', name='Analizar con Trayner').click(); page.wait_for_selector('.pm cg-board'); page.wait_for_timeout(600)
+    page.locator('.camp-result').get_by_role('button', name='Analizar con Trayner').click(); page.wait_for_selector('.rv cg-board'); page.wait_for_timeout(600)
     page.screenshot(path=f'{SHOTS}/c05-analyse.png')
     page.keyboard.press('Escape'); page.wait_for_timeout(300)
-    check(page.locator('.pm').count() == 0 and page.locator('.camp-result').count() == 1 and len(saves) == 1, f'result: «Con Trayner» opens over it, and closing returns there; kept once ({len(saves)})')
+    check(page.locator('.rv').count() == 0 and page.locator('.camp-result').count() == 1 and len(saves) == 1, f'result: «Con Trayner» opens over it, and closing returns there; kept once ({len(saves)})')
     for w, h in [(393, 760), (320, 568), (740, 360)]:
         page.set_viewport_size({'width': w, 'height': h}); page.wait_for_timeout(350)
         o = page.evaluate("() => { const s = document.querySelector('.camp-result').getBoundingClientRect(); return { left: s.left, right: innerWidth - s.right, over: [...document.querySelectorAll('.camp-result *')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1; }).length }; }")

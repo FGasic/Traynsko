@@ -4,7 +4,13 @@ import { START_FEN } from './pgn';
 
 import type { GameRecord } from '../../shared/types';
 import type { Gap } from '../../shared/coverage';
+import { isFault, type Sign } from '../../shared/review';
 export type { GameRecord };
+
+/** Signs as the numbers every chess program knows; a chance not taken is, for the others, a mistake. */
+const NAG: Record<Sign, number> = { '!': 1, '?': 2, '!!': 3, '??': 4, '!?': 5, '?!': 6, x: 2 };
+/** «0.35», «#-3»: a score as Lichess reads it; none once the game is over. */
+const evalTag = (cp: number) => (Math.abs(cp) >= 100_000 ? '' : `[%eval ${Math.abs(cp) > 90_000 ? `#${cp < 0 ? '-' : ''}${Math.max(1, Math.round((100_000 - Math.abs(cp)) / 100))}` : (cp / 100).toFixed(2)}] `);
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
@@ -37,12 +43,20 @@ export function gameToPgn(g: GameRecord): string {
   const startTurn = fen ? fen.split(' ')[1] : 'w';
   let moveNo = fen ? Number(fen.split(' ')[5]) : 1;
   let turn = startTurn;
+  // reviewed («Analizar con Trayner»): with its signs and scores, and the best move where the player failed
+  const rv = g.review, c = new Chess(fen ?? START_FEN), me = g.userColor;
   g.sans.forEach((san, i) => {
     if (turn === 'w') parts.push(`${moveNo}.`);
     else if (i === 0) parts.push(`${moveNo}...`);
     parts.push(san);
-    parts.push(`{[%clk ${fmtClk(g.clocks[i] ?? 0)}]}`);
-    if (i === g.linePlies - 1) parts.push('{Fin de la línea de repertorio}');
+    const sign = rv?.sg[i], best = rv && turn === me && isFault(sign) ? rv.best[i] : undefined;
+    if (sign) parts.push(`$${NAG[sign]}`);
+    // one comment for everything: some readers do not take two in a row
+    parts.push(`{${rv && i >= rv.from ? evalTag(rv.ev[i - rv.from]) : ''}[%clk ${fmtClk(g.clocks[i] ?? 0)}]${i === g.linePlies - 1 ? ' Fin de la línea de repertorio' : ''}}`);
+    if (best) {
+      try { const m = c.move({ from: best[0].slice(0, 2), to: best[0].slice(2, 4), promotion: best[0][4] }); c.undo(); parts.push(`(${moveNo}${turn === 'w' ? '.' : '...'} ${m.san} $1 {${evalTag(best[1]).trim()}})`.replace(' {}', '')); } catch { /* not this game's */ }
+    }
+    if (rv) { try { c.move(san); } catch { /* nothing else is replayed */ } }
     if (turn === 'b') moveNo++;
     turn = turn === 'w' ? 'b' : 'w';
   });

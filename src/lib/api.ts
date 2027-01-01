@@ -7,6 +7,7 @@ import type { OrderSettings } from '../../shared/order';
 import type { Depuration } from '../../shared/coverage';
 import type { EndingsDoc } from '../../shared/endings';
 import type { Finding, NewFinding } from '../../shared/findings';
+import type { SavedReview } from '../../shared/review';
 import { tl, tr } from '../../shared/tr';
 
 /** Field names the server puts inside its messages («Falta el nombre.»). */
@@ -93,7 +94,7 @@ export type CoveragePatch =
   | { ignore: string }
   | { restore: string };
 
-export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date'>;
+export type NewGame = Omit<GameRecord, 'id' | 'worldId' | 'worldName' | 'playerName' | 'playerKey' | 'date' | 'review'>;
 export type WorldInput = { name: string; subtitle: string; emblem: Emblem; hue: number; password?: string; active?: boolean; listed?: boolean; accountOnly?: boolean; copyable?: boolean; memberRole?: Role };
 /** What one person may do in one repertoire, as the master sets it. */
 export type Access = Role | 'restricted';
@@ -126,6 +127,8 @@ export const api = {
   myGames: (t: string, player: string) => call<{ games: GameSummary[] }>('GET', 'games' + q({ player }), undefined, t).then((r) => r.games),
   game: (t: string, id: string) => call<{ game: GameRecord }>('GET', 'games/' + id, undefined, t).then((r) => r.game),
   deleteMyGame: (t: string, id: string, player: string) => call('DELETE', 'games/' + id + q({ player }), undefined, t),
+  /** the review of a game («Analizar con Trayner»), kept with it */
+  keepReview: (t: string, id: string, review: SavedReview) => call<{ ok: true }>('PUT', `games/${id}/review`, { review }, t),
 
   /** `lichess`: the scope-less Lichess token, kept on this device for the opening explorer */
   lichessLogin: (code: string, verifier: string, redirectUri: string) => call<{ token: string; user: UserInfo; status: AccountStatus; lichess: { token: string; until: string | null } | null }>('POST', 'auth/lichess', { code, verifier, redirectUri }),
