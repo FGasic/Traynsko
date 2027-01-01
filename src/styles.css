@@ -2110,8 +2110,11 @@ button.acard { cursor: pointer; }
 @media (max-width: 420px) { .pg-table th, .pg-table td { padding: 6px 3px; font-size: 13.5px; } .pg-delta { margin-left: 3px; } }
 
 /* ---------- Finales: maps of rook endings under fog ---------- */
-/* a draw in raspberry and a win in olive green; each with the ink that reads on it */
-.fn-page { max-width: 1120px; --fn-hold: #af1d64; --fn-hold-ink: #fff1f6; --fn-win: #868c1e; --fn-win-ink: #0d0f04; }
+/* walnut for a draw and moss for a win, bevelled like the pieces of a wooden board; the numbers, in parchment */
+.fn-page {
+  max-width: 1120px; --fn-hold: #633b20; --fn-win: #5f6f35; --fn-ink: #f8efd6;
+  --fn-bevel: inset 0 1px 0 rgba(255, 232, 184, .36), inset 1px 0 0 rgba(255, 232, 184, .16), inset 0 -2px 4px rgba(0, 0, 0, .34), inset -1px 0 0 rgba(0, 0, 0, .28);
+}
 .fn-page.fn-open { gap: 12px; padding-block: 14px 28px; }
 .page-head > .fn-ways { flex-direction: row; flex-wrap: wrap; gap: 10px; }
 .fn-ways .btn { flex: 1 1 132px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 52px; padding: 7px 16px; line-height: 1.15; }
@@ -2122,7 +2125,7 @@ button.acard { cursor: pointer; }
 .fn-maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 10px; }
 .fn-tile {
   position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 10px; min-width: 0; text-align: left; cursor: pointer; color: var(--text); font: inherit;
-  border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.45); transition: border-color .15s, background .15s;
+  border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.45); transition: border-color .15s, background .15s; isolation: isolate;
 }
 .fn-tile:hover { border-color: var(--gold); background: var(--gold-soft); }
 /* the collection, as in the Atlas: grey, then lit zone by zone, and holographic when they all are */
@@ -2134,10 +2137,11 @@ button.acard { cursor: pointer; }
   background: linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .55) 38%, rgba(120, 210, 255, .45) 46%, rgba(255, 140, 230, .4) 54%, rgba(255, 236, 160, .45) 62%, transparent 78%);
   background-size: 300% 300%; animation: acard-sheen 7s linear infinite;
 }
+.fn-tile.lit .fn-mini, .fn-tile.lit .fn-zones { position: relative; z-index: 1; }   /* the sheen is the card's: wood and moss keep their own colour */
 .fn-tile-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; margin-top: 3px; }
 .fn-tile-text .fn-zones, .fn-zones { display: inline-flex; gap: 4px; }
 .fn-zones i { display: grid; place-items: center; width: 19px; height: 19px; border-radius: 3px; background: #26334a; box-shadow: inset 0 0 0 1px rgba(150, 168, 196, .35); font: 800 13px/1 var(--font-body); font-variant-numeric: lining-nums; color: #8493ad; }
-.fn-zones i.h { color: var(--fn-hold-ink); background: var(--fn-hold); box-shadow: none; } .fn-zones i.w { color: var(--fn-win-ink); background: var(--fn-win); box-shadow: none; }
+.fn-zones i.h, .fn-zones i.w { color: var(--fn-ink); background: var(--fn-hold); box-shadow: var(--fn-bevel); } .fn-zones i.w { background: var(--fn-win); }
 .fn-tile-text .fn-hard, .fn-hard { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 14px; line-height: 1.2; color: var(--text-dim); }
 .fn-tile-text .fn-rooks, .fn-rooks { display: inline-flex; color: var(--gold-mid); }
 .fn-rooks span { display: inline-flex; margin-left: -2px; opacity: .24; }
@@ -2191,8 +2195,11 @@ button.acard { cursor: pointer; }
 .fn-loading { display: flex; align-items: center; gap: 10px; color: var(--text-dim); }
 .fn-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .fn-two .btn { padding-inline: 8px; }
-.btn.fn-b-hold { background: var(--fn-hold); color: var(--fn-hold-ink); border-color: #dd5b97; }
-.btn.fn-b-win { background: var(--fn-win); color: var(--fn-win-ink); border-color: #b9bf55; }
+.btn.fn-b-hold, .btn.fn-b-win {
+  color: var(--fn-ink); border-color: var(--gold-mid); background: linear-gradient(180deg, rgba(255, 232, 184, .2), rgba(255, 232, 184, 0) 42%, rgba(0, 0, 0, .22)) var(--fn-hold);
+  box-shadow: inset 0 1px 0 rgba(255, 232, 184, .36), 0 2px 6px rgba(0, 0, 0, .4);
+}
+.btn.fn-b-win { background-color: var(--fn-win); }
 .btn.fn-b-hold:hover:not(:disabled), .btn.fn-b-win:hover:not(:disabled) { filter: brightness(1.08); }
 .fn-bar { display: flex; gap: 4px; }
 .fn-bar i { flex: 1; height: 7px; border-radius: 3px; background: #21385c; }
@@ -2202,7 +2209,7 @@ button.acard { cursor: pointer; }
 .fn-key { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--text-dim); font-size: 15px; }
 .fn-key span { display: inline-flex; align-items: center; gap: 7px; }
 .fn-key i { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 3px; font: 800 15px/1 var(--font-body); font-variant-numeric: lining-nums; }
-.fn-key i.h { color: var(--fn-hold-ink); background: var(--fn-hold); } .fn-key i.w { color: var(--fn-win-ink); background: var(--fn-win); } .fn-key i.e { background: #4b566a; } .fn-key i.g { background: radial-gradient(circle at 34% 34%, rgba(120, 146, 184, .5), transparent 62%), #1b2b47; box-shadow: inset 0 0 0 1px rgba(150, 168, 196, .35); }
+.fn-key i.h, .fn-key i.w { color: var(--fn-ink); background: var(--fn-hold); box-shadow: var(--fn-bevel); } .fn-key i.w { background: var(--fn-win); } .fn-key i.e { background: #4b566a; } .fn-key i.g { background: radial-gradient(circle at 34% 34%, rgba(120, 146, 184, .5), transparent 62%), #1b2b47; box-shadow: inset 0 0 0 1px rgba(150, 168, 196, .35); }
 .fn-academy { border-top: 1px solid var(--hair-soft); padding-top: 8px; }
 .fn-academy summary { cursor: pointer; font-family: var(--font-display); font-weight: 700; font-size: 15px; color: var(--gold-hi); min-height: 36px; display: flex; align-items: center; list-style: none; }
 .fn-academy summary::-webkit-details-marker { display: none; }
@@ -2225,23 +2232,24 @@ button.acard { cursor: pointer; }
 .fn-board square { display: grid; place-items: center; }
 .fn-board square.fn-fog { background: radial-gradient(circle at 34% 34%, rgba(120, 146, 184, .5), transparent 62%), #1b2b47; cursor: pointer; }
 .fn-board square.fn-out { background: rgba(6, 11, 22, .74); }
-.fn-board square.fn-hold { background: rgba(175, 29, 100, .88); cursor: pointer; }
-.fn-board square.fn-win { background: rgba(134, 140, 30, .9); cursor: pointer; }
-.fn-board square.fn-hold::after, .fn-board square.fn-win::after { font: 800 calc(var(--fn-b) * .056)/1 var(--font-body); font-variant-numeric: lining-nums; }
-.fn-board square.fn-hold::after { content: "½"; color: var(--fn-hold-ink); }
-.fn-board square.fn-win::after { content: "1"; color: var(--fn-win-ink); }
+.fn-board square.fn-hold, .fn-board square.fn-win { background: var(--fn-hold); box-shadow: var(--fn-ring, inset 0 0 0 0 transparent), var(--fn-bevel); cursor: pointer; }
+.fn-board square.fn-win { background: var(--fn-win); }
+.fn-board square.fn-hold::after, .fn-board square.fn-win::after { font: 800 calc(var(--fn-b) * .056)/1 var(--font-body); font-variant-numeric: lining-nums; color: var(--fn-ink); }
+.fn-board square.fn-hold::after { content: "½"; }
+.fn-board square.fn-win::after { content: "1"; }
 .fn-board square.fn-bare::after { content: none; }
 /* where nobody goes wrong: the result, in a grey that does not call */
-.fn-board square.fn-easy { background: #4b566a; }
+.fn-board square.fn-easy { background: #4b566a; box-shadow: var(--fn-ring, none); }
 .fn-board square.fn-easy::after { color: #b6c0d0; font-weight: 700; }
 .fn-board.holo { position: relative; }
 .fn-board.holo::after {
-  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; mix-blend-mode: color-dodge; opacity: .3;
+  content: ""; position: absolute; inset: 0; z-index: 3; pointer-events: none; mix-blend-mode: color-dodge; opacity: .18;
   background: linear-gradient(115deg, transparent 20%, rgba(255, 255, 255, .55) 38%, rgba(120, 210, 255, .45) 46%, rgba(255, 140, 230, .4) 54%, rgba(255, 236, 160, .45) 62%, transparent 78%);
   background-size: 300% 300%; animation: acard-sheen 7s linear infinite;
 }
-.fn-board square.fn-ok { box-shadow: inset 0 0 0 3px #081018; }
-.fn-board square.fn-weak { box-shadow: inset 0 0 0 2px rgba(8, 16, 24, .42); }
+/* proved there: framed in gold, and in a dimmer one when there was a slip */
+.fn-board square.fn-ok { --fn-ring: inset 0 0 0 2px var(--gold); }
+.fn-board square.fn-weak { --fn-ring: inset 0 0 0 2px rgba(220, 183, 94, .42); }
 .fn-board square.fn-new::before { content: ""; position: absolute; inset: 0; background: #1b2b47; opacity: 0; animation: fn-lift .7s backwards; }
 .fn-board square.fn-d1::before { animation-delay: .12s; } .fn-board square.fn-d2::before { animation-delay: .26s; } .fn-board square.fn-d3::before { animation-delay: .4s; }
 @keyframes fn-lift { from { opacity: 1; } to { opacity: 0; } }
