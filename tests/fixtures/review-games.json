@@ -1,0 +1,20 @@
+{
+ "trap": {
+  "title": "Siciliana · 9.Cd5",
+  "color": "b",
+  "line": "e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g8f6 b1c3 e7e5 d4b5 d7d6 c3d5 f6d5 e4d5 c6e7 c2c4 e7g6 d1a4 c8d7 a4b4 d8b8 h2h4 h7h5 c1g5 f8e7",
+  "sans": "e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6 Nc3 e5 Ndb5 d6 Nd5 Nxd5 exd5 Ne7 c4 Ng6 Qa4 Bd7 Qb4 Qb8 h4 h5 Bg5 Be7 Bd3 Bxg5"
+ },
+ "clean": {
+  "title": "Benko · sin errores",
+  "color": "b",
+  "line": "d2d4 g8f6 c2c4 c7c5 d4d5 b7b5 c4b5 a7a6 b5a6 g7g6 b1c3 c8a6 e2e4 a6f1 e1f1 d7d6 g2g3 f8g7 f1g2 e8g8 g1f3 b8d7",
+  "sans": "d4 Nf6 c4 c5 d5 b5 cxb5 a6 bxa6 g6 Nc3 Bxa6 e4 Bxf1 Kxf1 d6 g3 Bg7 Kg2 O-O Nf3 Nbd7 a4 Qb6 Re1 Rfb8"
+ },
+ "long": {
+  "title": "Grünfeld · larga",
+  "color": "b",
+  "line": "d2d4 g8f6 c2c4 g7g6 b1c3 d7d5 c4d5 f6d5 e2e4 d5c3 b2c3 f8g7 c1e3 c7c5 d1d2 d8a5 a1c1 c5d4 c3d4 a5d2 e3d2 e8g8 g1f3 c8g4 d2e3 b8c6",
+  "sans": "d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5 e4 Nxc3 bxc3 Bg7 Be3 c5 Qd2 Qa5 Rc1 cxd4 cxd4 Qxd2+ Bxd2 O-O Nf3 Bg4 Be3 Nc6 d5 Nb4 a3 Na2 Rc7 Bc3+ Bd2 Bxf3 gxf3 Rfc8 Rxe7 Bxd2+ Kxd2 Rc3 Bd3 Rxa3 Rxb7 Rc8 Ra1 Rcc3 Be2 a5 d6 Rc6 e5 Rc5 f4 Rd5+ Ke1 Kg7 Bc4 Rd4 Rxf7+ Kh6 d7 Rc3 Bxa2 Rcd3 e6 Re4+"
+ }
+}

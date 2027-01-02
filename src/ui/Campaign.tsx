@@ -11,6 +11,7 @@ import { Engine } from '../lib/engine';
 import type { Maia } from '../lib/maia';
 import type { NewGame } from '../lib/api';
 import { lichessAnalysis } from '../lib/pgnOut';
+import type { ReviewGame } from '../lib/review';
 import type { Settings } from '../lib/prefs';
 import type { CampaignLocal } from '../lib/campaign';
 import { sound } from '../lib/sound';
@@ -119,6 +120,8 @@ export function CampaignGame(p: {
   maia: () => Maia;
   restore?: GameSnap;
   onSnapshot(s: GameSnap): void;
+  /** the game goes on, and its review may follow it (`mine`: the player is thinking) */
+  onPlaying(g: ReviewGame, mine: boolean): void;
   onEnd(e: GameEnd): void;
 }) {
   const pRef = useRef(p);
@@ -162,6 +165,12 @@ export function CampaignGame(p: {
     wake.current = null;
   }
 
+  /** The game so far, for its review and for the log. */
+  const gameOf = (se: Session) => ({
+    userColor: se.cfg.userColor, botElo: se.cfg.elo, timeControl: `${CAMPAIGN.baseMin * 60}+${CAMPAIGN.incSec}`, ...(se.cfg.line.fen ? { startFen: se.cfg.line.fen } : {}),
+    sans: se.played.map((m) => m.san), clocks: se.played.map((m) => Math.round(m.clock)), linePlies: se.lineMoves.length,
+  });
+
   function finished() {
     const se = sess.current;
     if (!se || !se.result || ended.current) return;
@@ -170,11 +179,7 @@ export function CampaignGame(p: {
     const resigned = se.termination === 'Abandono';
     const game: NewGame = {
       repId: x.rep.id, repName: x.rep.name, lineId: x.line.id, lineEvent: x.line.event, lineWhite: x.line.white, lineBlack: x.line.black,
-      userColor: se.cfg.userColor, botId: se.cfg.bot.id, botName: se.cfg.bot.name, botElo: se.cfg.elo,
-      result: se.result, termination: se.termination ?? '', timeControl: `${CAMPAIGN.baseMin * 60}+${CAMPAIGN.incSec}`,
-      ...(x.line.fen ? { startFen: x.line.fen } : {}),
-      sans: se.played.map((m) => m.san), clocks: se.played.map((m) => Math.round(m.clock)),
-      linePlies: se.lineMoves.length, lineErrors: 0, mode: 'campaign',
+      botId: se.cfg.bot.id, botName: se.cfg.bot.name, result: se.result, termination: se.termination ?? '', lineErrors: 0, mode: 'campaign', ...gameOf(se),
     };
     x.onEnd({ result: se.outcome!, moves: se.chess.moveNumber(), resigned, game });
   }
@@ -203,7 +208,7 @@ export function CampaignGame(p: {
           else if (m.captured) sound.capture();
           else sound.move();
           sync();
-          if (sess.current && sess.current.phase !== 'over') pRef.current.onSnapshot(sess.current.snapshot());
+          if (sess.current && sess.current.phase !== 'over') { pRef.current.onSnapshot(sess.current.snapshot()); pRef.current.onPlaying(gameOf(sess.current), by !== 'user'); }
           if (by === 'bot') setTimeout(() => cg.current?.playPremove(), 30);
         },
         wrong() { /* the line is already played */ },

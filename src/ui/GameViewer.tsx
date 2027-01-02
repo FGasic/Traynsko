@@ -4,8 +4,10 @@ import type { Key } from 'chessground/types';
 import { Chess } from 'chess.js';
 import { Board } from './Board';
 import { AnalyseActions, BotAvatar, Icon } from './parts';
+import { evText, SignMark, signShape, type Mark } from './signs';
 import { botById } from '../lib/bots';
 import type { GameRecord } from '../../shared/types';
+import { keptMark } from '../../shared/review';
 import { gameToPgn, lichessAnalysis } from '../lib/pgnOut';
 import { fmtClock } from '../lib/clock';
 import { START_FEN } from '../lib/pgn';
@@ -48,6 +50,10 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
   const [confirmDel, setConfirmDel] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
+  /** the sign of a move, if the game was reviewed: a tick on the player's good ones */
+  const rv = game.review;
+  const markAt = (i: number): Mark | null => (rv && plies[i] ? keptMark(rv, i, plies[i].fen.split(' ')[1] !== game.userColor) : null);
+
   const go = (i: number) => setIdx(Math.max(-1, Math.min(plies.length - 1, i)));
 
   useEffect(() => {
@@ -57,6 +63,8 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
     const fen = p ? p.fen : startFen;
     const turn = fen.split(' ')[1] === 'w' ? 'white' : 'black';
     api.set({ fen, lastMove: p ? [p.from, p.to] : undefined, check: p?.check ? turn : false, turnColor: turn });
+    const mark = markAt(idx);
+    api.setAutoShapes(p && mark ? [signShape(p.to, mark)] : []);
     // keep the current move visible by scrolling the list itself; scrollIntoView would also scroll the sheet
     // and, on a phone, push the board out of sight
     const list = listRef.current;
@@ -67,7 +75,7 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
       if (cr.top < lr.top + 4) list.scrollTop -= lr.top + 4 - cr.top;
       else if (cr.bottom > lr.bottom - 4) list.scrollTop += cr.bottom - (lr.bottom - 4);
     }
-  }, [idx, ready]);
+  }, [idx, ready, rv]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -110,6 +118,10 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
   });
   const cls = (i?: number) => (i === undefined ? '' : `${i < game.linePlies ? 'line' : 'free'} ${i === idx ? 'current' : ''}`);
   const date = new Date(game.date);
+  const cell = (i?: number) => {
+    const mark = i === undefined ? null : markAt(i);
+    return <button type="button" class={`mv ${cls(i)}`} onClick={() => i !== undefined && go(i)}>{i !== undefined && plies[i].san}{mark && <SignMark of={mark} title />}{rv && i !== undefined && i >= rv.from && <span class="rv-ev">{evText(rv.ev[i - rv.from])}</span>}</button>;
+  };
 
   return (
     <div class="viewer-backdrop" role="dialog" aria-label={tr('Partida guardada')}>
@@ -149,8 +161,8 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
               {rows.map((r) => (
                 <div class="move-row">
                   <span class="mno">{r.no}.</span>
-                  <button type="button" class={`mv ${cls(r.w)}`} onClick={() => r.w !== undefined && go(r.w)}>{r.w !== undefined ? plies[r.w].san : '…'}</button>
-                  <button type="button" class={`mv ${cls(r.b)}`} onClick={() => r.b !== undefined && go(r.b)}>{r.b !== undefined ? plies[r.b].san : ''}</button>
+                  {r.w === undefined ? <span class="mv">…</span> : cell(r.w)}
+                  {cell(r.b)}
                 </div>
               ))}
             </div>

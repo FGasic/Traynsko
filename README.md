@@ -64,18 +64,29 @@ El flujo diario, en la pestaña Netero (con cuenta de Lichess). Es personal: no 
 
 ## Analizar con Trayner
 
-El repaso de una partida, al terminarla (Entrenar y Campaña) o desde *Mis partidas*. No la recorre entera: se para en **una** decisión, la que más enseña, y la trabaja como dos jugadores delante del tablero. El análisis está en `src/lib/postmortem.ts` y la pantalla en `src/ui/PostMortem.tsx`.
+El análisis de una partida, al terminarla (Entrenar y Campaña) o desde *Mis partidas*, como se hace con el módulo: lo que pensaste con su evaluación, la partida con sus signos y tu primer error. El análisis está en `src/lib/review.ts` y la pantalla en `src/ui/Review.tsx`.
 
 - **Al terminar**: *Con Trayner* o *En Lichess* (su tablero de análisis, desde tu lado y en la jugada donde acaba la línea). Analizar la partida la guarda sola, una vez: ocupa unos 2 KB. Si no se analiza, se sigue preguntando.
-- **La parada**: entre tus seis primeras decisiones tras la línea, la que más puntos daría saber por la probabilidad de volver a llegar ahí. Si ninguna deja una idea clara, lo dice. Al final se puede mirar cualquiera de las otras.
-- **Cuatro pasos**:
-  - *Tus ideas*: la jugada que hiciste y las que miraste, comprobadas contra la respuesta real.
-  - *Las otras respuestas*: las jugadas naturales del rival en ese momento (hasta cinco, las que Maia da a su nivel, con su porcentaje). Dices qué habrías jugado contra cada una y sale la tabla: cada jugada tuya contra cada respuesta. Una casilla *sirve* (cede menos de 3 puntos de probabilidad de ganar), *cede* (de 3 a 9) o *falla* (10 o más); tocarla juega la línea en el tablero.
-  - *Qué lo decide*: las piezas que ya se movieron llevan un anillo; al tocar una vuelve a donde estaba y se ve si la idea deja de ser cierta.
-  - *La carta*: la idea queda en el reverso de la carta de esa línea.
-- **Tres lecturas** de la tabla (`readings`): **típica** (la misma jugada sirve contra todas menos una como mucho), **trampa** (una jugada natural que pierde 7 puntos o más; la tuya cuenta aunque casi nadie la haga) y **ocasión** (una respuesta natural del rival que regala algo que no todos ven).
-- **En el dispositivo**: un Stockfish propio, distinto del de Trayner (compartirlo le dejaría el análisis en memoria), que se libera al cerrar. Busca por nodos, no por tiempo, para que la misma partida dé lo mismo, y los recorta por escalones en los dispositivos lentos, menos en lo que sostiene el veredicto (`pacing`). Empieza a mirar mientras lees el resultado. Los presupuestos y umbrales están al principio del archivo.
-- **Reverso de la carta** (`shared/findings.ts`, `src/ui/CardBack.tsx`): en el Atlas, una esquina dorada doblada avisa de que hay algo detrás; la ficha se gira. Con cuenta, en el servidor (`GET`/`POST /api/findings`, `DELETE /api/findings/:id`, `tr:fnd:<repertorio>:<cuenta>`): 12 ideas por carta y 400 por repertorio; si la misma vuelve a salir, cuenta cuántas veces. Se borra con la cuenta o con el repertorio. Va ligada a la huella de la línea, como el emblema.
+- **Tus ideas**: pregunta qué más consideraste en tres momentos como mucho (tu jugada más pensada, tu primer error y el mayor). Cada jugada que haces en el tablero recibe su evaluación en el acto, y su signo cuando llega a la profundidad final.
+- **La partida**: todas las jugadas tras la línea con su evaluación y su signo; debajo de cada fallo tuyo, la mejor y las que consideraste. El tablero es libre en cualquier posición, con las tres mejores líneas del módulo en vivo.
+
+  | Signo | Cuándo |
+  |---|---|
+  | `!!` | la mejor, entrega dos puntos de material o más, y cualquier otra es un error |
+  | `!` | cualquier otra es un error (`?` o `??`) y como mucho la mitad la jugaría |
+  | `!?` | buena, la jugaría el 15 % o menos, y la respuesta natural del rival falla |
+  | `✓` | buena: a 0,20 o menos de la mejor |
+  | `?!` | dudosa: cede de 0,20 a 0,60 |
+  | `?` | mala: cede más de 0,60 |
+  | `??` | cambia el resultado |
+  | `✕` | el rival acababa de fallar por más de 0,60 y se le devuelve (si con la mejor seguías en la partida) |
+
+  Con la partida ya decidida (más de 4 peones) no se pone ningún signo, y cuando un bando ya gana solo cuenta lo que devuelve algo. Cuántos la jugarían lo dice Maia al nivel del rival: sin ella no hay signos de mérito, y el resto sigue igual.
+- **El resumen**: la posición de tu primer error (la primera jugada a más de 0,20 de la mejor), con la tuya, la mejor y las rutas claras: una pieza que tras la mejor va a la misma casilla contra al menos tres de cada cuatro de las respuestas naturales del rival (hasta cinco, las de Maia), cada una con su búsqueda y en cuatro de sus cinco últimas profundidades. Salen pocas: en una de cada cuatro partidas simuladas. También el comentario de tu PGN donde acaba la línea, cuántas veces juegan cada una los maestros y los jugadores de Lichess de 1800 o más y, si no hay partidas, cuántos la jugarían según Maia. Si no hay error, o no hay ruta clara, no se dice nada.
+- **La verdad**: Stockfish 19 a profundidad 24 (`TRUTH`). Una diferencia dudosa (de 0,12 a 1,00) se confirma buscando las dos jugadas juntas. Medido con 72 jugadas de partidas simuladas frente al Stockfish completo (la red grande, 8 millones de nodos por jugada): mismo signo en 62, nunca a más de un escalón, y ningún fallo grave sin ver. Lo que queda está en torno a 0,20, donde el completo, con la mitad de nodos, tampoco coincide consigo mismo en 8.
+- **En el dispositivo**: motores propios, distintos del de Trayner (compartirlo le dejaría el análisis en memoria): hasta cuatro en un ordenador y dos en un teléfono, repartidos en `src/lib/pool.ts` (lo que esperas va primero). Sigue la partida mientras piensas tú, para que al final esté casi hecha, y si no se abre se detiene a los dos minutos.
+- **Se guarda con la partida** (`shared/review.ts`, `PUT /api/games/:id/review`, alrededor de 1 KB): en otro dispositivo se abre anotada, y el PGN exportado lleva los signos, las evaluaciones (`[%eval]`) y la mejor en cada fallo tuyo.
+- **Reverso de la carta** (`shared/findings.ts`, `src/ui/CardBack.tsx`): el primer error queda detrás de la carta de su línea. En el Atlas, una esquina dorada doblada avisa de que hay algo detrás; la ficha se gira. Con cuenta, en el servidor (`GET`/`POST /api/findings`, `DELETE /api/findings/:id`, `tr:fnd:<repertorio>:<cuenta>`): 12 por carta y 400 por repertorio; si el mismo vuelve a salir en otra partida, cuenta cuántas veces. Se borra con la cuenta o con el repertorio. Va ligada a la huella de la línea, como el emblema.
 
 ## Repertorios propios
 
@@ -275,7 +286,7 @@ python3 tests/qa_netero.py /tmp/qa     # sesión con un fail y su repetición, p
 python3 tests/qa_netero_auto.py /tmp/qa  # autopiloto: tronco largo que avanza solo, repetición cerca del fallo, indicador en móvil
 python3 tests/qa_finales.py /tmp/qa   # Finales: los mapas con una casilla ganada y otra defendida, ruta y niebla, partidas reales, triple repetición, Desafío con su reloj, Relámpago, otro dispositivo, 12 tamaños, siete idiomas (`--quick`: 3 mapas)
 python3 tests/qa_campaign.py /tmp/qa   # Campaña: memoria, partida desde el final de la línea, continuar tras recargar, resultado y su análisis, Atlas, Top 3 con dos cuentas, móviles
-python3 tests/qa_postmortem.py /tmp/qa  # Analizar con Trayner: de una partida guardada al reverso de la carta, cerrar a medias, sin nada que guardar, sin red, al terminar en Entrenar, cuatro tamaños, siete idiomas (`--quick`: uno)
+python3 tests/qa_review.py /tmp/qa   # Analizar con Trayner: ideas con su evaluación, la partida con sus signos, el resumen y su carta; reabierta, a medias, sin errores, sin motor, sin Maia, siguiendo una partida de Entrenar, cuatro tamaños, siete idiomas (`--quick`: uno)
 ```
 
 Tablas en un final de torres (con `DEV_FAKE_LICHESS=1 npm run dev` en marcha):

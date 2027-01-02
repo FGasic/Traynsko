@@ -18,6 +18,7 @@ import {
 } from '../shared/campaign';
 import { cleanEndings, mergeEndings } from '../shared/endings';
 import { addFinding, cleanFinding, FINDINGS, findingId, type Finding } from '../shared/findings';
+import { cleanReview } from '../shared/review';
 import { comparable } from '../shared/progress';
 
 export interface Req {
@@ -273,7 +274,7 @@ function toPublic(w: WorldDoc): PublicWorld {
 }
 
 function summary(g: GameRecord): GameSummary {
-  const { sans, clocks, ...rest } = g;
+  const { sans, clocks, review, ...rest } = g;
   return { ...rest, plies: sans.length };
 }
 
@@ -1525,7 +1526,7 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       return { status: 200, body: { games: await listGames(kv, world, player ? playerKey(player) : undefined) } };
     }
 
-    if (a === 'games' && b && (M === 'GET' || M === 'DELETE')) {
+    if (a === 'games' && b && !c && (M === 'GET' || M === 'DELETE')) {
       const s = await auth(kv, req);
       const g = await kv.get<GameRecord>(K.game(b));
       if (!g) fail(404, 'game_not_found', 'Esa partida ya no existe.');
@@ -1539,6 +1540,19 @@ export function createApp(getKV: () => Promise<KV>, masterHash: string | undefin
       }
       if (M === 'GET') return { status: 200, body: { game: g } };
       await deleteGame(kv, g!);
+      return { status: 200, body: { ok: true } };
+    }
+
+    // the review of one of the player's own games stays with it, so that it opens annotated on any device
+    if (a === 'games' && b && c === 'review' && M === 'PUT') {
+      const { world, user } = await worldUser(kv, req);
+      await limit(kv, 'review', req.ip, 120, 3600);
+      const g = await kv.get<GameRecord>(K.game(b));
+      if (!g || g.worldId !== world.id) fail(404, 'game_not_found', 'Esa partida ya no existe.');
+      if (g!.playerKey !== accountKey(user.id)) fail(403, 'not_yours', 'Solo puedes guardar el análisis de tus partidas.');
+      const review = cleanReview(req.body?.review, g!.sans.length);
+      if (!review) fail(400, 'invalid', 'Análisis no válido.');
+      await kv.set(K.game(b), { ...g!, review: review! });
       return { status: 200, body: { ok: true } };
     }
 

@@ -21,6 +21,7 @@ import { lineFingerprint } from '../../shared/atlas';
 import { lineKey } from '../../shared/picks';
 import { nextInOrder, type OrderItem } from '../lib/picks';
 import { lichessAnalysis } from '../lib/pgnOut';
+import type { ReviewGame } from '../lib/review';
 import { MedalBadge } from './Atlas';
 import { tr, tx, getLang } from '../lib/i18n';
 
@@ -62,7 +63,8 @@ interface Props {
   onOpenGame(id: string): void;
   /** «Analizar con Trayner», over this screen */
   onAnalyse(g: NewGame): void;
-  /** a game is over, and its post mortem may start looking; null: on to the next one */
+  /** a game goes on, and its review may follow it (`mine`: the player is thinking); and when it is over; null: on to the next one */
+  onPlaying(g: ReviewGame, mine: boolean): void;
   onGameOver(g: NewGame | null): void;
   onUpdateSettings(p: Partial<Settings>): void;
   onOpenMaster(): void;
@@ -237,6 +239,8 @@ export function TrainScreen(p: Props) {
           else sound.move();
           setHintMove(null);
           sync();
+          const now = sess.current;
+          if (now?.phase === 'bot') pRef.current.onPlaying(gameOf(now), by !== 'user');
           if (by === 'bot') setTimeout(() => cg.current?.playPremove(), 30);
         },
         wrong() { /* handled in commit */ },
@@ -421,6 +425,13 @@ export function TrainScreen(p: Props) {
     paintHint();
   }
 
+  /** The game so far, for its review. */
+  function gameOf(se: Session) {
+    return {
+      userColor: se.cfg.userColor, botElo: se.cfg.elo, timeControl: `${Math.round(se.cfg.baseMs / 1000)}+${Math.round(se.cfg.incMs / 1000)}`,
+      ...(se.cfg.line.fen ? { startFen: se.cfg.line.fen } : {}), sans: se.played.map((x) => x.san), clocks: se.played.map((x) => Math.round(x.clock)), linePlies: se.linePlies,
+    };
+  }
   /** The game just finished, as the log keeps it. */
   function record(): NewGame | null {
     const se = sess.current, m = meta.current;
@@ -432,18 +443,12 @@ export function TrainScreen(p: Props) {
       lineEvent: m.line.event,
       lineWhite: m.line.white,
       lineBlack: m.line.black,
-      userColor: se.cfg.userColor,
       botId: m.bot.id,
       botName: m.bot.name,
-      botElo: se.cfg.elo,
       result: se.result,
       termination: se.termination ?? '',
-      timeControl: `${Math.round(se.cfg.baseMs / 1000)}+${Math.round(se.cfg.incMs / 1000)}`,
-      ...(m.line.fen ? { startFen: m.line.fen } : {}),
-      sans: se.played.map((x) => x.san),
-      clocks: se.played.map((x) => Math.round(x.clock)),
-      linePlies: se.linePlies,
       lineErrors: se.mistakes,
+      ...gameOf(se),
     };
   }
 

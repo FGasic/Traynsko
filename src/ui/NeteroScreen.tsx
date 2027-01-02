@@ -19,6 +19,7 @@ import { CAMPAIGN, type CampaignFinish, type CampaignOutcome, type CampaignView 
 import { lineKey } from '../../shared/picks';
 import { CampaignCard, CampaignGame, CampaignResultSheet, type GameEnd } from './Campaign';
 import type { NewGame } from '../lib/api';
+import type { ReviewGame } from '../lib/review';
 import { liveCampaign, type CampaignLocal } from '../lib/campaign';
 import type { Maia } from '../lib/maia';
 import type { SaveResult } from './TrainScreen';
@@ -70,8 +71,9 @@ interface Props {
   onSaveGame(g: GameEnd['game']): Promise<SaveResult>;
   /** a saved game in the viewer, over this screen */
   onOpenGame(id: string): void;
-  /** «Analizar con Trayner» for the Campaign's game, over this screen; `onGameOver`: it may start looking (null: it is left behind) */
+  /** «Analizar con Trayner» for the Campaign's game, over this screen; its review may follow the game while it is played, and go on when it is over (null: it is left behind) */
   onAnalyse(g: NewGame): void;
+  onPlaying(g: ReviewGame, mine: boolean): void;
   onGameOver(g: NewGame | null): void;
   /** the network behind Trayner, shared with Entrenar */
   maia: () => Maia;
@@ -674,6 +676,7 @@ export function NeteroScreen(p: Props) {
           maia={p.maia}
           restore={camp.game}
           onSnapshot={(g) => { const c = campRef.current; if (c && c.phase === 'game') setCamp({ ...c, game: g }); }}
+          onPlaying={p.onPlaying}
           onEnd={gameEnded}
         />
         {reviewSheet}

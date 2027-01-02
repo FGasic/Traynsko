@@ -5,7 +5,7 @@ import { BotsPanel } from './BotsScreen';
 import { SettingsScreen } from './SettingsScreen';
 import { LibraryScreen } from './WorldScreens';
 import { GameViewer, variantName } from './GameViewer';
-import { PostMortemScreen, type PmCard } from './PostMortem';
+import { ReviewScreen, type ReviewCard } from './Review';
 import { Portal, MasterGate } from './Portal';
 import { AdminRoom } from './AdminRoom';
 import { AtlasScreen } from './Atlas';
@@ -24,7 +24,7 @@ import { lineKey } from '../../shared/picks';
 import { dueKeys, lineClock } from '../../shared/progress';
 import { hotKeys } from '../../shared/forja';
 import { Engine } from '../lib/engine';
-import { PostMortem, positionAt } from '../lib/postmortem';
+import { positionAt, Review, type ReviewGame } from '../lib/review';
 import { lichessAnalysis } from '../lib/pgnOut';
 import type { Finding, NewFinding } from '../../shared/findings';
 import { Maia } from '../lib/maia';
@@ -62,6 +62,12 @@ setUserToken(initialUser?.token ?? null);
 setPlayerName(prefs.session()?.name ?? null);
 // Read Lichess's answer before anything renders, so the address bar is clean from the first paint.
 const lichessReturn = takeLichessReturn();
+
+/** Engines for a review: all it may use, and how many while a game is being played (on the player's time). */
+function spare(): { all: number; meanwhile: number } {
+  const cores = navigator.hardwareConcurrency || 4, hand = window.matchMedia('(pointer: coarse)').matches;
+  return { all: hand ? Math.min(2, cores) : Math.max(1, Math.min(4, Math.floor(cores / 2))), meanwhile: cores < 6 ? 0 : hand || cores < 8 ? 1 : 2 };
+}
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(prefs.settings);
@@ -679,6 +685,7 @@ export function App() {
     try {
       const saved = await api.saveGame(session.token, session.name, g);
       setGamesKey((k) => k + 1);
+      if (revRef.current && !revRef.current.gameId && revRef.current.job.isOf(g)) { revRef.current.gameId = saved.id; keepReview(); }
       return { ok: true, message: tr('Guardada en el registro de {0}.', playerName), gameId: saved.id };
     } catch (e: any) {
       if (handleAuth(e)) return { ok: false, message: e.message };
@@ -697,27 +704,59 @@ export function App() {
   }
 
   /* ---------- «Analizar con Trayner» ---------- */
-  /** the post mortem in hand: one at a time, kept (with what the player said) until another game takes its place */
-  const pmRef = useRef<{ key: string; job: PostMortem } | null>(null);
-  const [pm, setPm] = useState<{ game: NewGame; job: PostMortem } | null>(null);
-  const pmOpen = useRef(false);
-  pmOpen.current = !!pm;
-  function postMortem(g: NewGame): PostMortem {
-    const key = [g.startFen ?? '', g.linePlies, g.userColor, g.botElo, g.sans.join(' ')].join('|');
-    if (pmRef.current?.key !== key) {
-      pmRef.current?.job.sleep();
-      pmRef.current = { key, job: new PostMortem(g, { engine: () => new Engine(), policy: async (fens, elo) => (await maia().policy(fens, elo, elo, 120_000)).moves }) };
-      (window as any).__postMortem = pmRef.current.job;   // read by the automated checks
-    }
-    return pmRef.current.job;
-  }
-  /** A game is over: while its result is read, its post mortem looks for the stop. Null: on to the next one. */
-  function gameOver(g: NewGame | null) {
+  /** the review in hand: one at a time, kept (with what the player said) until another game takes its place */
+  const revRef = useRef<{ job: Review; gameId?: string; kept?: string } | null>(null);
+  const [rev, setRev] = useState<{ game: NewGame; job: Review } | null>(null);
+  const revOpen = useRef(false), onOpen = useRef<(() => void)[]>([]);
+  revOpen.current = !!rev;
+  /** Maia, for a review. Nobody downloads it for a review that has not been opened. */
+  async function crowd(fens: string[], elo: number) {
     const net = maiaRef.current?.state;
-    if (g) { if (net === 'ready' || net === 'loading') postMortem(g).warm(); } else if (!pmOpen.current) pmRef.current?.job.sleep();
+    if (net !== 'ready' && net !== 'loading' && !revOpen.current) await new Promise<void>((r) => onOpen.current.push(r));
+    return (await maia().policy(fens, elo, elo, 120_000)).moves;
+  }
+  function reviewOf(g: ReviewGame, from?: GameRecord): Review {
+    const had = revRef.current;
+    // the same one: that game of the log, or the one on the board with more moves (not another that began like it)
+    if (had && (from && had.gameId ? had.gameId === from.id : from || had.gameId ? had.job.isOf(g) : had.job.sameAs(g))) { had.job.follow(g); if (from) had.gameId = from.id; return had.job; }
+    had?.job.sleep();
+    const job = new Review(g, { engine: () => new Engine(), engines: spare().all, depth: (window as any).__reviewDepth, policy: crowd }, from?.review);
+    revRef.current = { job, gameId: from?.id, ...(from?.review ? { kept: JSON.stringify(from.review) } : {}) };
+    job.subscribe(keepReview);
+    (window as any).__review = job;   // read by the automated checks
+    return job;
+  }
+  /** The screen has the review of another game: the one on the board waits for its turn. */
+  const taken = (g: ReviewGame) => revOpen.current && !!revRef.current && !revRef.current.job.sameAs(g);
+  /** A game goes on: its review follows it, on the player's time and with the engines the device can spare. */
+  const playing = (g: ReviewGame, mine: boolean) => { if (!taken(g)) reviewOf(g).during(mine ? spare().meanwhile : 0); };
+  /** A game is over: its review goes on while the result is read, two minutes at most unless it is opened. Null: on to the next one. */
+  const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function gameOver(g: NewGame | null) {
+    clearTimeout(restTimer.current);
+    if (g && !taken(g)) {
+      const job = reviewOf(g);
+      job.finish();
+      restTimer.current = setTimeout(() => { if (!revOpen.current) job.sleep(); }, 120_000);
+    } else if (!g && !revOpen.current && revRef.current) { revRef.current.job.sleep(); revRef.current = null; }
+  }
+  function openReview(g: NewGame, from?: GameRecord) {
+    setRev({ game: g, job: reviewOf(g, from) });
+    revOpen.current = true;
+    onOpen.current.splice(0).forEach((go) => go());
+  }
+  /** A finished review stays with its game, once it is in the log. */
+  function keepReview() {
+    const r = revRef.current;
+    if (!r?.gameId || !session) return;
+    const review = r.job.save(), text = review && JSON.stringify(review);
+    if (!review || text === r.kept) return;
+    r.kept = text!;
+    const id = r.gameId;
+    api.keepReview(session.token, id, review).then(() => setGame((x) => (x?.id === id ? { ...x, review } : x))).catch(() => { r.kept = undefined; });
   }
   /** The card of a game: its line as it is now, or the one that ends in the same position (another order of moves). */
-  function cardOf(g: NewGame): PmCard {
+  function cardOf(g: NewGame): ReviewCard {
     if (!user) return { why: 'guest' };
     const rep = reps.find((r) => r.id === g.repId), end = positionAt(g, g.linePlies);
     if (rep && rep.color !== g.userColor) return { why: 'color' };
@@ -887,7 +926,8 @@ export function App() {
                   onAwardMedal={awardMedal}
                   onSaveGame={saveGame}
                   onOpenGame={openGame}
-                  onAnalyse={(g) => setPm({ game: g, job: postMortem(g) })}
+                  onAnalyse={openReview}
+                  onPlaying={playing}
                   onGameOver={gameOver}
                   onUpdateSettings={updateSettings}
                   onOpenMaster={openMaster}
@@ -930,7 +970,8 @@ export function App() {
                   onFinishCampaign={finishCampaign}
                   onSaveGame={saveGame}
                   onOpenGame={openGame}
-                  onAnalyse={(g) => setPm({ game: g, job: postMortem(g) })}
+                  onAnalyse={openReview}
+                  onPlaying={playing}
                   onGameOver={gameOver}
                   maia={maia}
                   review={review?.world === session.world.id ? review : null}
@@ -1020,15 +1061,15 @@ export function App() {
           </main>
           {game && game.worldId === session.world.id && view === 'world' && (
             <Guard name="la partida">
-              <GameViewer key={game.id} game={game} boardTheme={settings.boardTheme} toast={toast} onClose={() => setGame(null)} onDelete={() => deleteGame(game.id)} onAnalyse={() => setPm({ game, job: postMortem(game) })} />
+              <GameViewer key={game.id} game={game} boardTheme={settings.boardTheme} toast={toast} onClose={() => setGame(null)} onDelete={() => deleteGame(game.id)} onAnalyse={() => openReview(game, game)} />
             </Guard>
           )}
-          {pm && view === 'world' && (
-            <Guard name="el repaso">
-              <PostMortemScreen key={pmRef.current?.key} game={pm.game} job={pm.job} title={variantName(pm.game)} eyebrow={pm.game.lineEvent || pm.game.repName} card={cardOf(pm.game)}
-                theme={settings.boardTheme} coords={settings.coords} lichess={lichessAnalysis(pm.game, pm.game.linePlies)} onKeep={keepFinding} onClose={() => setPm(null)}
-                onRetry={() => { if (maiaRef.current?.state === 'failed') maiaRef.current = null; pm.job.retry(); }}
-                onAtlas={() => { const c = cardOf(pm.game); setPm(null); setGame(null); if (!c.why) setCardBack(c.fp); goTo('atlas'); }} />
+          {rev && view === 'world' && (
+            <Guard name="el análisis">
+              <ReviewScreen game={rev.game} job={rev.job} title={variantName(rev.game)} eyebrow={rev.game.lineEvent || rev.game.repName} card={cardOf(rev.game)}
+                theme={settings.boardTheme} coords={settings.coords} lichess={lichessAnalysis(rev.game, rev.game.linePlies)} onKeep={keepFinding} onClose={() => setRev(null)}
+                onRetry={() => { if (maiaRef.current?.state === 'failed') maiaRef.current = null; rev.job.retry(); }}
+                onAtlas={() => { const c = cardOf(rev.game); setRev(null); setGame(null); if (!c.why) setCardBack(c.fp); goTo('atlas'); }} />
             </Guard>
           )}
         </>

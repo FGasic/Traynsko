@@ -2,7 +2,7 @@
 and «Ver todas», the viewer, deleting, the old #games link, the header in every language, and «Ver partida» at the end
 of a game in Entrenar.
 Run `DEV_FAKE_LICHESS=1 DEV_AUTO_APPROVE=1 npm run dev` first."""
-import os, sys
+import os, sys, time
 from playwright.sync_api import sync_playwright
 from qa_util import BASE, account, api, begin, enter_with_key, make_world, new_context, new_key, play
 
@@ -26,7 +26,7 @@ def add(i):
         'repId': r['id'], 'repName': r['name'], 'lineId': 'a0', 'lineEvent': r['name'], 'lineWhite': f'Partida {i}', 'lineBlack': '?', 'userColor': 'b',
         'botId': 'tormenta', 'botName': 'GM J.K. Duda', 'botElo': 2300, 'result': ['0-1', '1-0', '1/2-1/2'][i % 3], 'termination': 'Abandono', 'timeControl': '600+5',
         'sans': ['e4', 'Nf6', 'e5', 'Nd5'], 'clocks': [600000] * 4, 'linePlies': 2, 'lineErrors': i % 2}}, token=tok, user=me)
-for i in range(12): add(i)
+for i in range(12): add(i); time.sleep(.01)   # two in the same millisecond have no order
 
 TOP = "() => { const s = document.querySelector('.my-games').getBoundingClientRect(), p = document.querySelector('.my-games').closest('.screen'); return { top: s.top - p.getBoundingClientRect().top, end: Math.abs(p.scrollTop + p.clientHeight - p.scrollHeight) < 3, seen: s.top < innerHeight - 120, scroll: p.scrollTop }; }"
 
