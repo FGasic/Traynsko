@@ -7,6 +7,7 @@ import { AnalyseActions, BotAvatar, Icon } from './parts';
 import { evText, SignMark, signShape, type Mark } from './signs';
 import { botById } from '../lib/bots';
 import type { GameRecord } from '../../shared/types';
+import { keptMark } from '../../shared/review';
 import { gameToPgn, lichessAnalysis } from '../lib/pgnOut';
 import { fmtClock } from '../lib/clock';
 import { START_FEN } from '../lib/pgn';
@@ -51,7 +52,7 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
 
   /** the sign of a move, if the game was reviewed: a tick on the player's good ones */
   const rv = game.review;
-  const markAt = (i: number): Mark | null => (!rv || i < rv.from ? null : rv.sg[i] ?? (plies[i]?.fen.split(' ')[1] !== game.userColor && !rv.best[i] ? 'ok' : null));
+  const markAt = (i: number): Mark | null => (rv && plies[i] ? keptMark(rv, i, plies[i].fen.split(' ')[1] !== game.userColor) : null);
 
   const go = (i: number) => setIdx(Math.max(-1, Math.min(plies.length - 1, i)));
 

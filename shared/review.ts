@@ -7,6 +7,8 @@
 export type Sign = '!!' | '!' | '!?' | '?!' | '?' | '??' | 'x';
 const SIGNS = new Set<Sign>(['!!', '!', '!?', '?!', '?', '??', 'x']);
 export const isFault = (s: Sign | '' | undefined): boolean => s === '?!' || s === '?' || s === '??' || s === 'x';
+/** Centipawns: up to here from the best one, a move is good. */
+export const SLIGHT = 20;
 
 export interface SavedReview {
   v: 1;
@@ -15,7 +17,10 @@ export interface SavedReview {
   /** the first half-move it looks at, and the score after each one from there: centipawns, from White's side */
   from: number;
   ev: number[];
-  /** half-move → its sign; → the best move there and its score, when it gave something up; → the moves the player considered, with theirs */
+  /**
+   * Half-move → its sign; → the best move there and its score, on the player's moves whenever they played another one
+   * and on the rival's when it gave something up; → the moves the player considered, with theirs.
+   */
   sg: Record<string, Sign>;
   best: Record<string, [uci: string, ev: number]>;
   said?: Record<string, [uci: string, ev: number, sign: Sign | ''][]>;
@@ -26,6 +31,10 @@ export interface SavedReview {
   /** of every hundred players of the rival's level, how many make that fault and how many find the best move */
   odds?: [played: number, best: number];
 }
+
+/** The mark of a half-move in a review that was kept: its sign or, on a good move of the player, a tick. */
+export const keptMark = (r: SavedReview, i: number, mine: boolean): Sign | 'ok' | null =>
+  r.sg[i] ?? (mine && i >= r.from && (!r.best[i] || Math.abs(r.best[i][1] - r.ev[i - r.from]) <= SLIGHT) ? 'ok' : null);
 
 const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 const LINE = /^[a-h][1-8][a-h][1-8][qrbn]?(?: [a-h][1-8][a-h][1-8][qrbn]?){0,11}$/;

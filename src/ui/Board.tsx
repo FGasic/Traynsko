@@ -130,9 +130,11 @@ export function Board({ theme, coords, onReady, config, flash, active = true }: 
     };
   }, []);
 
-  // coming back to the board: rebuild it from state so it is always exact
+  // coming back to the board: rebuild it from state so it is always exact, before anything moves on it and once it has settled
   useEffect(() => {
-    if (active) requestAnimationFrame(() => heal(true));
+    if (!active) return;
+    heal(true);
+    requestAnimationFrame(() => heal(true));
   }, [active]);
 
   const firstCoords = useRef(true);

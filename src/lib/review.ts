@@ -11,7 +11,8 @@
  * sleep and woken up. What the player sees of it is in the README.
  */
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
-import { isFault, type SavedReview, type Sign } from '../../shared/review';
+import { cyrb53 } from '../../shared/atlas';
+import { isFault, SLIGHT, type SavedReview, type Sign } from '../../shared/review';
 import type { GameRecord } from '../../shared/types';
 import type { Deep, PvLine } from './engine';
 import { maiaElo, type PolicyMove } from './maia';
@@ -44,12 +45,14 @@ export function positionAt(g: Pick<ReviewGame, 'sans' | 'startFen'>, ply: number
 /** A score for the side that moves: centipawns, and the result Stockfish expects with best play (wins, draws, losses). */
 export interface Score { cp: number; wdl: [number, number, number] }
 export type Fault = '?!' | '?' | '??';
-/** Centipawns: up to `slight` a move is good; up to `bad` it is dubious. */
-export const SLIGHT = 20, BAD = 60;
+/** Centipawns: up to `SLIGHT` a move is good; up to here, dubious. */
+export const BAD = 60;
 /** … and up to here it is as good as the best. */
 export const SAME = 5;
 /** … and a move that seems to give up more than the first and less than the second is searched side by side with the best one. */
 const CLOSE = 12, CLEAR = 100;
+/** From here on, one side is winning. */
+const WON = 150;
 /** What the result is worth to who moves, 0 to 1. */
 const worth = (s: Score) => s.wdl[0] + s.wdl[1] / 2;
 
@@ -64,7 +67,7 @@ export function faultOf(best: Score, played: Score): Fault | null {
   if (loss <= SLIGHT || best.cp <= -400 || played.cp >= 400) return null;
   if (loss > BAD && drop >= 0.35) return '??';
   if (loss > BAD && (drop >= 0.03 || loss >= 300)) return '?';
-  return loss >= 150 || drop >= (best.cp <= -150 || played.cp >= 150 ? 0.03 : 0.01) ? '?!' : null;
+  return loss >= 150 || drop >= (best.cp <= -WON || played.cp >= WON ? 0.03 : 0.01) ? '?!' : null;
 }
 
 /* ---------------- sacrifices ---------------- */
@@ -140,6 +143,8 @@ export function routesOf(fen: string, answers: string[][][], plies = 13): Route[
 /* ---------------- the game ---------------- */
 
 export type ReviewGame = Pick<GameRecord, 'sans' | 'clocks' | 'linePlies' | 'userColor' | 'botElo' | 'timeControl' | 'startFen'>;
+/** A game, however it is opened: its moves and its clocks (in whole seconds: the log keeps them rounded). */
+export const gameKey = (g: Pick<ReviewGame, 'sans' | 'clocks'>): string => cyrb53([...g.sans, ...g.clocks.map((c) => Math.floor(Math.max(0, Math.round(c)) / 1000))].join(' '), 7);
 
 /** A move of the game after the line, and what is known about it. */
 export interface Ply {
@@ -282,6 +287,7 @@ export class Review {
     this.pool = null;
     this.coming.clear(); this.asked.clear(); this.busy.clear();
     this.planning = false;
+    this.asking = Promise.resolve();
   }
   /** After a failure: once more. */
   retry() { if (this.failed) { this.failed = false; this.sleep(); this.emit(); this.finish(); } }
@@ -465,8 +471,9 @@ export class Review {
   private async judge(p: Ply, best: Eval, played: Eval) {
     const live = this.here(), loss = Math.max(0, best.cp - played.cp), fault = faultOf(best, played), ev = white(played.cp, p.mover);
     let sign: Sign | '' = fault ?? '';
-    if (fault && loss > BAD) {
-      // the rival had just failed, and this gives back what it was worth: a chance that was not taken
+    if (fault && loss > BAD && best.cp > -WON) {
+      // the rival had just failed, and this gives back what it was worth: a chance that was not taken (in a game that is
+      // lost either way there was none)
       const q = this.ply(p.i - 1);
       if (q) {
         const before = await this.at(q.i, this.said.get(p.i)?.some((s) => s.u === p.u) ? PRIO.said : undefined), then = flip(await this.at(p.i), q.u);
@@ -523,9 +530,9 @@ export class Review {
 
   /* ---- the signs of praise ---- */
 
-  /** One question at a time: a slow device would give up on a long queue. */
+  /** One question at a time: a slow device would give up on a long queue. What was asked before a sleep is dropped. */
   private policy(fens: string[]): Promise<PolicyMove[]> {
-    const p = this.asking.then(() => this.deps.policy(fens.slice(-8), maiaElo(this.g.botElo)));
+    const live = this.here(), p = this.asking.then(() => { live(); return this.deps.policy(fens.slice(-8), maiaElo(this.g.botElo)); });
     this.asking = p.catch(() => {});
     return p;
   }
@@ -536,7 +543,7 @@ export class Review {
    * is a mistake, and interesting when few would think of it and the natural answer fails.
    */
   private async praise(p: Ply) {
-    const live = this.here();
+    const live = this.here(), me = this.epoch;
     this.praising++;
     try {
       const c = new Chess(p.fen), rest = c.moves({ verbose: true }).map(uciOf).filter((u) => u !== p.u);
@@ -561,7 +568,8 @@ export class Review {
     } catch (e) {
       // without Maia there is no praise, and everything else stands
       if (e !== SLEEP) console.warn('[Traynsko] review, praise:', e);
-      else this.praised.delete(p.i);
+      // put to sleep halfway: again when it wakes up, or now if it already has
+      else if (me !== this.epoch) { this.praised.delete(p.i); if (this.pool) this.close(); }
     } finally { this.praising--; if (!this.praising) this.emit(); }
   }
   private sign(p: Ply, s: Sign) { p.sign = s; for (const x of this.said.get(p.i) ?? []) this.same(p, x); this.emit(); }
@@ -575,7 +583,7 @@ export class Review {
     const said = Object.fromEntries([...this.said].flatMap(([i, l]) => { const x = l.filter((s) => s.sign !== undefined && s.u !== this.ply(i)!.u); return x.length ? [[String(i), x.map((s) => [s.u, s.ev!, s.sign!])]] : []; })) as SavedReview['said'];
     return {
       v: 1, d: Math.max(...this.plies.map((p) => p.d!)), from: this.g.linePlies, ev: this.plies.map((p) => p.ev!),
-      sg: by((p) => p.sign || null), best: by((p) => (p.loss! > (p.mine ? SAME : SLIGHT) ? [p.best!.u, p.best!.ev] as [string, number] : null)),
+      sg: by((p) => p.sign || null), best: by((p) => ((p.mine ? p.best!.u !== p.u : p.loss! > SLIGHT) ? [p.best!.u, p.best!.ev] as [string, number] : null)),
       ...(Object.keys(said!).length ? { said } : {}),
       ...(this.plan?.length ? { plan: this.plan.map((r) => [r.piece, r.path.join(''), r.c, r.n]) } : {}),
       ...(this.first?.pv?.length && this.first.best?.pv.length ? { pv: [this.first.pv.slice(0, 9).join(' '), this.first.best.pv.slice(0, 9).join(' ')] } : {}),
@@ -585,7 +593,8 @@ export class Review {
   private recall(s: SavedReview) {
     this.over = true;
     this.plies.forEach((p, k) => {
-      const b = s.best[p.i], ev = s.ev[k], side = p.mover === 'w' ? 1 : -1;
+      // none on a move of the player: they played it themselves
+      const ev = s.ev[k], b = s.best[p.i] ?? (p.mine ? [p.u, ev] : undefined), side = p.mover === 'w' ? 1 : -1;
       Object.assign(p, { ev, sign: s.sg[p.i] ?? '', d: s.d, loss: b ? Math.max(0, side * (b[1] - ev)) : 0, ...(b ? { best: { u: b[0], san: sanOf(p.fen, b[0]) ?? '?', ev: b[1], pv: [b[0]] } } : {}) });
       this.praised.add(p.i);
     });

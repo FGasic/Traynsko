@@ -66,8 +66,19 @@ tab = lambda page, i: page.locator('#rv-pages button').nth(i)
 text = lambda page: page.locator('.rv-panel').inner_text().replace('\n', ' ')
 ideas = lambda page: page.evaluate("() => [...document.querySelectorAll('.rv-idea')].map((e) => ({ move: e.querySelector('.rv-mv').innerText, ev: e.querySelector('.rv-ev').innerText, sign: e.querySelector('.sg')?.firstChild.data ?? null }))")
 
+def walk(page, tag):
+    """Every moment of «Tus ideas», with its best move shown, up to the game."""
+    n = 0
+    while page.locator('.rv-idea').count():
+        name = page.locator('.rv-panel h2').inner_text(); page.get_by_role('button', name='Ver la mejor').click(); page.wait_for_timeout(250)
+        check(page.locator('.rv-tag', has_text='la mejor').count() == 1, f'{tag}: the best move at {name}: {ideas(page)}')
+        page.locator('.rv-main').click(); page.wait_for_timeout(500); n += 1
+    check(page.locator('.rv-moves').count() == 1 and page.locator('.guard').count() == 0, f'{tag}: every moment can be gone through, up to the game ({n})')
+    return n
+
 def new_page(b, errs, w, h, depth=12):
     ctx = new_context(b, w, h); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
+    page.on('console', lambda m: errs.append(m.text[:200]) if m.type == 'error' and 'TypeError' in m.text else None)   # a screen that breaks says so there
     page.add_init_script(f'window.__reviewDepth = {depth};')   # the verdicts are the same work, only shallower
     return ctx, page
 
@@ -127,11 +138,13 @@ with sync_playwright() as p:
     check(page.locator('.viewer-moves .sg-lose').count() == 1 and page.locator('.viewer-moves .rv-ev').count() == 2, 'a saved game keeps its signs and its scores'); page.screenshot(path=f'{SHOTS}/rv-log.png')
     check(page.evaluate('() => document.scrollingElement.scrollWidth - innerWidth') <= 0, 'and fits')
     page.locator('.viewer-analyse .btn.primary').click(); page.wait_for_selector('.rv-idea'); page.wait_for_timeout(200)
-    check(page.evaluate(DONE) and len(ideas(page)) >= 3, f'its review opens as it was left, with what they considered {ideas(page)}'); ctx.close()
+    check(page.evaluate(DONE) and len(ideas(page)) >= 3, f'its review opens as it was left, with what they considered {ideas(page)}'); walk(page, 'opened again')
+    tab(page, 2).click(); page.wait_for_selector('.rv-panel .save-msg.good', timeout=15000)
+    check('Ya van' not in text(page), 'and its fault is not counted twice'); ctx.close()
 
     # 3. a long game: the longest think, closing halfway, a failed save, every sign
     ctx, page = new(1280, 800) if not QUICK else new(393, 852); touch = QUICK
-    add('long', think=(3, 75)); enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title'])
+    add('long', think=(0, 75)); enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title'])
     page.wait_for_selector('.rv-idea', timeout=60000); page.wait_for_timeout(300)
     check('1:15' in page.locator('.rv-panel h2').inner_text(), f'it asks about the longest think while it looks for the faults «{page.locator(".rv-panel h2").inner_text()}»')
     u = page.evaluate("() => { const j = window.__review, m = j.moments().find((x) => x.why === 'think'); return m && j.ply(m.i).fen; }")
@@ -158,6 +171,14 @@ with sync_playwright() as p:
         page.unroute('**/api/findings'); page.get_by_role('button', name='Reintentar').click(); page.wait_for_selector('.rv-panel .save-msg.good', timeout=10000)
         check('cuando la ganes' in text(page), 'and can be tried again; the card is still to be won')
     ctx.close()
+    # … and the same game from the log: its moments include a good move, where more can be considered
+    ctx, page = new(393, 852); enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title']); page.wait_for_selector('.rv-idea'); page.wait_for_timeout(300)
+    good = page.evaluate("() => { const j = window.__review, m = j.moments().find((x) => x.why === 'think'), x = j.ply(m.i); return { done: j.done, asked: j.memo.cur.i === m.i, best: x.best.u === x.u, sign: x.sign, fen: x.fen, u: x.u }; }")
+    check(good['done'] and good['asked'] and good['best'], f'the long game, opened from the log: the longest think was a good move {good}')
+    had = len(ideas(page)); move(page, next(m.uci() for m in reversed(list(chess.Board(good['fen']).legal_moves)) if not m.promotion and m.uci() != good['u'] and m.uci() != alt), True)
+    page.wait_for_function('(n) => document.querySelectorAll(".rv-idea .rv-ev").length > n && !document.querySelector(".rv-idea .spinner")', arg=had, timeout=60000)
+    check('…' not in [x['ev'] for x in ideas(page)], f'and another move gets its score there {ideas(page)}')
+    check(walk(page, 'long, from the log') >= 2, 'with more than one moment'); ctx.close()
 
     # 4. nothing to look at, and nothing wrong
     add('clean'); add('clean', 'Solo la línea', len(GAMES['clean']['line'].split(' ')))

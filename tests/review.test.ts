@@ -3,11 +3,11 @@
 // server that keeps it all, the PGN with its signs and the link to Lichess.
 import { Chess } from 'chess.js';
 import { addFinding, cleanFinding, FINDINGS, findingId, findingsOf, type Finding, type NewFinding } from '../shared/findings';
-import { cleanReview, isFault } from '../shared/review';
+import { cleanReview, isFault, keptMark } from '../shared/review';
 import { lineFingerprint } from '../shared/atlas';
 import type { Deep, PvLine } from '../src/lib/engine';
 import { Pool, type Searcher } from '../src/lib/pool';
-import { after, faultOf, label, offered, positionAt, Review, routesOf, sanOf, sansOf, TRUTH, type ReviewGame, type Score } from '../src/lib/review';
+import { after, faultOf, gameKey, label, offered, positionAt, Review, routesOf, sanOf, sansOf, TRUTH, type ReviewGame, type Score } from '../src/lib/review';
 import { gameToPgn, lichessAnalysis } from '../src/lib/pgnOut';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
@@ -232,6 +232,13 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(back.said.get(27)!.map((s) => s.san).join() === 'Ng4,Qa6' && back.said.get(27)![0].ev === 97, 'the move played always goes first');
   check(JSON.stringify(back.save()) === JSON.stringify(saved), 'and it would be kept the same');
   check(make(BOOK, people(), { ...GAME, linePlies: 20 }, 2, clean).done === false, 'the review of another line is not this game\'s');
+  // the moments include good moves too (the longest think): there is a best one to show, and to measure others against, there as well
+  check(Object.keys(saved.best).join() === '27' && back.plies.filter((p) => p.mine).map((p) => p.best!.san).join() === 'Qb6,Rfb8,Ne8', 'where the best move was the one played, none is kept, and none is missing when it is opened');
+  back.consider(23, 'd8b6'); back.consider(23, 'd8a5');
+  await until(back, () => back.said.get(23)![1].sign !== undefined || back.failed);
+  check(!back.failed && back.said.get(23)!.map((s) => `${s.san}${s.sign}`).join() === 'Qb6,Qa5', 'and more moves can be considered there');
+  check([...SANS.keys()].map((i) => keptMark(saved, i, i % 2 === 1) ?? '·').slice(20).join(' ') === '· · · ok · ok · ?', 'in the log: a tick on the good ones of the player, nothing on the rival\'s nor on the line');
+  check(keptMark({ ...saved, sg: {}, best: { 23: ['d8a5', 18], 25: ['d7e5', -22] } }, 23, true) === 'ok' && keptMark({ ...saved, sg: {}, best: { 25: ['d7e5', -22] } }, 25, true) === null, 'a tick up to twenty hundredths from the best, as in the review itself');
   check(back.isOf(GAME) && !back.isOf({ ...GAME, sans: SANS.slice(0, 27) }) && !back.isOf({ ...GAME, sans: [...SANS, 'h3'] }), 'nor is one that began like it');
 
   /* ---------- a chance that was not taken ---------- */
@@ -246,6 +253,11 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   await until(job, () => job.done);
   check(job.ply(25)!.sign === '??', 'one that ends up worse than before it is a fault of its own');
   job.sleep();
+  job = make({ ...BOOK, val: { [key(FENS[24])]: 540, [key(FENS[25])]: 380, [key(FENS[26])]: 535, [key(FENS[27])]: 535, [key(FENS[28])]: 535 }, best: { ...BOOK.best, [key(FENS[24])]: 'h2h3', [key(FENS[25])]: 'd7e5' } });
+  job.finish();
+  await until(job, () => job.done);
+  check(job.ply(25)!.sign === '?!', `in a game that was lost either way there was no chance to miss (${job.ply(25)!.sign})`);
+  job.sleep();
 
   /* ---------- good moves that few would find ---------- */
   const only: Book = { best: BOOK.best, rest: { [key(FENS[23])]: 140 } };
@@ -255,6 +267,19 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(job.ply(23)!.sign === '!' && job.first === null && job.plan === null, 'the only good move, and not the one most would play');
   check(job.moments().length === 0, 'without faults or long thinks there is nothing to ask');
   job.sleep();
+  // closed while Maia was being asked, and opened again before it answered: nothing is lost, and what nobody waits for is not asked
+  {
+    const crowd = people({ [key(FENS[23])]: { d8b6: 0.2, d8a5: 0.5 } }), held: (() => void)[] = [];
+    let asked = 0;
+    const j = make(only, (fens) => { asked++; return new Promise((r) => { held.push(() => r(crowd(fens))); }); });
+    j.finish();
+    await until(j, () => j.settled === j.total && held.length > 0);
+    j.sleep(); j.finish();
+    for (let i = 0; i < 60 && !j.done; i++) { held.splice(0).forEach((go) => go()); await tick(); }
+    check(j.done && j.ply(23)!.sign === '!', `closed and opened again at once: its sign of praise is still there (${j.done} «${j.ply(23)!.sign}»)`);
+    check(asked <= 5, `and Maia is asked once more at most (${asked})`);
+    j.sleep();
+  }
   job = make(only, people({ [key(FENS[23])]: { d8b6: 0.8 } }));
   job.finish();
   await until(job, () => job.done);
@@ -379,6 +404,9 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(findingId(F) === findingId({ ...F, base: F.base.replace(/ \d+ \d+$/, ' 9 40'), elo: 1900, v: 9 } as NewFinding) && findingId(F) !== findingId(T), 'the same position and move: the same finding, whatever the clock of moves');
   const one = addFinding(null, F, '2027-01-01'), two = addFinding(one, { ...F, v: 4 }, '2027-02-01');
   check(one.n === 1 && two.n === 2 && two.first === '2027-01-01' && two.last === '2027-02-01' && two.v === 4 && two.id === one.id, 'found again: it counts, and the newest analysis stays');
+  const fresh = addFinding(null, { ...F, game: gameKey(GAME) }, '2027-01-01'), reopened = addFinding(fresh, { ...F, v: 4, game: gameKey({ ...GAME, clocks: GAME.clocks.map((c) => c + 0.3) }) }, '2027-02-01'), another = addFinding(reopened, { ...F, game: gameKey({ ...GAME, clocks: GAME.clocks.map((c) => c - 3000) }) }, '2027-03-01');
+  check(reopened.n === 1 && reopened.v === 4 && reopened.last === '2027-01-01' && another.n === 2 && another.last === '2027-03-01' && another.games!.length === 2 && !('game' in another), 'the same game opened again does not count twice; another one does, even with the same moves');
+  check([...Array(20).keys()].reduce<Finding | null>((f, i) => addFinding(f, { ...F, game: `partida${i}` }, '2027-01-01'), null)!.games!.length === FINDINGS.games && !('game' in cleanFinding({ ...F, game: '<b>' })!), 'and only the last games are kept');
   const list: Finding[] = [{ ...one, id: 'a', v: 1 }, { ...one, id: 'b', v: 5 }, { ...one, id: 'c', n: 3, v: 0 }, { ...one, id: 'd', card: 'otra' }];
   check(findingsOf(list, card).map((x) => x.id).join('') === 'cba' && findingsOf(null, card).length === 0, 'a card shows first what comes back most, then what is worth most');
 
@@ -396,6 +424,9 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   check(res.status === 200 && res.body.finding.id === findingId(F) && res.body.finding.n === 1 && res.body.finding.rsan === 'Ne8', 'server: kept with its own id and count');
   res = await call('POST', '/api/findings', { finding: F }, t1, u1);
   check(res.body.finding.n === 2 && (await call('GET', '/api/findings', {}, t1, u1)).body.findings.length === 1, 'server: found again, counted');
+  for (let i = 0; i < 2; i++) res = await call('POST', '/api/findings', { finding: { ...F, game: gameKey(GAME) } }, t2, u2);
+  check(res.body.finding.n === 1 && res.body.finding.games.join() === gameKey(GAME), 'server: twice from the same game, counted once');
+  await call('DELETE', '/api/findings/' + findingId(F), {}, t2, u2);
   check((await call('GET', '/api/findings', {}, t2, u2)).body.findings.length === 0, 'server: each account has its own');
   check((await call('GET', '/api/findings', {}, t1)).status === 401 && (await call('POST', '/api/findings', { finding: { kind: 'x' } }, t1, u1)).status === 400, 'server: an account is needed; nonsense is refused');
   await call('POST', '/api/findings', { finding: T }, t1, u1);

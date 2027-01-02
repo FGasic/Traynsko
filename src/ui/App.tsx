@@ -707,35 +707,44 @@ export function App() {
   /** the review in hand: one at a time, kept (with what the player said) until another game takes its place */
   const revRef = useRef<{ job: Review; gameId?: string; kept?: string } | null>(null);
   const [rev, setRev] = useState<{ game: NewGame; job: Review } | null>(null);
-  const revOpen = useRef(false);
+  const revOpen = useRef(false), onOpen = useRef<(() => void)[]>([]);
   revOpen.current = !!rev;
+  /** Maia, for a review. Nobody downloads it for a review that has not been opened. */
+  async function crowd(fens: string[], elo: number) {
+    const net = maiaRef.current?.state;
+    if (net !== 'ready' && net !== 'loading' && !revOpen.current) await new Promise<void>((r) => onOpen.current.push(r));
+    return (await maia().policy(fens, elo, elo, 120_000)).moves;
+  }
   function reviewOf(g: ReviewGame, from?: GameRecord): Review {
     const had = revRef.current;
     // the same one: that game of the log, or the one on the board with more moves (not another that began like it)
     if (had && (from && had.gameId ? had.gameId === from.id : from || had.gameId ? had.job.isOf(g) : had.job.sameAs(g))) { had.job.follow(g); if (from) had.gameId = from.id; return had.job; }
     had?.job.sleep();
-    const job = new Review(g, {
-      engine: () => new Engine(), engines: spare().all, depth: (window as any).__reviewDepth,
-      policy: async (fens, elo) => (await maia().policy(fens, elo, elo, 120_000)).moves,
-    }, from?.review);
+    const job = new Review(g, { engine: () => new Engine(), engines: spare().all, depth: (window as any).__reviewDepth, policy: crowd }, from?.review);
     revRef.current = { job, gameId: from?.id, ...(from?.review ? { kept: JSON.stringify(from.review) } : {}) };
     job.subscribe(keepReview);
     (window as any).__review = job;   // read by the automated checks
     return job;
   }
+  /** The screen has the review of another game: the one on the board waits for its turn. */
+  const taken = (g: ReviewGame) => revOpen.current && !!revRef.current && !revRef.current.job.sameAs(g);
   /** A game goes on: its review follows it, on the player's time and with the engines the device can spare. */
-  const playing = (g: ReviewGame, mine: boolean) => reviewOf(g).during(mine ? spare().meanwhile : 0);
+  const playing = (g: ReviewGame, mine: boolean) => { if (!taken(g)) reviewOf(g).during(mine ? spare().meanwhile : 0); };
   /** A game is over: its review goes on while the result is read, two minutes at most unless it is opened. Null: on to the next one. */
   const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function gameOver(g: NewGame | null) {
     clearTimeout(restTimer.current);
-    if (g) {
+    if (g && !taken(g)) {
       const job = reviewOf(g);
       job.finish();
       restTimer.current = setTimeout(() => { if (!revOpen.current) job.sleep(); }, 120_000);
-    } else if (!revOpen.current && revRef.current) { revRef.current.job.sleep(); revRef.current = null; }
+    } else if (!g && !revOpen.current && revRef.current) { revRef.current.job.sleep(); revRef.current = null; }
   }
-  const openReview = (g: NewGame, from?: GameRecord) => setRev({ game: g, job: reviewOf(g, from) });
+  function openReview(g: NewGame, from?: GameRecord) {
+    setRev({ game: g, job: reviewOf(g, from) });
+    revOpen.current = true;
+    onOpen.current.splice(0).forEach((go) => go());
+  }
   /** A finished review stays with its game, once it is in the log. */
   function keepReview() {
     const r = revRef.current;
