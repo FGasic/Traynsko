@@ -106,6 +106,11 @@ export const prefs = {
   /** the Biblioteca's order of the lines: the player's, «Más probable» or «Más fuerte» */
   libSort: (worldId: string) => { const v = get<Record<string, string>>('libSort', {})[worldId]; return v === 'prob' || v === 'eval' || v === 'mine' ? v : null; },
   saveLibSort: (worldId: string, v: 'mine' | 'prob' | 'eval') => put('libSort', { ...get<Record<string, string>>('libSort', {}), [worldId]: v }),
+  /** «Analizar con Trayner»: a device where a whole game takes too long, and how many games in a row nobody opened it for */
+  slow: () => get<boolean>('slow', false),
+  saveSlow: (v: boolean) => put('slow', v || null),
+  unread: () => get<number>('unread', 0),
+  saveUnread: (n: number) => put('unread', n || null),
   /** Trayner's latest rivals on this device, newest first (so a name doesn't come back soon). */
   recentRivals: () => get<string[]>('rivals', []),
   saveRecentRivals: (list: string[]) => put('rivals', list),

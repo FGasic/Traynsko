@@ -2298,16 +2298,17 @@ button.acard { cursor: pointer; }
 .pip.na { height: 4px; width: 14px; border-radius: 2px; background: rgba(189, 180, 156, 0.5); }
 
 /* the signs of a move, and the tick of a good one */
-.sg { display: inline-grid; place-items: center; flex: none; min-width: 21px; height: 21px; padding: 0 2px; border-radius: 11px; font: 700 13px/1 Arial, Helvetica, sans-serif; letter-spacing: -.02em; color: #fff; background: var(--c); }
+.sg { position: relative; display: inline-grid; place-items: center; flex: none; min-width: 21px; height: 21px; padding: 0 2px; border-radius: 11px; font: 700 13px/1 Arial, Helvetica, sans-serif; letter-spacing: -.02em; color: #fff; background: var(--c); }
 .sg-brill { --c: #1f9a8d; } .sg-great { --c: #3f7fc4; } .sg-inter { --c: #8665c9; } .sg-good { --c: #4f8f3f; }
 .sg-slight { --c: #e3bd2f; color: #241a02; } .sg-bad { --c: #ea8a35; color: #241002; } .sg-lose { --c: #d23c2e; } .sg-miss { --c: #c94863; font-size: 11px; }
 
 .rv-backdrop { z-index: 46; }
-.rv { background: var(--bg); height: min(calc(100dvh - 32px), 880px); }
+.rv { background: var(--bg); width: min(1240px, 100%); height: min(calc(100dvh - 32px), 960px); }
 .rv .viewer-head { background: var(--panel-grad); }
 .rv .viewer-title h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-tabs { flex: none; }
-.rv-body { --vb: min(calc(100dvh - 190px), 600px); display: grid; grid-template-columns: calc(var(--vb) + 20px) minmax(300px, 1fr); gap: 20px; padding: 16px; align-items: start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* on a computer everything is in sight: the board as tall as the window allows, and the moves scroll in the panel */
+.rv-body { --vb: clamp(300px, min(calc(100dvh - 238px), calc(100vw - 480px)), 722px); flex: 1 1 auto; display: grid; grid-template: minmax(0, 1fr) / calc(var(--vb) + 20px) minmax(300px, 1fr); gap: 20px; padding: 16px; min-height: 0; overflow: hidden; }
 .rv-board { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .rv-board.is-off { display: none; }
 .rv-play { display: grid; grid-template-columns: 12px var(--vb); gap: 8px; }
@@ -2316,9 +2317,41 @@ button.acard { cursor: pointer; }
 .rv-bar.flip i { bottom: auto; top: 0; }
 .rv-nav { display: flex; align-items: center; justify-content: center; gap: 6px; }
 .rv-nav p { flex: 1 1 auto; min-width: 0; margin: 0; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 16.5px; line-height: 1.2; font-weight: 700; font-variant-numeric: lining-nums; white-space: nowrap; overflow: hidden; }
-.rv-nav .nav-btn:disabled { opacity: .35; cursor: default; }
+.nav-btn:disabled, .nav-btn:disabled:hover { opacity: .35; cursor: default; background: rgba(8, 16, 30, 0.5); border-color: var(--hair); }
 
-.rv-panel { gap: 12px; min-width: 0; font-variant-numeric: lining-nums; }
+/* the milestones: from one sign to the next. Theirs go above the line and the rival's below it */
+.hitos { display: flex; align-items: stretch; gap: 6px; min-width: 0; height: 42px; }
+.hitos .nav-btn i { font-style: normal; font-size: 11px; }
+.hitos .nav-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 7px; width: auto; min-width: 82px; max-width: none; height: auto; padding: 0 12px; font-size: 15px; font-weight: 700; white-space: nowrap; }
+.hitos-strip { position: relative; flex: 1 1 0; min-width: 0; display: flex; gap: 2px; padding: 0 4px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; border: 1px solid var(--hair-soft); border-radius: 3px; background: linear-gradient(var(--hair-soft), var(--hair-soft)) center / 100% 1px no-repeat, rgba(4, 10, 22, 0.6); }
+.hitos-strip::-webkit-scrollbar { display: none; }
+.hitos-strip.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 30px); mask-image: linear-gradient(90deg, transparent, #000 30px); }
+.hitos-strip.more-r { -webkit-mask-image: linear-gradient(270deg, transparent, #000 30px); mask-image: linear-gradient(270deg, transparent, #000 30px); }
+.hitos-strip.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 30px calc(100% - 30px), transparent); mask-image: linear-gradient(90deg, transparent, #000 30px calc(100% - 30px), transparent); }
+/* the saved game, once it has signs: room for them under the board */
+.signed .viewer-body { --vb: min(calc(100dvh - 262px), 600px); }
+.signed .viewer-side { max-height: calc(var(--vb) + 104px); }
+@media (max-width: 900px) and (orientation: portrait) {
+  .signed .viewer-body { --vb: min(calc(100vw - 24px), calc(100dvh - 336px), 640px); }
+  .signed .viewer-side { max-height: none; }
+  .signed .viewer-moves { height: clamp(112px, calc(100dvh - var(--vb) - 246px), 360px); }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .signed .viewer-body { --vb: calc(100dvh - 112px); }
+  .signed .viewer-side { max-height: calc(var(--vb) + 48px); }
+  .viewer-board .hitos { display: none; }
+}
+.hitos-strip::before, .hitos-strip::after { content: ""; margin: auto; }
+.hitos-strip button { flex: none; width: 32px; display: grid; justify-items: center; align-items: end; padding: 2px 0; border: 0; border-radius: 3px; background: none; cursor: pointer; }
+.hitos-strip .hito-own { align-items: start; }
+.hitos-strip button:hover { background: var(--gold-soft); }
+.hitos-strip .current, .hitos-strip .current:hover { background: rgba(220, 183, 94, 0.24); box-shadow: inset 0 0 0 1px var(--gold); }
+.hitos-strip .sg { box-shadow: 0 0 0 2px #0a1326; }
+.hitos-strip > span { align-self: center; padding: 0 8px; background: #0a1326; font-size: 14px; color: var(--text-mute); white-space: nowrap; }
+
+.rv-panel { --tall: 100%; gap: 12px; min-width: 0; min-height: 0; max-height: var(--tall); align-self: start; overflow-y: auto; overscroll-behavior: contain; font-variant-numeric: lining-nums; }
+.rv-panel.fit { align-self: stretch; }
+.rv-panel > * { flex: none; }
 .rv-panel h2 { font-size: 20px; font-weight: 700; color: var(--gold-hi); line-height: 1.25; letter-spacing: .02em; text-wrap: balance; }
 .rv-panel h2 .sg { vertical-align: 2px; margin-left: 2px; }
 .rv-panel p { margin: 0; line-height: 1.42; text-wrap: pretty; }
@@ -2331,11 +2364,16 @@ button.acard { cursor: pointer; }
 .linky { border: 0; background: none; padding: 2px 0; margin: -2px 0; color: var(--gold-hi); font-weight: 700; text-decoration: underline; text-decoration-color: var(--gold-mid); text-underline-offset: 3px; cursor: pointer; }
 
 /* what else they looked at, each with its score */
+.rv-spots { display: flex; flex-wrap: wrap; gap: 6px; }
+.rv-spots button { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 3px 11px; border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.45); font-size: 15px; color: var(--text-dim); cursor: pointer; }
+.rv-spots button:hover { border-color: var(--gold); }
+.rv-spots .current { background: rgba(220, 183, 94, 0.2); border-color: var(--gold); color: var(--gold-hi); }
 .rv-ideas { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
 .rv-ideas li { display: flex; align-items: center; gap: 2px; }
 .rv-idea { flex: 1; min-width: 0; display: grid; grid-template-columns: 24px auto minmax(0, 1fr) auto minmax(54px, auto); align-items: center; gap: 9px; min-height: 46px; padding: 5px 12px; border: 1px solid var(--hair-soft); border-radius: 4px; background: rgba(4, 10, 22, 0.55); text-align: left; font-size: 17.5px; cursor: pointer; }
 .rv-idea:hover { border-color: var(--gold); }
 .rv-ideas .played .rv-idea { background: rgba(20, 84, 130, 0.28); }
+.rv-ideas .rv-idea.current { border-color: var(--gold); background: rgba(220, 183, 94, 0.2); }
 .rv-mark { display: grid; place-items: center; }
 .rv-tag { color: var(--text-dim); font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-depth { color: var(--text-mute); font-size: 13px; white-space: nowrap; }
@@ -2346,16 +2384,18 @@ button.acard { cursor: pointer; }
 .rv-say { min-height: 3em; }
 .rv-say .rv-san { margin-right: 4px; font-size: 17.5px; color: var(--gold-hi); }
 .rv-engine { display: grid; gap: 2px; padding: 8px 10px; border-radius: 4px; background: rgba(4, 10, 22, 0.6); border: 1px solid var(--hair-soft); }
+.rv-engine-head .spinner { align-self: center; margin-left: auto; }
 .rv-engine-head { display: flex; align-items: baseline; gap: 10px; color: var(--text-mute); font-size: 13.5px; }
 .rv-engine-head b { font-size: 21px; line-height: 1.15; color: var(--gold-hi); font-variant-numeric: lining-nums tabular-nums; }
 .rv-engine ol { list-style: none; margin: 0; padding: 0; }
 .rv-engine li { border-top: 1px solid var(--line); min-height: 31px; }
 .rv-engine li button { display: grid; grid-template-columns: 50px minmax(0, 1fr); align-items: center; width: 100%; min-height: 30px; padding: 2px 0; border: 0; background: none; text-align: left; font-size: 15px; line-height: 1.2; cursor: pointer; }
 .rv-engine li b { font-variant-numeric: lining-nums tabular-nums; }
+.rv-engine .soft b { font-weight: 500; color: var(--text-mute); }
 .rv-engine li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); }
 .rv-engine li button:hover span { color: var(--gold-hi); }
-.rv-panel.fit { height: calc(var(--vb) + 54px); }
-.rv-moves { flex: 1 1 auto; min-height: 150px; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; border-radius: 4px; background: rgba(4, 10, 22, 0.6); border: 1px solid var(--hair-soft); font-variant-numeric: lining-nums tabular-nums; }
+.rv-panel .rv-moves { flex: 1 1 0; min-height: 150px; }
+.rv-moves { position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0; border-radius: 4px; background: rgba(4, 10, 22, 0.6); border: 1px solid var(--hair-soft); font-variant-numeric: lining-nums tabular-nums; }
 .rv-line { display: block; width: 100%; min-height: 34px; padding: 4px 12px; border: 0; background: none; text-align: left; font-size: 14.5px; color: var(--text-mute); cursor: pointer; }
 .rv-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr); }
 .rv-row .mno { align-self: center; text-align: right; padding-right: 6px; }
@@ -2371,12 +2411,14 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
 .rv-others button { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 2px 9px; border: 0; border-radius: 3px; background: rgba(20, 84, 130, 0.28); font-size: 14.5px; color: var(--text-dim); }
 .rv-others i { font-style: normal; color: var(--text-mute); }
 .rv-others .sg { min-width: 17px; height: 17px; font-size: 10.5px; }
+.rv-foot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 4px 16px; }
 .rv-tally { display: grid; gap: 6px; }
-.rv-tally p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 15px; }
-.rv-tally p > span:first-child { min-width: 62px; color: var(--text-dim); }
+/* whose they are stays on its own column when the signs take two rows */
+.rv-tally p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-left: 74px; font-size: 15px; }
+.rv-tally p > span:first-child { width: 62px; margin-left: -74px; color: var(--text-dim); }
 .rv-tally em { font-style: normal; color: var(--text-mute); }
 .rv-count { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; }
-.rv-legend-btn { justify-self: start; align-self: flex-start; font-weight: 500; font-size: 15px; color: var(--text-dim); min-height: 32px; }
+.rv-legend-btn { font-weight: 500; font-size: 15px; color: var(--text-dim); min-height: 32px; }
 .rv-legend { margin: 0; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 7px 10px; align-items: center; font-size: 15px; line-height: 1.3; color: var(--text-dim); }
 .rv-legend dt, .rv-legend dd { margin: 0; }
 
@@ -2402,7 +2444,7 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
 .rv-people { padding-left: 12px; font-size: 15px; color: var(--text-dim); }
 .rv-people b { color: var(--text); }
 .rv-card { display: grid; place-items: center; min-width: 0; }
-.rv-flip { width: min(450px, 100%, calc(100dvh - 300px)); border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rv-flip { width: min(560px, 100%, calc(100dvh - 300px)); border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .rv-flip .acard { cursor: pointer; }
 .rv-flip .acard-sub { display: block; }
 
@@ -2439,16 +2481,17 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
   .rv-tabs { flex: 1 0 100%; padding-left: 6px; }
   .rv-tabs .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
   .rv-tabs .segmented button { padding-inline: 4px; min-height: 36px; }
-  .rv { height: 100dvh; }
-  .rv-body { --vb: min(calc(100vw - 42px), calc(100dvh - 330px), 620px); grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 10px; padding: 0 12px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .rv { width: 100%; height: 100dvh; }
+  .rv-body { --vb: min(calc(100vw - 42px), calc(100dvh - 366px), 620px); grid-template: none / minmax(0, 1fr); align-items: start; justify-items: center; gap: 10px; padding: 0 12px calc(20px + env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior: contain; }
   .rv-board { width: 100%; align-items: center; gap: 6px; padding: 10px 0 2px; background: var(--bg); z-index: 4; }
   .rv-play { grid-template-columns: 10px var(--vb); }
-  .rv-nav { width: min(100%, 460px); }
+  .rv-nav, .hitos { width: min(100%, 460px); }
+  .hitos { height: 38px; }
+  .hitos .nav-btn { min-width: 68px; padding: 0 9px; }
   .rv-nav .nav-btn { flex: 1 1 52px; }
   .rv-nav p { flex: 2 1 120px; }
-  .rv-panel { width: min(100%, max(calc(var(--vb) + 18px), 440px)); padding: 14px; }
-  .rv-panel.fit { height: auto; }
-  .rv-moves { max-height: none; overflow: visible; }
+  .rv-panel { --tall: none; min-height: auto; width: min(100%, max(calc(var(--vb) + 18px), 440px)); padding: 14px; overflow: visible; }
+  .rv-panel .rv-moves { flex: none; overflow: visible; }
   .rv-card { width: 100%; padding-top: 14px; }
   .rv-flip { width: min(350px, 82vw); }
 }
@@ -2462,12 +2505,16 @@ button.rv-cell:hover, .rv-others button:hover, .rv-line:hover { background: var(
   .rv-cell { padding-inline: 6px; gap: 4px; }
 }
 @media (orientation: landscape) and (max-height: 560px) {
-  .rv-body { --vb: calc(100dvh - 112px); gap: 14px; padding: 8px 12px; }
-  .rv-board { position: sticky; top: 0; gap: 4px; }
-  .rv-nav .nav-btn { height: 34px; }
-  .rv { height: 100dvh; }
-  .rv-panel { padding: 12px; }
-  .rv-panel.fit { height: auto; }
-  .rv-moves { max-height: none; overflow: visible; }
+  .rv-body { --vb: calc(100dvh - 112px); grid-template: none / calc(var(--vb) + 20px) minmax(0, 1fr); align-items: start; gap: 14px; padding: 8px 12px; overflow-y: auto; overscroll-behavior: contain; }
+  /* no height for two bars: both pairs of arrows share the one there is */
+  .rv-board { position: sticky; top: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .rv-play { grid-column: 1 / -1; }
+  .rv-nav:last-child { grid-column: 1 / -1; }
+  .rv-nav:not(:last-child) :is(p, .end), .hitos-strip { display: none; }
+  .rv-nav .nav-btn, .hitos { height: 34px; }
+  .hitos .nav-btn { flex: 1; min-width: 0; padding: 0 4px; gap: 5px; font-size: 13.5px; }
+  .rv { width: 100%; height: 100dvh; }
+  .rv-panel { --tall: none; min-height: auto; padding: 12px; overflow: visible; }
+  .rv-panel .rv-moves { flex: none; overflow: visible; }
   .rv-flip { width: min(100%, calc(100dvh - 164px)); }
 }

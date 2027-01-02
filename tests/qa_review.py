@@ -46,6 +46,9 @@ OVER = """() => { const w = innerWidth, body = document.querySelector('.rv-body'
 DONE = "() => window.__review && window.__review.done"
 def fits(page, tag):
     o = page.evaluate(OVER)
+    if page.viewport_size['width'] > 1000:
+        idle = page.evaluate("() => { const b = document.querySelector('.rv-body'); return b.scrollHeight - b.clientHeight; }")
+        check(idle <= 1, f'{tag}: on a computer everything is in sight, without a scroll bar for nothing ({idle})')
     cut = page.evaluate("() => [...document.querySelectorAll('.rv-tabs button, .rv .btn, .rv h2')].filter((b) => b.scrollWidth > b.clientWidth + 1 && !b.closest('.viewer-title')).map((b) => b.innerText)")
     check(o['page'] <= 0 and o['body'] <= 1 and not o['wide'] and not cut, f'{tag}: nothing wider than the screen, no word cut {o} {cut}')
 
@@ -66,6 +69,18 @@ tab = lambda page, i: page.locator('#rv-pages button').nth(i)
 text = lambda page: page.locator('.rv-panel').inner_text().replace('\n', ' ')
 ideas = lambda page: page.evaluate("() => [...document.querySelectorAll('.rv-idea')].map((e) => ({ move: e.querySelector('.rv-mv').innerText, ev: e.querySelector('.rv-ev').innerText, sign: e.querySelector('.sg')?.firstChild.data ?? null }))")
 
+LIFE = """() => { const r = document.querySelector('.rv'); if (!r) return 'closed'; return [r.innerText, [...r.querySelectorAll('*')].map((e) => (typeof e.className === 'string' ? e.className : '') + (e.getAttribute('aria-checked') ?? '') + (e.getAttribute('aria-expanded') ?? '')).join(), [...r.querySelectorAll('.rv-board piece')].map((e) => e.className + e.cgKey).sort().join()].join('|'); }"""
+def lively(page, tag, back):
+    """No button is there for show: each one that can be pressed changes something. `back`: puts the page as it was."""
+    back(); page.wait_for_timeout(500); dead, n = [], page.locator('.rv button:visible:enabled').count()
+    for i in range(n):
+        back(); page.wait_for_timeout(350); e = page.locator('.rv button:visible:enabled').nth(i)
+        # what is chosen already, and the way out, are another matter
+        if e.count() == 0 or e.evaluate("(e) => e.matches('[aria-checked=true], .current:not([aria-pressed]), [aria-label=Cerrar]')"): continue
+        name, was = (e.get_attribute('aria-label') or e.inner_text()).replace('\n', ' '), page.evaluate(LIFE); e.click(); page.wait_for_timeout(450)
+        if page.evaluate(LIFE) == was: dead.append(name)
+    back(); check(n > 3 and not dead, f'{tag}: {n} buttons, and all of them do something {dead}')
+
 def walk(page, tag):
     """Every moment of «Tus ideas», with its best move shown, up to the game."""
     n = 0
@@ -74,7 +89,50 @@ def walk(page, tag):
         check(page.locator('.rv-tag', has_text='la mejor').count() == 1, f'{tag}: the best move at {name}: {ideas(page)}')
         page.locator('.rv-main').click(); page.wait_for_timeout(500); n += 1
     check(page.locator('.rv-moves').count() == 1 and page.locator('.guard').count() == 0, f'{tag}: every moment can be gone through, up to the game ({n})')
+    # and gone through again: the page is there for whoever asks for it
+    tab(page, 0).click(); page.wait_for_timeout(500); chips = page.locator('.rv-spots button')
+    check(page.locator('.rv-idea').count() > 0 and tab(page, 0).get_attribute('aria-checked') == 'true' and chips.count() == (n if n > 1 else 0), f'{tag}: «Tus ideas» opens again, with its {n} moments')
+    if n > 1:
+        names = []
+        for i in range(n): chips.nth(i).click(); page.wait_for_timeout(250); names.append(page.locator('.rv-panel h2').inner_text().split(',')[0])
+        check(len(set(names)) == n and page.locator('.rv-nav .nav-btn').nth(1).is_disabled(), f'{tag}: from one to another {names}')
+        page.locator('.rv-nav .nav-btn').nth(0).click(); page.wait_for_timeout(250)
+        check(page.locator('.rv-panel h2').inner_text().split(',')[0] == names[-2], f'{tag}: with the arrows too')
+    page.locator('.rv-main').click(); page.wait_for_timeout(400); check(page.locator('.rv-moves').count() == 1, f'{tag}: and back to the game')
     return n
+
+def hitos(page, tag):
+    """The bar under the board: from one sign to the next, the player's and the rival's, in order, and straight to any of them."""
+    want = page.evaluate("() => window.__review.plies.filter((x) => x.sign).map((x) => x.i)"); go = lambda way: page.locator(f'.rv .hitos [aria-label="Hito {way}"]')
+    at = lambda: page.evaluate('() => window.__review.memo.at'); page.keyboard.press('Home'); page.wait_for_timeout(200); got = []
+    while go('siguiente').is_enabled() and len(got) < 99: go('siguiente').click(); page.wait_for_timeout(120); got.append(at())
+    check(got == want and len(want) > 1 and page.locator('.rv .hitos-strip button').count() == len(want), f'{tag}: only the moves with a sign, in order {got}')
+    back = []
+    while go('anterior').is_enabled() and len(back) < 99: go('anterior').click(); page.wait_for_timeout(120); back.append(at())
+    check(back == want[-2::-1], f'{tag}: and back'); k = (len(want) - 1) // 2; page.locator('.rv .hitos-strip button').nth(k).click(); page.wait_for_timeout(300)
+    check(at() == want[k] and page.locator('.rv .hitos-strip .current').count() == 1 and page.locator('.rv-nav p .sg').count() == 1, f'{tag}: straight to one')
+    page.keyboard.press('ArrowDown'); page.wait_for_timeout(150); down = at(); page.keyboard.press('ArrowUp'); page.wait_for_timeout(150); check([down, at()] == [want[k + 1], want[k]], f'{tag}: with the keys up and down')
+    page.locator('.rv-nav [aria-label="Siguiente"]').click(); page.wait_for_timeout(150); check(at() == want[k] + 1, f'{tag}: the other bar still goes move by move')
+
+def one_score(page, tag):
+    """A position has one score: beside the move that led to it, at the head of the engine and on its first line, and no other line is better."""
+    cells, odd, num = page.locator('button.rv-cell'), [], lambda t: float(t.replace('−', '-').replace('+', '').replace(',', '.')) if 'M' not in t and '1-0' not in t and '0-1' not in t else None
+    for i in range(cells.count()):
+        cells.nth(i).click(); page.wait_for_timeout(330)
+        s = page.evaluate("() => [document.querySelector('.rv-cell.current .rv-ev').textContent, document.querySelector('.rv-engine-head b').textContent, ...[...document.querySelectorAll('.rv-engine li button b')].map((e) => e.textContent)]")
+        white = page.evaluate('() => window.__review.fens[window.__review.memo.at + 1].split(" ")[1] === "w"'); v = [num(x) for x in s[2:]]
+        if len(set(s[:3])) > 1 or any(x is not None and v[0] is not None and (x > v[0] if white else x < v[0]) for x in v): odd.append(s)
+    check(cells.count() > 5 and not odd, f'{tag}: one score for each of the {cells.count()} positions {odd}')
+    far = page.evaluate("() => { const l = window.__review.plies; return l.filter((x, k) => k && ['?!', '?', '??', 'x'].includes(x.sign)).map((x) => [x.san, l[l.indexOf(x) - 1].ev, x.best.ev, x.ev, x.loss]).filter(([, was, best, ev, loss]) => (was !== best && Math.abs(was - best) < 20) || Math.abs(Math.abs(best - ev) - loss) > 0); }")
+    check(not far, f'{tag}: and a fault gives up what there is from the row before to its own {far}')
+
+STILL = "() => document.querySelector('.rv-engine .spinner') === null && document.querySelectorAll('.rv-engine li button').length > 0"
+def remembers(page, tag, i):
+    """A position the engine has finished with is never worked out again."""
+    cell = page.locator('button.rv-cell').nth(i); cell.click(); page.wait_for_function(STILL, timeout=90000); page.wait_for_timeout(200)
+    was = page.locator('.rv-engine').inner_text(); page.keyboard.press('Home'); page.wait_for_timeout(500); cell.click(); page.wait_for_timeout(60); now = page.locator('.rv-engine').inner_text(); page.wait_for_timeout(400)
+    check(now == was and page.evaluate(STILL) and page.evaluate('() => !window.__review.pool?.jobs.length'), f'{tag}: back at a position, its three lines are there at once and no engine works «{now.splitlines()[:2]}»')
+    return was
 
 def new_page(b, errs, w, h, depth=12):
     ctx = new_context(b, w, h); page = ctx.new_page(); page.on('pageerror', lambda e: errs.append(str(e)))
@@ -95,7 +153,7 @@ with sync_playwright() as p:
         page.wait_for_selector('.rv-idea', timeout=120000); page.wait_for_timeout(500)
         got = ideas(page)
         check('Tu primer error' in text(page).replace('TU PRIMER ERROR', 'Tu primer error') and got[0]['move'] == '14...Bxg5' and got[0]['sign'] == '??', f'{tag}: it asks at the first fault, with its sign and its score {got}')
-        check(page.locator('.rv-nav .nav-btn:disabled').count() == 2, f'{tag}: nothing to step through there')
+        check(page.locator('.rv-nav .nav-btn').count() == 0, f'{tag}: one moment alone: no arrows that lead nowhere')
         t0 = time.time(); move(page, 'a7a6', touch); page.wait_for_function("() => { const e = document.querySelectorAll('.rv-idea .rv-ev'); return e.length === 2 && e[1].innerText !== '…'; }", timeout=20000)
         check(time.time() - t0 < 6, f'{tag}: a move on the board gets its score at once ({time.time() - t0:.1f} s)')
         page.wait_for_function("() => document.querySelectorAll('.rv-idea .sg').length === 2", timeout=60000); page.wait_for_timeout(700)
@@ -159,6 +217,7 @@ with sync_playwright() as p:
     st = page.evaluate("() => { const j = window.__review; return { n: j.total, ev: j.plies.every((x) => Number.isInteger(x.ev) && x.d >= 12), first: j.first && j.first.i, saved: JSON.stringify(j.save()).length }; }")
     check(st['n'] == 40 and st['ev'] and page.locator('button.rv-cell').count() == 40 and page.locator('.rv-cell .rv-ev', has_text='·').count() == 0, f'every move of the game has its verdict {st}')
     check(st['saved'] < 1500, f'and it takes little room: {st["saved"]} bytes'); fits(page, 'long game'); page.screenshot(path=f'{SHOTS}/rv-long-2.png')
+    hitos(page, 'long game'); one_score(page, 'long game'); told = remembers(page, 'long game', 9)
     page.keyboard.press('Home'); page.wait_for_timeout(200)
     check(page.locator('.rv-nav p').inner_text() == 'Inicio' and 'no se juzgan' in text(page), 'the line itself is not judged')
     page.keyboard.press('End'); page.wait_for_timeout(300)
@@ -170,7 +229,12 @@ with sync_playwright() as p:
         check(page.get_by_role('button', name='Reintentar').count() == 1, 'a save that fails says so')
         page.unroute('**/api/findings'); page.get_by_role('button', name='Reintentar').click(); page.wait_for_selector('.rv-panel .save-msg.good', timeout=10000)
         check('cuando la ganes' in text(page), 'and can be tried again; the card is still to be won')
-    ctx.close()
+    again = {0: lambda: page.locator('.rv-spots button').first.click() if page.locator('.rv-spots').count() else None, 1: lambda: page.locator('.rv .hitos-strip button').nth(1).click(), 2: lambda: None}
+    for i, name in ((0, 'the ideas'), (1, 'the game'), (2, 'the summary')): lively(page, f'long game, {name}', lambda: (page.locator('#rv-pages button').count() and tab(page, i).click(), page.wait_for_timeout(100), again[i]()))
+    # the app is closed and opened again: what the engine knew is on the device
+    page.wait_for_timeout(1300); page.reload(); page.wait_for_selector('.tab', timeout=20000); page.wait_for_timeout(700); open_game(page, GAMES['long']['title']); page.wait_for_selector('.rv-idea'); tab(page, 1).click(); page.wait_for_timeout(300)
+    page.locator('button.rv-cell').nth(9).click(); page.wait_for_timeout(700)
+    check(page.locator('.rv-engine').inner_text() == told and page.evaluate(STILL), f'another day, on the same device: still there, and no engine works «{page.locator(".rv-engine").inner_text().splitlines()[:2]}»'); ctx.close()
     # … and the same game from the log: its moments include a good move, where more can be considered
     ctx, page = new(393, 852); enter_with_key(page, key, WHO); open_game(page, GAMES['long']['title']); page.wait_for_selector('.rv-idea'); page.wait_for_timeout(300)
     good = page.evaluate("() => { const j = window.__review, m = j.moments().find((x) => x.why === 'think'), x = j.ply(m.i); return { done: j.done, asked: j.memo.cur.i === m.i, best: x.best.u === x.u, sign: x.sign, fen: x.fen, u: x.u }; }")
@@ -189,6 +253,8 @@ with sync_playwright() as p:
     page.wait_for_function(DONE, timeout=180000); page.wait_for_timeout(500)
     first = page.evaluate('() => window.__review.first')
     check(first is None and page.locator('.rv-moves').count() == 1, f'no faults: straight to the game ({first and first["san"]})')
+    tab(page, 0).click(); page.wait_for_timeout(500); check('Nada que preguntarte' in text(page).replace('NADA QUE PREGUNTARTE', 'Nada que preguntarte') and tab(page, 0).get_attribute('aria-checked') == 'true', 'and «Tus ideas» says that there is nothing to ask, instead of doing nothing'); fits(page, 'nothing to ask')
+    page.locator('.rv-main').click(); page.wait_for_timeout(300); check(page.locator('.rv-moves').count() == 1, 'with a way on')
     tab(page, 2).click(); page.wait_for_timeout(500); fits(page, 'clean'); page.screenshot(path=f'{SHOTS}/rv-clean.png')
     check('Sin errores' in text(page).replace('SIN ERRORES', 'Sin errores') and page.locator('.rv-flip').count() == 0, 'and the summary says so, without making anything up'); ctx.close()
 

@@ -6,8 +6,9 @@ import { addFinding, cleanFinding, FINDINGS, findingId, findingsOf, type Finding
 import { cleanReview, isFault, keptMark } from '../shared/review';
 import { lineFingerprint } from '../shared/atlas';
 import type { Deep, PvLine } from '../src/lib/engine';
+import { CLOSE, Facts, factOf, join, placeOf, type Fact, type Shelf } from '../src/lib/facts';
 import { Pool, type Searcher } from '../src/lib/pool';
-import { after, faultOf, gameKey, label, offered, positionAt, Review, routesOf, sanOf, sansOf, TRUTH, type ReviewGame, type Score } from '../src/lib/review';
+import { after, faultOf, gameKey, label, LIGHT, offered, positionAt, Review, routesOf, sanOf, sansOf, TRUTH, type ReviewGame, type Score } from '../src/lib/review';
 import { gameToPgn, lichessAnalysis } from '../src/lib/pgnOut';
 import { createApp } from '../server/core';
 import { memoryKV } from '../server/kv';
@@ -50,7 +51,7 @@ function scripted(book: Book, log: { asked: string[]; now: number; most: number;
         const given = book.lines?.[key(fen)];
         const us = given ? given.map((l) => l[0]) : [...(o.moves ?? all)].sort((a, b) => cp(b) - cp(a));
         const at = (depth: number, done: boolean): Deep => ({ depth, nodes: depth * 1000, ms: depth, done, lines: us.slice(0, o.multipv ?? 1).map((u, k): PvLine => ({ uci: u, cp: cp(u), depth, pv: given ? given[k] : [u], wdl: wdlOf(cp(u)) })) });
-        for (const d of [8, 16]) { await tick(pace); if (stop) { log.now--; log.halted++; return at(d, false); } onDepth?.(at(d, false)); }
+        for (const d of [8, 16, LIGHT].filter((x) => x < o.depth)) { await tick(pace); if (stop) { log.now--; log.halted++; return at(d, false); } onDepth?.(at(d, false)); }
         await tick(pace);
         log.now--;
         if (stop) { log.halted++; return at(16, false); }
@@ -152,7 +153,7 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   /* ---------- a whole review: 14...Ng4 gives up two thirds of a pawn, and ...Ne8-c7 was the way ---------- */
   const ne8 = after(FENS[27], 'f6e8');
   const BOOK: Book = {
-    val: { [key(FENS[28])]: 97 }, best: { [key(FENS[27])]: 'f6e8', [key(FENS[23])]: 'd8b6', [key(FENS[25])]: 'f8b8', [key(FENS[22])]: 'a2a4', [key(FENS[24])]: 'h1e1', [key(FENS[26])]: 'c3b5' },
+    val: { [key(FENS[28])]: 97, [key(after(FENS[27], 'b6a6'))]: 40 }, best: { [key(FENS[27])]: 'f6e8', [key(FENS[23])]: 'd8b6', [key(FENS[25])]: 'f8b8', [key(FENS[22])]: 'a2a4', [key(FENS[24])]: 'h1e1', [key(FENS[26])]: 'c3b5' },
     lines: Object.fromEntries([['a1a2', 'e8c7'], ['d1c2', 'e8c7'], ['h2h3', 'e8c7'], ['a1a3', 'd7e5']].map(([u, v]) => [key(after(ne8, u)), [[v]]])),
   };
   let log = newLog();
@@ -206,18 +207,41 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   }
   // one truth: what is as good as the best is worth the same, and what is clearly better is the best
   {
-    const h5 = key(after(FENS[27], 'h7h5')), e5 = key(after(FENS[27], 'd7e5')), j = make({ ...BOOK, val: { ...BOOK.val, [h5]: 22, [e5]: -30 } });
+    const h5 = key(after(FENS[27], 'h7h5')), e5 = key(after(FENS[27], 'd7e5')), book = { best: { ...BOOK.best, [key(FENS[26])]: 'h2h3' }, val: { ...BOOK.val, [key(ne8)]: 30 } as Record<string, number> }, j = make(book);
     j.finish();
     await until(j, () => j.done);
-    // the first search missed them: it was told that ...Ne8 was the best
-    Object.assign(j.ply(27)!.best!, { u: 'f6e8', san: 'Ne8', ev: 30 }); (j as any).verdicts.get(27).best = { u: 'f6e8', cp: -30, wdl: wdlOf(-30), pv: ['f6e8'], d: 24 }; (j as any).known.set(27, (j as any).verdicts.get(27).best);
+    // the first search missed them: it thought that ...Ne8 was the best
+    Object.assign(book.val, { [h5]: 22, [e5]: -30, [key(FENS[27])]: -30 });
     j.consider(27, 'h7h5');
     await until(j, () => j.said.get(27)![0].sign !== undefined);
     check(j.said.get(27)![0].ev === 30 && j.ply(27)!.best!.san === 'Ne8', 'a few hundredths better than the best: as good as it');
     j.consider(27, 'd7e5');
     await until(j, () => j.said.get(27)![1].sign !== undefined);
     check(j.ply(27)!.best!.san === 'Ne5' && j.ply(27)!.best!.ev === -30 && j.ply(27)!.loss === 127 && j.ply(27)!.sign === '?' && j.said.get(27)![1].ev === -30, `clearly better: it is the best one from now on (${j.ply(27)!.best!.san} ${j.ply(27)!.sign})`);
+    await until(j, () => j.ply(26)!.sign !== '' && !!j.said.get(27)![0].sign);
+    check(j.ply(26)!.loss === 60 && j.ply(26)!.sign === '?!' && j.said.get(27)![0].sign === '?!' && j.said.get(27)![0].ev === 22, `and the rest follows: the rival's move allowed it, and what else they said is not as good any more (${j.ply(26)!.loss} ${j.ply(26)!.sign}, ${j.said.get(27)![0].sign} ${j.said.get(27)![0].ev})`);
+    const k = new Review(GAME, { engine: scripted(BOOK, (log = newLog())), engines: 1, policy: people(), facts: (j as any).facts });
+    check(k.knows(FENS[27])!.lines[0].uci === 'd7e5', 'and the engine knows from now on');
     j.sleep();
+  }
+  // one position, one score: where two searches of it do not agree, what is beside a move is what the best answer to it is worth
+  {
+    const askew = (by: number) => { const e = scripted(BOOK, (log = newLog())); return () => { const x = e(); return { ...x, deepen: (fen, o, on) => x.deepen(fen, o, on).then((d) => (o.moves?.length === 2 ? { ...d, lines: d.lines.map((l) => ({ ...l, cp: l.cp + by })) } : d)) } as Searcher; }; };
+    const j = new Review(GAME, { engine: askew(18), engines: 2, policy: people() });
+    j.finish();
+    await until(j, () => j.done);
+    const at = (i: number) => j.ply(i)!;
+    check(at(27).best!.ev === 12 && at(26).ev === 12 && at(27).ev === 79 && at(27).loss === 67 && at(25).ev === 30, `the fault and the row before it say the same (${at(26).ev} ${at(27).best!.ev} ${at(27).ev})`);
+    const kept = j.save()!, back = new Review(GAME, { engine: askew(18), engines: 2, policy: people() }, cleanReview(JSON.parse(JSON.stringify(kept)), SANS.length));
+    check(JSON.stringify(back.save()) === JSON.stringify(kept), 'and so it is kept, and opened');
+    // one kept before this was so: they are brought together when it is opened
+    const old = { ...kept, ev: kept.ev.map((x, k) => (k === 4 ? 30 : x)) }, opened = new Review(GAME, { engine: askew(18), engines: 2, policy: people() }, old);
+    check(opened.ply(26)!.ev === 12 && opened.ply(27)!.loss === 67, 'even the ones from before');
+    const far = new Review(GAME, { engine: askew(-90), engines: 2, policy: people() });
+    far.finish();
+    await until(far, () => far.done);
+    check(far.ply(26)!.ev === 30 && far.ply(27)!.best!.ev === 120 && far.ply(27)!.loss === 67, 'when they are too far apart, each one says what it found');
+    j.sleep(); far.sleep();
   }
 
   /* ---------- kept with the game, and opened again ---------- */
@@ -361,11 +385,134 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   // looking at any position
   job = make(BOOK);
   const seen: number[] = [];
-  await new Promise<void>((res) => { job.look(FENS[27], (d) => { seen.push(d.depth); if (d.done) { check(d.lines.length === 3 && d.lines[0].uci === 'f6e8', 'three lines of any position, the best first'); res(); } }); });
-  check(seen.join() === `8,16,${TRUTH.depth}`, 'as they get deeper');
+  await new Promise<void>((res) => { job.look(FENS[27], (f) => { seen.push(f.d); if (f.wide) { check(f.lines.length === 3 && f.lines[0].uci === 'f6e8', 'three lines of any position, the best first'); res(); } }); });
+  check(seen.join() === `8,16,${LIGHT},${TRUTH.depth}`, 'as they get deeper');
   job.look(FENS[3], () => check(false, 'a look that was cancelled says nothing'))();
   await tick(5);
+  // what it knows, it does not work out again
+  const look = (j: Review, fen: string) => new Promise<Fact[]>((res) => { const got: Fact[] = []; j.look(fen, (f) => { got.push(f); if (f.end && f.wide) res(got); }); });
+  const n0 = log.asked.length, twice = await look(job, FENS[27]);
+  check(twice.length === 1 && twice[0].d === TRUTH.depth && log.asked.length === n0, 'seen again, it is there at once and no engine works');
+  check(job.knows(FENS[27])!.lines.length === 3 && job.knows(FENS[27].replace(/ \d+ \d+$/, ' 40 90'))!.end && job.knows(FENS[5]) === undefined, 'a position is the same one in another game, whatever its clocks');
   job.sleep();
+  {
+    // in the game: what the verdicts found is the first line, and only the other two are searched
+    const facts = new Facts(), j = new Review(GAME, { engine: scripted(BOOK, (log = newLog())), engines: 2, policy: people(), facts });
+    j.finish();
+    await until(j, () => j.done);
+    const was = log.asked.length, got = await look(j, FENS[27]), asked = log.asked.slice(was);
+    check(got[0].d === TRUTH.depth && got[0].end && got[0].lines.length === 1 && got[0].lines[0].uci === 'f6e8', 'a position of the game shows at once what its verdict rests on');
+    check(asked.length === 1 && asked[0].includes('|24|2|') && !asked[0].includes('f6e8') && got[got.length - 1].lines.length === 3, 'and only what comes after it is searched');
+    check(got.every((f) => f.lines[0].uci === 'f6e8' && f.lines[0].cp === got[0].lines[0].cp && f.lines.every((l) => l.cp <= f.lines[0].cp)), 'the best one keeps its place and its score all the while');
+    // another day, the same device: a game that was left halfway takes up where it was
+    j.sleep();
+    const k = new Review(GAME, { engine: scripted(BOOK, (log = newLog())), engines: 2, policy: people(), facts });
+    k.finish();
+    await until(k, () => k.settled === k.total);
+    check(!log.asked.some((a) => a.includes(`|${TRUTH.depth}|`)) && k.plies.map((p) => p.sign || '·').join(' ') === '· · · · · ?' && k.ply(27)!.ev === 97, 'reviewed again on this device, no position is searched twice, nor two moves side by side');
+    k.sleep();
+  }
+  {
+    // they look at a position before its turn: its search is the one of the game as well
+    const j = new Review(GAME, { engine: scripted(BOOK, (log = newLog()), 1), engines: 1, policy: people() });
+    j.finish();
+    await look(j, FENS[28]);
+    await until(j, () => j.done);
+    check(log.asked.filter((a) => a.startsWith(key(FENS[28]))).map((a) => a.split('|')[2]).join() === '3' && j.ply(27)!.ev === 97 && j.ply(27)!.sign === '?', 'a position they stopped at is not searched again for the verdicts');
+    j.sleep();
+  }
+  {
+    // a longer look finds a better move than the verdict had: it is given again, and so is what rests on it
+    const j = new Review(GAME, { engine: scripted(BOOK, (log = newLog())), engines: 2, policy: people(), facts: new Facts() });
+    j.finish();
+    await until(j, () => j.done);
+    check(j.ply(25)!.sign === '' && j.first!.i === 27, 'first, ...Rfb8 was as good as any');
+    BOOK.val![key(after(FENS[25], 'd7e5'))] = -45;
+    const got = await look(j, FENS[25]);
+    check(got[got.length - 1].lines[0].uci === 'd7e5' && got[got.length - 1].lines[0].cp === 45, 'then ...Ne5 turns out to be better');
+    await until(j, () => j.first!.i === 25 && j.done);
+    check(j.ply(25)!.best!.san === 'Ne5' && j.ply(25)!.loss === 75 && isFault(j.ply(25)!.sign) && j.first!.i === 25 && j.plan !== undefined, `its verdict follows, and the first fault is that one (${j.ply(25)!.sign} ${j.ply(25)!.loss})`);
+    check(j.save()!.best[25]?.[0] === 'd7e5', 'and so it is kept');
+    j.sleep();
+    // the same in a game that came with its review, which only says what each position was worth
+    const k = new Review(GAME, { engine: scripted(BOOK, (log = newLog())), engines: 2, policy: people(), facts: new Facts() }, saved), signs = () => k.plies.map((p) => `${p.sign} ${p.ev}`).join();
+    k.finish();
+    const before = signs();
+    await look(k, FENS[24]);
+    await tick(20);
+    check(k.done && signs() === before && log.asked.length === 1, 'in a saved review, a look that says the same changes nothing');
+    await look(k, FENS[25]);
+    await until(k, () => k.first!.i === 25 && k.done);
+    check(k.ply(25)!.best!.san === 'Ne5' && k.ply(25)!.loss === 75 && k.ply(24)!.ev === j.ply(24)!.ev && k.ply(27)!.sign === '?', 'and one that finds a better move, what rests on it');
+    k.sleep();
+    delete BOOK.val![key(after(FENS[25], 'd7e5'))];
+  }
+  {
+    // on a phone: the game is looked at less deep, and what is in doubt as deep as anywhere
+    const E5 = key(after(FENS[25], 'd7e5')), shy: Book = { ...BOOK, val: { ...BOOK.val, [E5]: 10 }, best: { ...BOOK.best, [key(FENS[25])]: 'd7e5' } }, facts = new Facts();
+    const phone = new Review(GAME, { engine: scripted(shy, (log = newLog())), engines: 2, policy: people(), light: true, facts });
+    phone.finish();
+    await until(phone, () => phone.done);
+    const own = (i: number) => phone.ply(i)!;
+    check(phone.depth === LIGHT && own(23).d === LIGHT && own(23).light === true && own(23).sign === '', 'a good move is checked to the depth of a phone');
+    check(own(27).sign === '?' && own(27).d === TRUTH.depth && !own(27).light && log.asked.some((a) => a.startsWith(key(FENS[27])) && a.includes('|24|2|')), 'a fault, to the depth of the verdicts');
+    const light = phone.save()!;
+    check(light.l === 1 && cleanReview(JSON.parse(JSON.stringify(light)), SANS.length)!.l === 1 && !('l' in saved), 'and the review says how it was made');
+    // they stop at a position: there the engine goes all the way, and the verdicts that rest on it with it
+    const n = log.asked.length, got = await look(phone, FENS[24]);
+    check(got[0].d === LIGHT && got[got.length - 1].d === TRUTH.depth && log.asked.slice(n).filter((a) => a.startsWith(key(FENS[24]))).length === 1, 'where they stop to look, it goes on from there to the end');
+    phone.sleep();
+    const same = new Review(GAME, { engine: scripted(shy, (log = newLog())), engines: 2, policy: people(), light: true, facts: new Facts() }, light);
+    same.finish();
+    check(same.done && log.asked.length === 0, 'opened again on a phone, there is nothing left to do');
+    same.sleep();
+    const desk = new Review(GAME, { engine: scripted(shy, (log = newLog())), engines: 2, policy: people() }, light);
+    check(desk.first!.i === phone.first!.i && desk.plies.every((p) => p.sign !== undefined) && desk.settled === 0 && !desk.done, 'on a computer its signs are there at once');
+    desk.finish();
+    await until(desk, () => desk.done);
+    check(desk.plies.every((p) => p.d === TRUTH.depth && !p.light) && desk.settled === desk.total && !('l' in desk.save()!), 'while it finishes the work');
+    desk.sleep();
+    // a computer that is too slow finds out by itself
+    const crawl = scripted(shy, (log = newLog())), old = new Review(GAME, { engine: () => { const e = crawl(); return { ...e, deepen: (fen, o, on) => e.deepen(fen, o, (d) => on?.({ ...d, nodes: 400_000, ms: 4000 })) }; }, engines: 2, policy: people() });
+    old.finish();
+    await until(old, () => old.done);
+    check(old.slow && old.depth === LIGHT && old.ply(23)!.d === LIGHT && old.ply(27)!.d === TRUTH.depth, 'where a whole game would take too long, it goes easy by itself');
+    old.sleep();
+    // in a pocket, nobody works
+    const away = new Review(GAME, { engine: scripted(shy, (log = newLog()), 1), engines: 2, policy: people() });
+    away.finish(); away.hush(true);
+    await tick(20);
+    const quiet = [log.now, away.settled];
+    away.hush(false);
+    await until(away, () => away.done);
+    check(quiet.join() === '0,0' && away.done, 'hushed, it stops, and then it goes on');
+    away.sleep();
+  }
+
+  /* ---------- facts ---------- */
+  {
+    const line = (uci: string, cp: number, depth = 24): PvLine => ({ uci, cp, depth, pv: [uci], wdl: wdlOf(cp) });
+    const fact = (lines: PvLine[], o: { end?: boolean; cut?: boolean; wide?: boolean } = {}) => factOf({ depth: lines[0].depth, lines, nodes: 0, ms: 0, done: true }, { end: o.end ?? true, cut: o.cut, wide: o.wide ?? false });
+    const one = fact([line('e2e4', 30)]), says = (f: Fact) => `${f.d}${f.end ? '' : '…'}${f.wide ? '*' : ''} ${f.lines.map((l) => `${l.uci}=${l.cp}`).join(' ')}`;
+    check(join(undefined, one) === one, 'the first look is what there is');
+    check(says(join(fact([line('e2e4', 30, 12)], { end: false }), fact([line('d2d4', 20, 15)], { end: false }))) === '15… d2d4=20' && says(join(fact([line('d2d4', 20, 15)], { end: false }), fact([line('e2e4', 30, 12)], { end: false }))) === '15… d2d4=20', 'on the way, the deepest counts: what starts again does not go back');
+    check(says(join(one, fact([line('d2d4', 28), line('c2c4', 20)], { wide: true }))) === '24* e2e4=30 d2d4=28 c2c4=20', 'the ones that come after the best go behind it');
+    check(says(join(one, fact([line('d2d4', 30 + CLOSE), line('c2c4', 20)], { wide: true }))) === '24* e2e4=30 d2d4=30 c2c4=20', 'a few hundredths above it are as good as it');
+    check(says(join(one, fact([line('d2d4', 31 + CLOSE), line('c2c4', 20)], { wide: true }))) === `24* d2d4=${31 + CLOSE} e2e4=30 c2c4=20`, 'clearly better: it is the best one from now on');
+    check(says(join(one, fact([line('d2d4', 90, 10), line('c2c4', 20, 10)], { end: false }))) === '24 e2e4=30 d2d4=30 c2c4=20', 'halfway through, nothing goes above what is known');
+    check(says(join(one, fact([line('e2e4', 45), line('d2d4', 40), line('c2c4', 2)], { wide: true }))) === '24* e2e4=30 d2d4=30 c2c4=2', 'the same move with another score: the first one stands');
+    check(says(join(fact([line('e2e4', 720, 16)], { cut: true }), fact([line('e2e4', 745), line('d2d4', 700)], { wide: true }))) === '24* e2e4=745 d2d4=700', 'what ended early gives way to a whole search');
+    const whole = fact([line('e2e4', 30), line('d2d4', 28), line('c2c4', 20)], { wide: true });
+    check(says(join(whole, fact([line('g1f3', 70)]))) === '24* g1f3=70 e2e4=30 d2d4=28' && join(whole, fact([line('g1f3', 35)])) === whole, 'a move nobody had looked at goes first when it is clearly better, and nothing else changes what is known in full');
+    const kept = new Map<string, Fact>(), shelf: Shelf = { read: async (k) => kept.get(k), write: (k, f) => { kept.set(k, f); } }, a = new Facts(shelf);
+    a.add('x', fact([line('e2e4', 30, 12)], { end: false }));
+    check(kept.size === 0 && a.peek('x')!.d === 12, 'what is not finished is not put away');
+    a.add('x', one);
+    const b = new Facts(shelf);
+    check(b.peek('x') === undefined && says((await b.find('x'))!) === '24 e2e4=30' && b.peek('x') !== undefined, 'another day, it is on the shelf');
+    check((await new Facts({ read: () => Promise.reject(new Error('no room')), write() {} }).find('x')) === undefined, 'a shelf that fails is an empty one');
+    check(placeOf(FENS[27]) === key(FENS[27]), 'a position, without its clocks');
+  }
   const mate = make({}, async (fens) => new Chess(fens[fens.length - 1]).moves({ verbose: true }).map((m) => ({ uci: uci(m), p: m.san === 'Qh4#' ? 0.9 : 0.001 })), { ...GAME, sans: ['f3', 'e5', 'g4', 'Qh4#'], clocks: [1, 1, 1, 1], linePlies: 2, userColor: 'b' });
   mate.finish();
   await until(mate, () => mate.done);

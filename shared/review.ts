@@ -14,6 +14,8 @@ export interface SavedReview {
   v: 1;
   /** the depth of its verdicts (less only where the game was already decided) */
   d: number;
+  /** it was made on a device to go easy on: only what was in doubt went as deep as it gets. Another one may finish the work */
+  l?: 1;
   /** the first half-move it looks at, and the score after each one from there: centipawns, from White's side */
   from: number;
   ev: number[];
@@ -64,7 +66,7 @@ export function cleanReview(raw: unknown, plies: number): SavedReview | null {
     ? r.plan.slice(0, 2).filter((x): x is [string, string, number, number] => Array.isArray(x) && /^[pnbrqk]$/.test(String(x[0])) && /^(?:[a-h][1-8]){2,7}$/.test(String(x[1])) && [x[2], x[3]].every((n) => Number.isInteger(n) && n > 0 && n < 10))
     : [];
   return {
-    v: 1, d, from, ev: r.ev as number[],
+    v: 1, d, ...(r.l === 1 ? { l: 1 as const } : {}), from, ev: r.ev as number[],
     sg: at(r.sg, (x) => (SIGNS.has(x as Sign) ? (x as Sign) : null)),
     best: at(r.best, (x): [string, number] | null => (move(x) ? [x[0], x[1]] : null)),
     ...(Object.keys(said).length ? { said } : {}),

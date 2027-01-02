@@ -1853,6 +1853,15 @@ const d: Record<string, string> = {
   "Jugadores de {0}, según Maia": "Jucători de {0}, după Maia",
   "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Traseu clar: {0}, contra a {1} din cele {2} răspunsuri firești.",
   "Miro si alguna pieza tenía una ruta clara…": "Mă uit dacă vreo piesă avea un traseu clar…",
+  "Hito": "Moment",
+  "Hitos de la partida": "Momentele-cheie ale partidei",
+  "Hito anterior": "Momentul-cheie anterior",
+  "Hito siguiente": "Momentul-cheie următor",
+  "Los signos irán saliendo aquí": "Semnele vor apărea aici",
+  "Nada que preguntarte": "Nimic de întrebat",
+  "No hay errores tuyos ni jugadas que pensaras mucho. En «La partida» puedes probar lo que quieras en cualquier posición.": "Nu ai greșeli și nicio mutare la care să te fi gândit mult. În „Partida” poți încerca orice, din orice poziție.",
+  "Momentos": "Momente",
+  "En este dispositivo cada jugada se mira a profundidad {0}, y lo dudoso a {1}.": "Pe acest dispozitiv fiecare mutare e verificată la adâncimea {0}, iar cele îndoielnice la {1}.",
 };
 
 export default d;
