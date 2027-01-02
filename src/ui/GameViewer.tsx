@@ -3,11 +3,13 @@ import type { Api } from 'chessground/api';
 import type { Key } from 'chessground/types';
 import { Chess } from 'chess.js';
 import { Board } from './Board';
+import { Hitos, hitosFrom, type Hito } from './Hitos';
 import { AnalyseActions, BotAvatar, Icon } from './parts';
 import { evText, SignMark, signShape, type Mark } from './signs';
 import { botById } from '../lib/bots';
 import type { GameRecord } from '../../shared/types';
 import { keptMark } from '../../shared/review';
+import { label } from '../lib/review';
 import { gameToPgn, lichessAnalysis } from '../lib/pgnOut';
 import { fmtClock } from '../lib/clock';
 import { START_FEN } from '../lib/pgn';
@@ -54,6 +56,10 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
   const rv = game.review;
   const markAt = (i: number): Mark | null => (rv && plies[i] ? keptMark(rv, i, plies[i].fen.split(' ')[1] !== game.userColor) : null);
 
+  /** the moves with a sign, in order */
+  const hitos = useMemo<Hito[]>(() => Object.entries(rv?.sg ?? {}).map(([k, sign]) => ({ i: Number(k), sign })).filter(({ i }) => plies[i]).sort((a, b) => a.i - b.i)
+    .map(({ i, sign }) => ({ i, sign, mine: plies[i].fen.split(' ')[1] !== game.userColor, name: label(plies[i - 1]?.fen ?? startFen, plies[i].san) })), [rv, plies]);
+
   const go = (i: number) => setIdx(Math.max(-1, Math.min(plies.length - 1, i)));
 
   useEffect(() => {
@@ -81,13 +87,14 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowLeft') { go(idx - 1); e.preventDefault(); }
       else if (e.key === 'ArrowRight') { go(idx + 1); e.preventDefault(); }
+      else if (hitos.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { const h = hitosFrom(hitos, idx), to = e.key === 'ArrowUp' ? h.prev : h.next; if (to) go(to.i); e.preventDefault(); }
       else if (e.key === 'Home') go(-1);
       else if (e.key === 'End') go(plies.length - 1);
       else if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [idx]);
+  }, [idx, hitos]);
 
   const pgn = gameToPgn(game);
   const o = outcomeOf(game);
@@ -125,7 +132,7 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
 
   return (
     <div class="viewer-backdrop" role="dialog" aria-label={tr('Partida guardada')}>
-      <div class="viewer">
+      <div class={`viewer ${hitos.length ? 'signed' : ''}`}>
         <header class="viewer-head">
           <button type="button" class="icon-btn" aria-label={tr('Cerrar')} onClick={onClose}><Icon name="x" size={22} /></button>
           <div class="viewer-title">
@@ -143,12 +150,13 @@ export function GameViewer({ game, boardTheme, onClose, onDelete, onAnalyse, toa
               <Board theme={boardTheme} coords config={{ viewOnly: true, fen: startFen, orientation: game.userColor === 'w' ? 'white' : 'black' }} onReady={(api) => { cg.current = api; setReady(true); }} />
             </div>
             <div class="viewer-nav">
-              <button type="button" class="nav-btn" aria-label={tr('Inicio')} onClick={() => go(-1)}>⏮</button>
-              <button type="button" class="nav-btn" aria-label={tr('Anterior')} onClick={() => go(idx - 1)}>◀</button>
+              <button type="button" class="nav-btn" aria-label={tr('Inicio')} disabled={idx < 0} onClick={() => go(-1)}>⏮</button>
+              <button type="button" class="nav-btn" aria-label={tr('Anterior')} disabled={idx < 0} onClick={() => go(idx - 1)}>◀</button>
               <span class="nav-pos">{idx + 1}/{plies.length}{idx >= 0 && <em> · {fmtClock(plies[idx].clock)}</em>}</span>
-              <button type="button" class="nav-btn" aria-label={tr('Siguiente')} onClick={() => go(idx + 1)}>▶</button>
-              <button type="button" class="nav-btn" aria-label={tr('Final')} onClick={() => go(plies.length - 1)}>⏭</button>
+              <button type="button" class="nav-btn" aria-label={tr('Siguiente')} disabled={idx >= plies.length - 1} onClick={() => go(idx + 1)}>▶</button>
+              <button type="button" class="nav-btn" aria-label={tr('Final')} disabled={idx >= plies.length - 1} onClick={() => go(plies.length - 1)}>⏭</button>
             </div>
+            <Hitos list={hitos} at={idx} onGo={go} />
           </div>
           <aside class="viewer-side">
             <div class="viewer-facts">

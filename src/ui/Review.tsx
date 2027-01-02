@@ -1,7 +1,8 @@
 /**
  * «Analizar con Trayner»: the review of a game, the way players are used to. First, what else they looked at in a few
  * moments, with the score of each move as soon as it is played on the board; then the whole game with its signs and
- * scores, and the engine's lines in any position; and at the end, the first fault, which goes to the back of the card.
+ * scores, its milestones (the moves with a sign) and the engine's lines in any position; and at the end, the first fault,
+ * which goes to the back of the card.
  *
  * The analysis is lib/review.ts, in the background; this is the board, the three pages and the words. Nothing is said
  * before its search is over, and what there is no proof of is not said at all.
@@ -19,13 +20,14 @@ import { traceLine } from '../../shared/repertoire';
 import { fmtClock } from '../lib/clock';
 import { explore, type DbAnswer } from '../lib/explorer';
 import { getLang, locale, tl, tr, tx } from '../lib/i18n';
-import type { Deep } from '../lib/engine';
-import { after, gameKey, label, sanOf, sansOf, SAME, type Moment, type Ply, type Review, type ReviewGame, type Route } from '../lib/review';
+import type { Fact } from '../lib/facts';
+import { after, BAD, gameKey, label, sanOf, sansOf, SAME, type Moment, type Ply, type Review, type ReviewGame, type Route } from '../lib/review';
 import { START_FEN } from '../lib/pgn';
 import { sound } from '../lib/sound';
 import { Board, cgColor, destsOf } from './Board';
 import { CardBack, Flip, Mv, mineSan, wayText } from './CardBack';
 import { LichessLinkContext } from './MoveGuide';
+import { Hitos, hitosFrom, type Hito } from './Hitos';
 import { MiniBoard } from './NeteroScreen';
 import { pct, scoreText } from './format';
 import { Icon, Segmented } from './parts';
@@ -55,8 +57,10 @@ type Page = 'ask' | 'game' | 'sum';
 /** What the screen wants to find again: it lives in the job, so closing it loses nothing. */
 interface Memo {
   page: Page;
-  /** the moment on the board, the ones already asked about, and those whose best move has been shown */
-  cur: Moment | null; asked: number[]; open: number[];
+  /** «Tus ideas»: the moment on the board, the ones already gone through, and those whose best move has been shown */
+  cur: Moment | null; asked: Moment[]; open: number[];
+  /** they asked for that page: with nothing left to ask it stays, instead of going on to the game */
+  chose: boolean;
   /** the half-move on the board in the game (-1: the start) */
   at: number;
   kept: Finding | null;
@@ -88,9 +92,9 @@ export function ReviewScreen(p: Props) {
   const [ready, setReady] = useState(false);
   const [, setVer] = useState(0);
   const last = game.linePlies + job.total - 1;
-  const [memo, setMemo] = useState<Memo>(() => (job.memo as Memo | null) ?? { page: 'ask', cur: null, asked: [], open: [], at: last, kept: null });
+  const [memo, setMemo] = useState<Memo>(() => (job.memo as Memo | null) ?? { page: 'ask', cur: null, asked: [], open: [], chose: false, at: last, kept: null });
   const [branch, setBranch] = useState<Branch | null>(null);
-  const [live, setLive] = useState<{ fen: string; d: Deep } | null>(null);
+  const [live, setLive] = useState<{ fen: string; f: Fact } | null>(null);
   const [turned, setTurned] = useState(false);
   const [keep, setKeep] = useState<{ state: 'idle' | 'saving' | 'bad'; message?: string }>({ state: 'idle' });
   const [people, setPeople] = useState<{ i: number; masters: DbAnswer | null; lichess: DbAnswer | null } | null>(null);
@@ -108,14 +112,18 @@ export function ReviewScreen(p: Props) {
     if (job.failed) p.onRetry(); else job.finish();
     return () => { un(); stop(); job.sleep(); };
   }, [job]);
-  const first = job.first, moments = job.moments();
+  const first = job.first, more = first === undefined;
+  // the moments there are, and the ones they went through that are not any more (a worse fault came up)
+  const moments = job.moments(), past = [...memo.asked, ...(memo.cur ? [memo.cur] : [])];
+  const spots = [...moments, ...past.filter((m, k) => !moments.some((x) => x.i === m.i) && past.findIndex((x) => x.i === m.i) === k)].sort((a, b) => a.i - b.i);
+  const left = spots.filter((m) => m.i !== memo.cur?.i && !memo.asked.some((x) => x.i === m.i));
+  const ask_ = (m: Moment, was: Partial<Memo> = {}) => { stop(); setBranch(null); set({ ...was, cur: m }); job.consider(m.i, job.ply(m.i)!.u); };
   // the next moment nobody has asked about; when there are no more, the game
-  const next = moments.find((m) => !memo.asked.includes(m.i)), more = first === undefined;
   useEffect(() => {
     if (memo.page !== 'ask' || memo.cur) return;
-    if (next) { set({ cur: next }); job.consider(next.i, job.ply(next.i)!.u); }
-    else if (!more) set({ page: 'game', at: first ? first.i : last });
-  }, [memo.page, !!memo.cur, next?.i, more]);
+    const to = left[0] ?? (memo.chose && !more ? spots[0] : undefined);
+    if (to) ask_(to); else if (!more && !memo.chose) set({ page: 'game', at: first ? first.i : last });
+  }, [memo.page, !!memo.cur, left[0]?.i, more]);
 
   /* ---------- words ---------- */
   const named = (i: number, u?: string) => { const x = job.ply(i)!; return label(x.fen, u ? sanOf(x.fen, u) ?? u : x.san); };
@@ -201,8 +209,12 @@ export function ReviewScreen(p: Props) {
     const tick = (n: number) => { if (n > line.length) return; sound.move(); setBranch({ from, us: line, at: n }); later(800, () => tick(n + 1)); };
     later(900, () => tick(2));
   }
+  /** that line is on the board: its button is lit, and pressed again it puts the position back */
+  const opened = (from: number, u: string) => !!branch && !branch.brief && branch.from === from && branch.us[0] === u;
+  const toggle = (from: number, u: string, pv: string[]) => { if (opened(from, u)) { stop(); setBranch(null); } else openLine(from, pv[0] === u ? pv : [u]); };
   const go = (i: number) => { stop(); setBranch(null); set({ at: Math.max(-1, Math.min(us.length - 1, i)) }); };
   function step(d: number) {
+    if (memo.page === 'ask' && !branch) { const to = spots[spots.findIndex((m) => m.i === memo.cur?.i) + d]; if (to && memo.cur) ask_(to); return; }
     stop();
     if (branch) {
       const at = branch.at + d;
@@ -215,14 +227,24 @@ export function ReviewScreen(p: Props) {
   useEffect(() => {
     if (over) return;
     let cancel = () => {};
-    const t = setTimeout(() => { cancel = job.look(shown.fen, (d) => setLive({ fen: shown.fen, d })); }, 120);
+    // what is known shows at once; a search waits until they stop there
+    const t = setTimeout(() => { cancel = job.look(shown.fen, (f) => setLive({ fen: shown.fen, f })); }, 160);
     return () => { clearTimeout(t); cancel(); };
   }, [over, shown.fen]);
-  const lines = live?.fen === shown.fen && !over ? live.d : null, side = shown.fen.split(' ')[1] === 'w' ? 1 : -1;
-  const now = lines?.lines[0] ? side * lines.lines[0].cp : here?.ev ?? (branch ? undefined : job.ply(memo.at)?.ev);
+  const lines = over ? null : live?.fen === shown.fen ? live.f : job.knows(shown.fen) ?? null, side = shown.fen.split(' ')[1] === 'w' ? 1 : -1;
+  // a position has one score: the one beside the move that led to it (where the line ends, what its best move is worth),
+  // which changes there when a longer look finds something better
+  const [led, next] = branch ? [] : [job.ply(memo.at), job.ply(memo.at + 1)], from = led?.ev !== undefined ? led : next?.sign !== undefined ? next : undefined;
+  const given = from === led ? led?.ev : next?.best?.ev, top = lines?.lines[0] ? side * lines.lines[0].cp : undefined;
+  const now = given ?? top, depth = given === undefined ? lines?.d : Math.max(from!.d!, lines?.d ?? 0);
 
   /** the bar beside the board: the position on it or, among their ideas, the last one */
   const bar = (memo.page === 'ask' ? [...said].reverse().find((s) => s.ev !== null)?.ev : now) ?? 0;
+
+  /** the moves with a sign, theirs and the rival's */
+  const hitos: Hito[] = job.plies.filter((x) => x.sign).map((x) => ({ i: x.i, sign: x.sign as Sign, mine: x.mine, name: named(x.i) }));
+  const spotAt = branch ? branch.from - 1 : memo.at;
+  const leap = (i: number) => { sound.move(); go(i); };
 
   /* ---------- keys: for this screen, not for the viewer or the sheet underneath ---------- */
   const keyRef = useRef((_: KeyboardEvent) => {});
@@ -230,6 +252,7 @@ export function ReviewScreen(p: Props) {
     const d = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
     if (e.key === 'Escape') { if (branch) { stop(); setBranch(null); } else p.onClose(); }
     else if (d) { e.preventDefault(); step(d); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { if (memo.page !== 'game') return; e.preventDefault(); const h = hitosFrom(hitos, spotAt), to = e.key === 'ArrowUp' ? h.prev : h.next; if (to) leap(to.i); }
     else if (e.key === 'Home' || e.key === 'End') { if (memo.page === 'game') go(e.key === 'Home' ? -1 : us.length - 1); }
     else return;
     e.stopImmediatePropagation();
@@ -239,7 +262,7 @@ export function ReviewScreen(p: Props) {
   function page(to: Page) {
     stop();
     setBranch(null);
-    set({ page: to, ...(to === 'game' && memo.page === 'ask' && first ? { at: first.i } : {}) });
+    set({ page: to, ...(to === 'ask' ? { chose: true } : {}), ...(to === 'game' && memo.page === 'ask' ? { at: memo.cur?.i ?? (first ? first.i : memo.at) } : {}) });
     body.current?.scrollTo({ top: 0, behavior: calm ? 'auto' : 'smooth' });
   }
   // the move on the board stays in sight in the list, without scrolling anything else
@@ -275,17 +298,18 @@ export function ReviewScreen(p: Props) {
   const main = (text: ComponentChildren, on: () => void) => <button type="button" class="btn primary block rv-main" onClick={on}>{text}</button>;
   const wait = (text: string) => <p class="rv-wait" role="status"><i class="spinner small" />{text}</p>;
   const lichess = () => <a class="btn ghost" href={p.lichess} target="_blank" rel="noopener">{tr('Analizar en Lichess')}<Icon name="external" size={16} /></a>;
-  const progress = () => (job.settled < job.total ? wait(tr('Compruebo cada jugada a profundidad {0}: {1} de {2}.', job.truth.depth, job.settled, job.total)) : null);
+  const progress = () => (job.settled < job.total ? wait(tr('Compruebo cada jugada a profundidad {0}: {1} de {2}.', job.depth, job.settled, job.total)) : null);
   const score = (cp: number | null | undefined) => <span class="rv-ev">{cp === null || cp === undefined ? '…' : evText(cp)}</span>;
   /** «21...Rb8 ?» */
   const signed = (text: string, s: Sign | '' | undefined) => <span class="rv-san"><Mv>{text}</Mv>{s && <SignMark of={s} title />}</span>;
 
   function ask() {
-    if (!cur || !memo.cur) return <><h2>{tr('Busco tu primer error')}</h2>{progress() ?? wait(tr('Un momento…'))}<button type="button" class="btn ghost" onClick={() => page('game')}>{tr('Ver la partida mientras tanto')}</button></>;
+    if (!cur || !memo.cur) return more || spots.length ? <><h2>{tr('Busco tu primer error')}</h2>{progress() ?? wait(tr('Un momento…'))}<button type="button" class="btn ghost" onClick={() => page('game')}>{tr('Ver la partida mientras tanto')}</button></>
+      : <><h2>{tr('Nada que preguntarte')}</h2><p>{tr('No hay errores tuyos ni jugadas que pensaras mucho. En «La partida» puedes probar lo que quieras en cualquier posición.')}</p>{main(tr('Ver la partida'), () => page('game'))}</>;
     const settled = cur.sign !== undefined, best = cur.best;
     const row = (s: { u: string; ev: number | null; d: number; sign?: Sign | ''; pv: string[] }, tag: string) => (
       <li class={s.u === cur.u ? 'played' : ''}>
-        <button type="button" class="rv-idea" onClick={() => openLine(cur.i, s.pv[0] === s.u ? s.pv : [s.u])}>
+        <button type="button" class={`rv-idea ${opened(cur.i, s.u) ? 'current' : ''}`} aria-pressed={opened(cur.i, s.u)} onClick={() => toggle(cur.i, s.u, s.pv)}>
           <span class="rv-mark">{s.sign === undefined ? <i class="spinner small" /> : (s.sign || fine(cur, s.ev)) && <SignMark of={s.sign || 'ok'} title />}</span>
           <Mv>{named(cur.i, s.u)}</Mv>
           <span class="rv-tag">{tag}</span>
@@ -295,9 +319,11 @@ export function ReviewScreen(p: Props) {
         {tag === '' && <button type="button" class="icon-btn rv-drop" aria-label={tr('Quitar {0}', named(cur.i, s.u))} onClick={() => job.unsay(cur.i, s.u)}><Icon name="x" size={14} /></button>}
       </li>
     );
-    const top = settled && seen ? best!.u : '', on = () => { stop(); setBranch(null); set({ cur: null, asked: [...memo.asked, cur.i] }); };
+    const top = settled && seen ? best!.u : '', asked = [...memo.asked, memo.cur];
+    const on = () => { if (left[0]) ask_(left[0], { asked }); else if (more) { stop(); setBranch(null); set({ cur: null, asked, chose: false }); } else { set({ asked }); page('game'); } };
     return (
       <>
+        {spots.length > 1 && <div class="rv-spots" role="group" aria-label={tr('Momentos')}>{spots.map((m) => { const x = job.ply(m.i)!; return <button type="button" key={m.i} class={m.i === cur.i ? 'current' : ''} aria-current={m.i === cur.i} title={tr(WHY[m.why])} onClick={() => ask_(m)}><Mv>{named(m.i)}</Mv>{markOf(x) && <SignMark of={markOf(x)!} />}</button>; })}</div>}
         <div><span class="eyebrow">{tr(WHY[memo.cur.why])}</span><h2>{cur.ms !== null && cur.ms >= 10_000 ? tx('{0}, en {1}', <Mv>{named(cur.i)}</Mv>, fmtClock(cur.ms)) : <Mv>{named(cur.i)}</Mv>}</h2></div>
         <p>{tr('¿Qué más consideraste? Juégalo en el tablero y te digo lo que vale.')}</p>
         <ul class="rv-ideas">
@@ -305,7 +331,7 @@ export function ReviewScreen(p: Props) {
           {top && !said.some((s) => s.u === top) && row({ u: best!.u, ev: best!.ev, d: cur.d!, sign: '', pv: best!.pv }, tr('la mejor'))}
         </ul>
         {!seen && (settled ? <button type="button" class="btn ghost" onClick={() => set({ open: [...memo.open, cur.i] })}>{tr('Ver la mejor')}</button> : wait(tr('Busco la mejor…')))}
-        {main(moments.some((m) => m.i !== cur.i && !memo.asked.includes(m.i)) ? tr('Siguiente momento') : tr('Ver la partida'), on)}
+        {main(left.length ? tr('Siguiente momento') : tr('Ver la partida'), on)}
       </>
     );
   }
@@ -324,16 +350,19 @@ export function ReviewScreen(p: Props) {
   }
 
   function engine() {
-    const options = new Chess(shown.fen).moves().length;
+    const options = new Chess(shown.fen).moves().length, searching = options > 0 && !(lines?.end && !lines.cut && lines.wide);
+    // the best one has the score of the position; the move of the game, the one beside it; and the others are as much worse as they are
+    const gap = given === undefined || top === undefined || Math.abs(given - top) > BAD ? 0 : given - top;
+    const worth = (lines?.lines ?? []).map((l, k) => ({ l, ev: k === 0 ? now! : side * Math.min(side * now!, side * (l.uci === next?.u ? next.ev ?? side * l.cp + gap : side * l.cp + gap)) }));
+    const best = [...worth.slice(0, 1), ...worth.slice(1).sort((a, b) => side * (b.ev - a.ev))];
     return (
       <div class="rv-engine">
-        <p class="rv-engine-head"><b>{now === undefined ? '…' : scoreText(now)}</b><span>Stockfish 19{lines && ` · ${tr('prof. {0}', lines.depth)}`}</span></p>
-        <ol>
+        <p class="rv-engine-head"><b>{now === undefined ? '…' : evText(now)}</b><span>Stockfish 19{depth !== undefined && ` · ${tr('prof. {0}', depth)}`}</span>{searching && <i class="spinner small" />}</p>
+        <ol class={searching && !lines?.end ? 'soft' : ''}>
           {[0, 1, 2].slice(0, options).map((k) => {
-            const l = lines?.lines[k];
-            if (!l) return <li aria-hidden="true" />;
-            const sans = sansOf(shown.fen, l.pv, 8);
-            return <li><button type="button" onClick={() => onMove(sans[0][0].slice(0, 2), sans[0][0].slice(2, 4))}><b>{scoreText(side * l.cp)}</b><span>{line(shown.fen, sans)}</span></button></li>;
+            if (!best[k]) return <li aria-hidden="true" />;
+            const { l, ev } = best[k], sans = sansOf(shown.fen, l.pv, 8);
+            return <li><button type="button" onClick={() => onMove(sans[0][0].slice(0, 2), sans[0][0].slice(2, 4))}><b>{scoreText(ev)}</b><span>{line(shown.fen, sans)}</span></button></li>;
           })}
         </ol>
       </div>
@@ -368,7 +397,7 @@ export function ReviewScreen(p: Props) {
       const alt = (job.said.get(x.i) ?? []).filter((s) => s.u !== x.u && s.sign !== undefined), best = isFault(x.sign) ? x.best! : null;
       if (!alt.length && !best) return null;
       const item = (u: string, san: string, ev: number, s: Sign | '', top: boolean, pv: string[]) => (
-        <button type="button" class={branch?.from === x.i && branch.us[0] === u ? 'current' : ''} onClick={() => openLine(x.i, pv[0] === u ? pv : [u])}>{top && <i>{tr('mejor')}</i>}<b>{label(x.fen, san)}</b>{s ? <SignMark of={s} /> : !top && fine(x, ev) && <SignMark of="ok" />}<span class="rv-ev">{evText(ev)}</span></button>
+        <button type="button" class={opened(x.i, u) ? 'current' : ''} aria-pressed={opened(x.i, u)} onClick={() => toggle(x.i, u, pv)}>{top && <i>{tr('mejor')}</i>}<b>{label(x.fen, san)}</b>{s ? <SignMark of={s} /> : !top && fine(x, ev) && <SignMark of="ok" />}<span class="rv-ev">{evText(ev)}</span></button>
       );
       return <div class="rv-others">{best && item(best.u, best.san, best.ev, '', true, best.pv)}{alt.filter((s) => s.u !== best?.u).map((s) => item(s.u, s.san, s.ev!, s.sign!, false, s.pv))}</div>;
     };
@@ -389,12 +418,11 @@ export function ReviewScreen(p: Props) {
         {engine()}
         {progress()}
         {moves()}
-        {tally()}
-        <button type="button" class="linky rv-legend-btn" aria-expanded={legend} onClick={() => setLegend(!legend)}>{tr('Qué significa cada signo')}</button>
+        <div class="rv-foot">{tally()}<button type="button" class="linky rv-legend-btn" aria-expanded={legend} onClick={() => setLegend(!legend)}>{tr('Qué significa cada signo')}</button></div>
         {legend && (
           <dl class="rv-legend">
             {([['!!', tr('entrega material y es la mejor')], ['!', tr('cualquier otra era un error, y no era evidente')], ['!?', tr('pocos la ven, y la respuesta natural falla')], ['ok', tr('buena: a 0,20 o menos de la mejor')], ['?!', tr('dudosa: cede de 0,20 a 0,60')], ['?', tr('mala: cede más de 0,60')], ['??', tr('cambia el resultado de la partida')], ['x', tr('el rival falló y no se aprovechó')]] as [Mark, string][]).map(([s, t]) => <><dt><SignMark of={s} /></dt><dd>{t}</dd></>)}
-            <dt /><dd>{tr('La evaluación va en peones, desde las blancas.')}</dd>
+            <dt /><dd>{tr('La evaluación va en peones, desde las blancas.')}{job.depth < job.truth.depth && job.plies.some((x) => x.light) && ` ${tr('En este dispositivo cada jugada se mira a profundidad {0}, y lo dudoso a {1}.', job.depth, job.truth.depth)}`}</dd>
           </dl>
         )}
         {main(tr('El resumen'), () => page('sum'))}
@@ -467,6 +495,9 @@ export function ReviewScreen(p: Props) {
   const trace = onCard ? traceLine((p.card as { line: Line }).line) : null;
   const foot = branch ? line(all[branch.from], sansOf(all[branch.from], branch.us.slice(0, branch.at), 12)).split(' ').slice(-4).join(' ')
     : memo.page !== 'game' ? (spot ? tr('Te tocaba a ti.') : '') : memo.at >= 0 ? label(all[memo.at], game.sans[memo.at]) : tr('Inicio');
+  /** whether the arrows lead anywhere, back and forward; none where there is nothing to go through */
+  const k = spots.findIndex((m) => m.i === memo.cur?.i);
+  const steps = branch ? [true, branch.at < branch.us.length] : memo.page === 'game' ? [memo.at >= 0, memo.at < us.length - 1] : memo.page === 'ask' && memo.cur && spots.length > 1 ? [k > 0, k < spots.length - 1] : null;
   return (
     <div class="viewer-backdrop rv-backdrop" role="dialog" aria-label={tr('Analizar con Trayner')}>
       <div class="viewer rv">
@@ -488,13 +519,14 @@ export function ReviewScreen(p: Props) {
               </div>
             </div>
             <div class="rv-nav">
-              {memo.page === 'game' && !branch && <button type="button" class="nav-btn" aria-label={tr('Inicio')} onClick={() => go(-1)}>⏮</button>}
-              <button type="button" class="nav-btn" aria-label={tr('Anterior')} disabled={memo.page !== 'game' && !branch} onClick={() => step(-1)}>◀</button>
+              {memo.page === 'game' && !branch && <button type="button" class="nav-btn end" aria-label={tr('Inicio')} disabled={memo.at < 0} onClick={() => go(-1)}>⏮</button>}
+              {steps && <button type="button" class="nav-btn" aria-label={tr('Anterior')} disabled={!steps[0]} onClick={() => step(-1)}>◀</button>}
               <p aria-live="polite">{foot}{here && markOf(here) && <SignMark of={markOf(here)!} />}</p>
-              <button type="button" class="nav-btn" aria-label={tr('Siguiente')} disabled={branch ? branch.at >= branch.us.length : memo.page !== 'game'} onClick={() => step(1)}>▶</button>
+              {steps && <button type="button" class="nav-btn" aria-label={tr('Siguiente')} disabled={!steps[1]} onClick={() => step(1)}>▶</button>}
               {branch && !branch.brief && <button type="button" class="nav-btn" aria-label={tr('Volver')} title={tr('Volver')} onClick={() => { stop(); setBranch(null); }}>↩</button>}
-              {memo.page === 'game' && !branch && <button type="button" class="nav-btn" aria-label={tr('Final')} onClick={() => go(us.length - 1)}>⏭</button>}
+              {memo.page === 'game' && !branch && <button type="button" class="nav-btn end" aria-label={tr('Final')} disabled={memo.at >= us.length - 1} onClick={() => go(us.length - 1)}>⏭</button>}
             </div>
+            {memo.page === 'game' && <Hitos list={hitos} at={spotAt} busy={job.settled < job.total} onGo={leap} />}
           </section>
           {onCard && (
             <section class="rv-card" aria-label={tr('La carta')}>

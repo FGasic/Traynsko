@@ -1853,6 +1853,15 @@ const d: Record<string, string> = {
   "Jugadores de {0}, según Maia": "Joueurs à {0}, selon Maia",
   "Ruta clara: {0}, contra {1} de sus {2} respuestas naturales.": "Trajet clair : {0}, contre {1} de ses {2} réponses naturelles.",
   "Miro si alguna pieza tenía una ruta clara…": "Je regarde si une pièce avait un trajet clair…",
+  "Hito": "Moment",
+  "Hitos de la partida": "Moments clés de la partie",
+  "Hito anterior": "Moment clé précédent",
+  "Hito siguiente": "Moment clé suivant",
+  "Los signos irán saliendo aquí": "Les signes apparaîtront ici",
+  "Nada que preguntarte": "Rien à vous demander",
+  "No hay errores tuyos ni jugadas que pensaras mucho. En «La partida» puedes probar lo que quieras en cualquier posición.": "Aucune erreur de votre part, ni de coup longuement réfléchi. Dans « La partie », vous pouvez essayer ce que vous voulez dans n'importe quelle position.",
+  "Momentos": "Moments",
+  "En este dispositivo cada jugada se mira a profundidad {0}, y lo dudoso a {1}.": "Sur cet appareil, chaque coup est vérifié à la profondeur {0}, et les cas douteux à {1}.",
 };
 
 export default d;

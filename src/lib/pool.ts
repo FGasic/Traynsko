@@ -17,8 +17,8 @@ export interface Ask {
   /** true when what it has is enough: it ends there, as done */
   enough?(d: Deep): boolean;
 }
-/** `done` is null when it was cancelled; it rejects when no engine works here, or none is left. */
-export interface Asked { done: Promise<Deep | null>; cancel(): void; prio(p: number): void }
+/** `done` is null when it was cancelled; it rejects when no engine works here, or none is left. `give`: the answer came from elsewhere. */
+export interface Asked { done: Promise<Deep | null>; cancel(): void; give(d: Deep): void; prio(p: number): void }
 
 /** The player is waiting for it. Anything else waits its turn: what an engine leaves halfway has to be started again. */
 export const URGENT = 10;
@@ -43,9 +43,9 @@ export class Pool {
     let job!: Job;
     const done = new Promise<Deep | null>((resolve, reject) => { job = { ...a, seq: ++this.seq, on: null, over: false, resolve, reject }; });
     if (this.broken) { job.over = true; job.reject(this.broken); } else { this.jobs.push(job); this.deal(); }
+    const close = (d: Deep | null) => { if (job.over) return; this.end(job); job.resolve(d); job.on?.halt(); this.deal(); };
     return {
-      done,
-      cancel: () => { if (job.over) return; this.end(job); job.resolve(null); job.on?.halt(); this.deal(); },
+      done, cancel: () => close(null), give: close,
       prio: (p) => { if (!job.over && job.prio !== p) { job.prio = p; this.deal(); } },
     };
   }

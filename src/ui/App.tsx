@@ -24,6 +24,7 @@ import { lineKey } from '../../shared/picks';
 import { dueKeys, lineClock } from '../../shared/progress';
 import { hotKeys } from '../../shared/forja';
 import { Engine } from '../lib/engine';
+import { deviceShelf, Facts } from '../lib/facts';
 import { positionAt, Review, type ReviewGame } from '../lib/review';
 import { lichessAnalysis } from '../lib/pgnOut';
 import type { Finding, NewFinding } from '../../shared/findings';
@@ -63,11 +64,21 @@ setPlayerName(prefs.session()?.name ?? null);
 // Read Lichess's answer before anything renders, so the address bar is clean from the first paint.
 const lichessReturn = takeLichessReturn();
 
-/** Engines for a review: all it may use, and how many while a game is being played (on the player's time). */
-function spare(): { all: number; meanwhile: number } {
-  const cores = navigator.hardwareConcurrency || 4, hand = window.matchMedia('(pointer: coarse)').matches;
-  return { all: hand ? Math.min(2, cores) : Math.max(1, Math.min(4, Math.floor(cores / 2))), meanwhile: cores < 6 ? 0 : hand || cores < 8 ? 1 : 2 };
+const inHand = () => window.matchMedia('(pointer: coarse)').matches;
+/** What a review may use of this device: engines, engines while a game is being played (on the player's time), and whether to go easy on it. */
+function spare(): { all: number; meanwhile: number; light: boolean } {
+  const cores = navigator.hardwareConcurrency || 4, hand = inHand();
+  return { all: hand ? Math.min(2, cores) : Math.max(1, Math.min(4, Math.floor(cores / 2))), meanwhile: cores < 6 ? 0 : hand || cores < 8 ? 1 : 2, light: hand || prefs.slow() };
 }
+/** What the engine has worked out on this device: no position is searched twice. */
+const facts = new Facts(deviceShelf());
+/** Running out of battery, where the browser tells. */
+let lowBattery = false;
+(navigator as any).getBattery?.().then((b: any) => {
+  const see = () => { lowBattery = !b.charging && b.level <= 0.2; };
+  see();
+  for (const e of ['levelchange', 'chargingchange']) b.addEventListener(e, see);
+}).catch(() => {});
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(prefs.settings);
@@ -720,7 +731,8 @@ export function App() {
     // the same one: that game of the log, or the one on the board with more moves (not another that began like it)
     if (had && (from && had.gameId ? had.gameId === from.id : from || had.gameId ? had.job.isOf(g) : had.job.sameAs(g))) { had.job.follow(g); if (from) had.gameId = from.id; return had.job; }
     had?.job.sleep();
-    const job = new Review(g, { engine: () => new Engine(), engines: spare().all, depth: (window as any).__reviewDepth, policy: crowd }, from?.review);
+    const { all, light } = spare();
+    const job = new Review(g, { engine: () => new Engine(), engines: all, light, depth: (window as any).__reviewDepth, policy: crowd, facts }, from?.review);
     revRef.current = { job, gameId: from?.id, ...(from?.review ? { kept: JSON.stringify(from.review) } : {}) };
     job.subscribe(keepReview);
     (window as any).__review = job;   // read by the automated checks
@@ -728,13 +740,26 @@ export function App() {
   }
   /** The screen has the review of another game: the one on the board waits for its turn. */
   const taken = (g: ReviewGame) => revOpen.current && !!revRef.current && !revRef.current.job.sameAs(g);
+  /** Games in a row whose review nobody opened: after three, or with little battery, nothing is worked out before it is asked for. */
+  const unread = useRef(prefs.unread());
+  const count = (n: number) => { unread.current = n; prefs.saveUnread(n); };
+  const ahead = () => unread.current < 3 && !lowBattery;
   /** A game goes on: its review follows it, on the player's time and with the engines the device can spare. */
-  const playing = (g: ReviewGame, mine: boolean) => { if (!taken(g)) reviewOf(g).during(mine ? spare().meanwhile : 0); };
+  const playing = (g: ReviewGame, mine: boolean) => { if (!taken(g) && ahead()) reviewOf(g).during(mine ? spare().meanwhile : 0); };
+  /** With the phone in a pocket nobody works. */
+  useEffect(() => {
+    const see = () => { if (inHand()) revRef.current?.job.hush(document.visibilityState === 'hidden'); };
+    document.addEventListener('visibilitychange', see);
+    return () => document.removeEventListener('visibilitychange', see);
+  }, []);
   /** A game is over: its review goes on while the result is read, two minutes at most unless it is opened. Null: on to the next one. */
   const restTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   function gameOver(g: NewGame | null) {
     clearTimeout(restTimer.current);
     if (g && !taken(g)) {
+      const go = ahead();
+      count(unread.current + 1);
+      if (!go) return;
       const job = reviewOf(g);
       job.finish();
       restTimer.current = setTimeout(() => { if (!revOpen.current) job.sleep(); }, 120_000);
@@ -743,11 +768,13 @@ export function App() {
   function openReview(g: NewGame, from?: GameRecord) {
     setRev({ game: g, job: reviewOf(g, from) });
     revOpen.current = true;
+    count(0);
     onOpen.current.splice(0).forEach((go) => go());
   }
   /** A finished review stays with its game, once it is in the log. */
   function keepReview() {
-    const r = revRef.current;
+    const r = revRef.current, slow = r?.job.done ? r.job.crawls() : undefined;
+    if (slow !== undefined && slow !== prefs.slow()) prefs.saveSlow(slow);
     if (!r?.gameId || !session) return;
     const review = r.job.save(), text = review && JSON.stringify(review);
     if (!review || text === r.kept) return;
