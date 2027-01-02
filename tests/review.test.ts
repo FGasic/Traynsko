@@ -89,15 +89,19 @@ const until = (job: Review, done: () => boolean) => new Promise<void>((res, rej)
   /* ---------- where the pieces go ---------- */
   const at27 = FENS[27];   // ...Ne8 and then ...Nc7, whatever they do
   const plan = [['f6e8', 'a1a2', 'e8c7', 'h2h3', 'c7b5'], ['f6e8', 'd1c2', 'e8c7', 'h2h3', 'd7e5'], ['f6e8', 'h2h3', 'e8c7', 'a4a5', 'd7e5'], ['f6e8', 'a1a3', 'd7e5', 'f3e5', 'd6e5']];
-  const r = routesOf(at27, plan);
-  check(r.map((x) => x.path.join('')).join() === 'f6e8c7,d7e5' && r[0].piece === 'n' && r[0].path.join('-') === 'f6-e8-c7' && r[0].c === 3 && r[0].n === 4, 'a knight that goes the same way against three answers of four has a route, and the longest goes first');
-  check(routesOf(at27, plan.slice(0, 2)).length === 0, 'two answers prove nothing');
-  check(!r.some((x) => x.path.includes('b5')), 'a capture is not a route');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6'], ['f6e8', 'a4a5', 'b6a5']]).map((x) => `${x.path.join('')} ${x.c}/${x.n}`).join() === 'b6a6 3/4', 'a single step counts too, in three of four');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'd7e5'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'and not in half of them');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'h7h5', 'd1c2', 'b6a6'], ['f6e8', 'd1c2', 'h7h5', 'a1a2', 'b6a6'], ['f6e8', 'h2h3', 'h7h5', 'a1a2', 'b6a6']]).map((x) => x.piece).join('') === 'qp', 'pieces before pawns');
-  check(routesOf(at27, [['f6e8', 'a1a2', 'h7h5'], ['f6e8', 'd1c2', 'h7h5'], ['f6e8', 'h2h3', 'h7h5'], ['f6e8', 'a4a5', 'b6a5']]).length === 0, 'a pawn move that is not in all of them says little');
-  check(routesOf(at27, plan.map(() => ['f6e8', 'a1a2'])).length === 0, 'the best move alone is not a route: it is already on the board');
+  const ways = (answers: string[][]) => routesOf(at27, answers.map((l) => [l])), names = (answers: string[][]) => ways(answers).map((x) => `${x.path.join('')} ${x.c}/${x.n}`).join();
+  check(names(plan) === 'f6e8c7 3/4,d7e5 3/4' && ways(plan)[0].piece === 'n', 'a knight that goes the same way against three answers of four has a route, and the longest goes first');
+  check(names(plan.slice(0, 2)) === '', 'two answers prove nothing');
+  check(!names(plan).includes('b5'), 'a capture is not a route');
+  const queen = [['f6e8', 'a1a2', 'b6a6'], ['f6e8', 'd1c2', 'b6a6'], ['f6e8', 'h2h3', 'b6a6'], ['f6e8', 'a4a5', 'b6a5']];
+  check(names(queen) === 'b6a6 3/4', 'a single step counts too, in three of four');
+  check(names([queen[0], queen[1], ['f6e8', 'h2h3', 'd7e5'], queen[3]]) === '', 'and not in half of them');
+  check(names([['f6e8', 'a1a2', 'h7h5', 'd1c2', 'b6a6'], ['f6e8', 'd1c2', 'h7h5', 'a1a2', 'b6a6'], ['f6e8', 'h2h3', 'h7h5', 'a1a2', 'b6a6']]) === 'b6a6 3/3,h7h5 3/3', 'pieces before pawns');
+  check(names([['f6e8', 'a1a2', 'h7h5'], ['f6e8', 'd1c2', 'h7h5'], ['f6e8', 'h2h3', 'h7h5'], ['f6e8', 'a4a5', 'b6a5']]) === '', 'a pawn move that is not in all of them says little');
+  check(names(plan.map((l) => l.slice(0, 2))) === '' && names(plan.map((l) => ['f6e8', l[1], 'e8c7', 'h2h3', 'c7e8'])) === 'f6e8c7 4/4', 'the best move alone is not a route, nor is coming back to where it left the piece');
+  // the last depths of each answer: what comes and goes is not a route
+  const firm = (k: number) => queen.slice(0, 3).map((l) => [...Array(5)].map((_, d) => (d < k ? l : [l[0], l[1], 'd7e5'])));
+  check(routesOf(at27, firm(4)).length === 1 && routesOf(at27, firm(3)).length === 0, 'it has to be there in four of the last five depths');
 
   /* ---------- words and positions ---------- */
   check(label(FENS[22], 'a4') === '12.a4' && label(FENS[23], 'Qb6') === '12...Qb6', 'moves with their number');

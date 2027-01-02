@@ -91,43 +91,46 @@ export function offered(fen: string, u: string): number {
 /** A piece of mine that goes the same way whatever they answer: the squares it goes through, and against how many of how many. */
 export interface Route { piece: PieceSymbol; path: Square[]; c: number; n: number }
 
+/** The quiet trips of my pieces in a line: from where each one was to every square it reaches. */
+function trips(fen: string, pv: string[], plies: number): Map<string, { piece: PieceSymbol; path: Square[] }> {
+  const me = fen.split(' ')[1] as Color, c = new Chess(fen), at = new Map<Square, Square[]>(), out = new Map<string, { piece: PieceSymbol; path: Square[] }>();
+  for (const u of pv.slice(0, plies)) {
+    let m;
+    try { m = move(c, u); } catch { break; }
+    if (m.color !== me) { at.delete(m.to); continue; }
+    const path = [...(at.get(m.from) ?? [m.from]), m.to];
+    at.delete(m.from);
+    at.set(m.to, path);
+    if (!m.captured && !(m.piece === 'k' && /[kq]/.test(m.flags))) out.set(path[0] + m.to, { piece: m.piece, path });
+  }
+  return out;
+}
+
 /**
- * Where my pieces go after the best move, in a line for each of the rival's answers: a route is clear when the same
- * piece reaches the same square in three of every four, without taking anything (a pawn, in all of them). Two at most:
- * the longest first, and pieces before pawns. Never the best move itself, which is already on the board.
+ * Where my pieces go after the best move. For each of the rival's answers, the lines of the engine's last depths, which
+ * all begin with that move and that answer. A route is clear when the same piece reaches the same square, without
+ * taking anything, in four of every five depths (one line alone proves little) and against three of every four
+ * answers; a pawn, against all of them. Two at most: the longest first, and pieces before pawns. Never the best move
+ * itself, which is already on the board.
  */
-export function routesOf(fen: string, lines: string[][], plies = 13): Route[] {
-  const me = fen.split(' ')[1] as Color, n = lines.length;
+export function routesOf(fen: string, answers: string[][][], plies = 13): Route[] {
+  const n = answers.length, seen = new Map<string, { piece: PieceSymbol; paths: string[]; c: number }>();
   if (n < 3) return [];
-  interface Seen { piece: PieceSymbol; paths: string[]; quiet: number }
-  const seen = new Map<string, Seen>();
-  for (const pv of lines) {
-    const c = new Chess(fen), at = new Map<string, { piece: PieceSymbol; path: string[] }>(), here = new Set<string>();
-    for (const u of pv.slice(0, plies)) {
-      let m;
-      try { m = move(c, u); } catch { break; }
-      if (m.color !== me) { at.delete(m.to); continue; }
-      const t = at.get(m.from) ?? { piece: m.piece, path: [m.from] };
-      at.delete(m.from);
-      t.path = [...t.path, m.to];
-      at.set(m.to, t);
-      if (m.piece === 'k' && /[kq]/.test(m.flags)) continue;   // castling is no route
-      const key = t.path[0] + m.to;
-      if (here.has(key)) continue;
-      here.add(key);
-      const s: Seen = seen.get(key) ?? { piece: m.piece, paths: [], quiet: 0 };
-      s.paths.push(t.path.join(' '));
-      if (!m.captured) s.quiet++;
-      seen.set(key, s);
+  for (const lines of answers) {
+    const here = new Map<string, { piece: PieceSymbol; paths: string[] }>();
+    for (const pv of lines) for (const [k, t] of trips(fen, pv, plies)) here.set(k, { piece: t.piece, paths: [...(here.get(k)?.paths ?? []), t.path.join(' ')] });
+    for (const [k, t] of here) {
+      if (t.paths.length < lines.length * 0.8) continue;
+      const s = seen.get(k) ?? { piece: t.piece, paths: [], c: 0 };
+      seen.set(k, { ...s, paths: [...s.paths, ...t.paths], c: s.c + 1 });
     }
   }
-  const first = lines[0][0].slice(0, 4), out: Route[] = [];
-  for (const s of seen.values()) {
+  const best = answers[0][0][0].slice(0, 4), out: Route[] = [];
+  for (const [k, s] of seen) {
     const count = new Map<string, number>();
     for (const p of s.paths) count.set(p, (count.get(p) ?? 0) + 1);
-    const path = [...count].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0].split(' ') as Square[], c = s.paths.length;
-    if (c < Math.max(3, s.piece === 'p' ? n : Math.ceil(n * 0.75)) || s.quiet < c || path.join('') === first) continue;
-    out.push({ piece: s.piece, path, c, n });
+    const path = [...count].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0].split(' ') as Square[];
+    if (s.c >= Math.max(3, s.piece === 'p' ? n : Math.ceil(n * 0.75)) && k !== best) out.push({ piece: s.piece, path, c: s.c, n });
   }
   out.sort((a, b) => b.path.length - a.path.length || Number(a.piece === 'p') - Number(b.piece === 'p') || b.c - a.c);
   const from = new Set<string>();
@@ -505,10 +508,15 @@ export class Review {
         if (!new Chess(fen).isGameOver()) answers = (await this.policy([...this.upTo(p.i), fen])).slice(0, 5).filter((m) => m.p >= 0.03).map((m) => m.uci);
         live();
       } catch (e) { if (e === SLEEP) throw e; /* without Maia, nobody knows */ }
-      const lines = await Promise.all(answers.filter((u) => !new Chess(after(fen, u)).isGameOver()).map(async (u) => ({ u, e: await this.one({ fen: after(fen, u), ...this.brief, prio: PRIO.plan }) })));
+      const lines = await Promise.all(answers.filter((u) => !new Chess(after(fen, u)).isGameOver()).map(async (u) => {
+        const looks = new Map<number, string[]>();   // by depth: the last five
+        const e = await this.one({ fen: after(fen, u), ...this.brief, prio: PRIO.plan, onDepth: (d) => { if (d.lines[0]) looks.set(d.depth, d.lines[0].pv); } });
+        looks.set(e.d, e.pv);
+        return { cp: e.cp, looks: [...looks].sort((a, b) => b[0] - a[0]).slice(0, 5).map(([, pv]) => [best, u, ...pv]) };
+      }));
       // what a mistake allows is no plan
-      const hold = Math.min(...lines.map((l) => l.e.cp));
-      this.plan = routesOf(p.fen, lines.filter((l) => l.e.cp <= hold + 150).map((l) => [best, l.u, ...l.e.pv]));
+      const hold = Math.min(...lines.map((l) => l.cp));
+      this.plan = routesOf(p.fen, lines.filter((l) => l.cp <= hold + 150).map((l) => l.looks));
       this.emit();
     } catch (e) { this.oops(e); }
   }
